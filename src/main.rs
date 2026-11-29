@@ -201,6 +201,9 @@ enum Cmd {
         /// server. Asked on a first interactive install
         #[arg(long, value_name = "MODEL")]
         embed_model: Option<String>,
+        /// Do not add rhebok's folder to PATH in your shell profile
+        #[arg(long)]
+        no_modify_path: bool,
     },
     /// Remove rhebok: the binary, the plugin, the PATH link, and every agent connection
     Uninstall {
@@ -1437,12 +1440,16 @@ fn main() -> Result<()> {
             yes,
             quiet,
             embed_model,
+            no_modify_path,
         } => {
             let asked = embed_model
                 .as_deref()
                 .map(rhebok::embed::source::parse)
                 .transpose()?;
-            let paths = rhebok::setup::Paths::from_env();
+            let mut paths = rhebok::setup::Paths::from_env();
+            if no_modify_path {
+                paths.shell = None;
+            }
             let agent_env = rhebok::setup::agents::AgentEnv::from_env();
             let migration = rhebok::setup::migrate::migrate(
                 &paths,
