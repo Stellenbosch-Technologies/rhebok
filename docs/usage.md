@@ -7,6 +7,7 @@ rhebok index              # index everything configured
 rhebok index --reindex    # drop and rebuild from scratch
 rhebok search "your query"
 rhebok status             # counts, settings, skipped files, live index progress
+rhebok status --json      # the same report as one JSON object, for scripts and CI
 rhebok audit-injections   # what the hook actually put in your prompts, from its own ledger
 ```
 
@@ -16,6 +17,13 @@ run where nothing changed costs zero seconds; an appended transcript pays only
 for the appended text. `rhebok status` shows a live progress line (percent,
 chunks, ETA) for any index in progress, including one started by a session
 hook you never saw.
+
+`rhebok status --json` prints the same report as one JSON object on stdout and
+still exits 0, also on a machine with no index yet. Scripts and CI read
+`documents`, `chunks`, `vectors_pending`, `model`, `install_checks` (each with
+`name`, `ok` and `detail`), `config_problems`, `store_unavailable` (the error
+that stopped the index from opening; null when it opens, or when there is no
+index yet) and `indexing` instead of parsing the text. Warnings still go to stderr. The remote embedding token is never in it.
 
 Prompts take priority over indexing: a query holds a marker that indexing
 workers yield to between batches, so the hook keeps injecting even while a

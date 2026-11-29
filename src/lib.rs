@@ -30,6 +30,7 @@ pub mod retrieve;
 pub mod setup;
 pub mod sha256;
 pub mod skip;
+pub mod status;
 pub mod store;
 pub mod update;
 pub mod usage;

@@ -21,6 +21,153 @@ fn status_on_a_fresh_machine_reports_empty_and_exits_zero() {
         .stdout(contains("documents"));
 }
 
+fn status_json(tmp: &std::path::Path) -> serde_json::Value {
+    std::fs::write(
+        tmp.join("config.toml"),
+        "[embed]\nollama_url = \"http://127.0.0.1:1\"\n",
+    )
+    .unwrap();
+    let out = rhebok(tmp)
+        .env("HOME", tmp)
+        .env("CODEX_HOME", tmp.join(".codex"))
+        .env_remove("RHEBOK_EMBED_URL")
+        .args(["status", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+        panic!(
+            "stdout is not one JSON object ({e}): {}",
+            String::from_utf8_lossy(&out.stdout)
+        )
+    })
+}
+
+#[test]
+fn status_json_on_a_fresh_machine_is_one_object_with_an_empty_index() {
+    let t = tempfile::tempdir().unwrap();
+    let status = status_json(t.path());
+    assert_eq!(status["documents"], 0);
+    assert_eq!(status["chunks"], 0);
+    assert_eq!(status["vectors_pending"], 0);
+    assert!(status["model"].is_null());
+    assert!(
+        status.get("store_unavailable").is_some_and(|v| v.is_null()),
+        "{status}"
+    );
+    assert_eq!(status["version"], env!("CARGO_PKG_VERSION"));
+    assert!(status["config_problems"].as_array().unwrap().is_empty());
+    assert_eq!(status["embed"]["backend"], "ollama");
+    assert_eq!(status["embed"]["url"], "http://127.0.0.1:1");
+    let checks = status["install_checks"].as_array().unwrap();
+    assert!(!checks.is_empty());
+    assert!(checks
+        .iter()
+        .any(|c| c["ok"] == false && c["name"].is_string()));
+    assert_eq!(status["hook_binary"]["state"], "not_installed");
+}
+
+#[test]
+fn status_json_names_config_problems_and_a_store_that_cannot_open() {
+    let t = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(t.path().join("db")).unwrap();
+    std::fs::write(t.path().join("db/graph.kz"), "not a database").unwrap();
+    std::fs::write(
+        t.path().join("config.toml"),
+        "bogus_key = 1\n[embed]\nollama_url = \"http://127.0.0.1:1\"\n",
+    )
+    .unwrap();
+    let out = rhebok(t.path())
+        .env("HOME", t.path())
+        .env("CODEX_HOME", t.path().join(".codex"))
+        .args(["status", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let status: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let reason = status["store_unavailable"].as_str().unwrap_or_default();
+    assert!(!reason.is_empty(), "{status}");
+    assert!(!reason.contains("see stderr"), "{status}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains(&format!("the store could not be opened: {reason}")),
+        "the JSON reason is not the error stderr reported: {reason:?} vs {stderr}"
+    );
+    assert_eq!(status["documents"], 0);
+    let problems = status["config_problems"].as_array().unwrap();
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.as_str().unwrap().contains("bogus_key")),
+        "{status}"
+    );
+}
+
+#[test]
+fn status_text_and_json_agree_on_a_backfill_between_batches() {
+    let t = tempfile::tempdir().unwrap();
+    std::fs::write(t.path().join("db.backfill"), std::process::id().to_string()).unwrap();
+    let status = status_json(t.path());
+    assert_eq!(status["indexing"], true, "{status}");
+    assert!(status["indexing_progress"].is_null(), "{status}");
+    let out = rhebok(t.path())
+        .env("HOME", t.path())
+        .env("CODEX_HOME", t.path().join(".codex"))
+        .env_remove("RHEBOK_EMBED_URL")
+        .arg("status")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.lines()
+            .any(|l| l == "indexing:   backfill running, between batches"),
+        "{text}"
+    );
+
+    std::fs::write(t.path().join("db.backfill"), "999999999").unwrap();
+    let status = status_json(t.path());
+    assert_eq!(
+        status["indexing"], false,
+        "a dead backfill's marker is ignored"
+    );
+    let out = rhebok(t.path())
+        .env("HOME", t.path())
+        .env("CODEX_HOME", t.path().join(".codex"))
+        .env_remove("RHEBOK_EMBED_URL")
+        .arg("status")
+        .output()
+        .unwrap();
+    assert!(
+        !String::from_utf8_lossy(&out.stdout).contains("indexing:"),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn status_json_never_carries_the_remote_embed_token() {
+    let t = tempfile::tempdir().unwrap();
+    std::fs::write(
+        t.path().join("config.toml"),
+        "[embed]\nollama_url = \"http://127.0.0.1:1\"\n",
+    )
+    .unwrap();
+    let out = rhebok(t.path())
+        .env("HOME", t.path())
+        .env("CODEX_HOME", t.path().join(".codex"))
+        .env("RHEBOK_EMBED_URL", "http://127.0.0.1:2/v1")
+        .env("RHEBOK_EMBED_MODEL", "remote-model")
+        .env("RHEBOK_EMBED_TOKEN", "never-print-this-token")
+        .args(["status", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("never-print-this-token"));
+    let status: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(status["embed"]["backend"], "remote");
+    assert_eq!(status["embed"]["model"], "remote-model");
+}
+
 #[test]
 fn search_with_no_index_exits_zero_with_no_results() {
     let t = tempfile::tempdir().unwrap();
