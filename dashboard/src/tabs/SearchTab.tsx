@@ -126,7 +126,7 @@ function Column({ name, count, children }: { name: string; count: number; childr
     <div className="flex-1 min-w-0 flex flex-col gap-2">
       <div className="flex items-baseline gap-1.5 px-0.5">
         <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">{name}</span>
-        <span className="font-mono text-[11px] text-muted/70">{count}</span>
+        <span className="font-mono text-[11px] text-muted">{count}</span>
       </div>
       {children}
     </div>
@@ -138,7 +138,7 @@ function capped(hits: HitSummary[], render: (h: HitSummary) => React.ReactNode) 
   return (
     <>
       {hits.slice(0, CAP).map(render)}
-      {hits.length > CAP && <div className="text-center text-[11px] text-muted/80">+ {hits.length - CAP} more</div>}
+      {hits.length > CAP && <div className="text-center text-[11px] text-muted">+ {hits.length - CAP} more</div>}
     </>
   );
 }

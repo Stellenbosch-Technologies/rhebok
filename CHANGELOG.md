@@ -97,6 +97,13 @@
   model, a `500`, answers that do not decode, and the 120-second timeout still
   fail at once, and a prompt's own embed is still tried only once.
 
+### Dashboard
+
+- **The Search tab's column counts and "+ N more" lines are easier to read.**
+  They were drawn at 70% and 80% of the muted text colour, which gave 3.2:1
+  and 3.9:1 contrast on the page. They now use the full muted colour, which
+  gives 6.1:1, above the 4.5:1 that WCAG AA asks for.
+
 ## 0.2.3 — 2026-11-26
 
 ### Scanned PDFs
