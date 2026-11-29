@@ -666,7 +666,7 @@ impl Indexer {
                     .or_default()
                     .insert(id.clone());
             }
-            if let Some(stem) = uri.rsplit('/').next().and_then(|f| f.split('.').next()) {
+            if let Some(stem) = file_stem_of(&uri) {
                 let stem = stem.trim();
                 if !stem.is_empty() {
                     candidates
@@ -806,7 +806,7 @@ impl Indexer {
                     .or_default()
                     .insert(id.clone());
             }
-            if let Some(stem) = uri.rsplit('/').next().and_then(|f| f.split('.').next()) {
+            if let Some(stem) = file_stem_of(&uri) {
                 let stem = stem.trim();
                 if !stem.is_empty() {
                     candidates
@@ -824,6 +824,14 @@ impl Indexer {
         ambiguous.sort();
         Ok(ambiguous)
     }
+}
+
+fn file_stem_of(uri: &str) -> Option<&str> {
+    uri.rsplit('/').next().map(|file_name| {
+        file_name
+            .rsplit_once('.')
+            .map_or(file_name, |(stem, _)| stem)
+    })
 }
 
 /// What a discovery pass found, split by whether it had to be read.

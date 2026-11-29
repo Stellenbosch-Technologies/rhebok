@@ -650,3 +650,97 @@ fn linked_docs_answers_for_one_kind_and_the_caller_must_say_which() {
          make a typo look like a rich answer"
     );
 }
+
+#[test]
+fn a_wikilink_without_an_extension_resolves_to_a_file_name_with_a_dot() {
+    let (_d, idx, _c) = setup();
+    let notes = Document::new(
+        SourceType::Markdown,
+        "file:///notes/v1.2-release-notes.md",
+        "Release notes",
+        "What shipped.",
+    );
+    let mut linker = Document::new(
+        SourceType::Markdown,
+        "file:///notes/index.md",
+        "Home page",
+        "See [[v1.2-release-notes]].",
+    );
+    linker.links = vec!["v1.2-release-notes".into()];
+
+    let docs = vec![notes.clone(), linker.clone()];
+    idx.index_documents(&docs).unwrap();
+    let edges = idx.resolve_links(&docs).unwrap();
+
+    assert_eq!(edges, 1);
+    assert_eq!(
+        idx.store().linked_docs(&linker.id, "wikilink").unwrap(),
+        vec![notes.id]
+    );
+}
+
+fn daily_notes() -> (Document, Document, Document) {
+    let monday = Document::new(
+        SourceType::Markdown,
+        "file:///daily/2026.11.17.md",
+        "Monday planning",
+        "Plan the week.",
+    );
+    let tuesday = Document::new(
+        SourceType::Markdown,
+        "file:///daily/2026.11.18.md",
+        "Tuesday shipping",
+        "Ship the release.",
+    );
+    let mut linker = Document::new(
+        SourceType::Markdown,
+        "file:///notes/index.md",
+        "Home page",
+        "Yesterday was [[2026.11.18]].",
+    );
+    linker.links = vec!["2026.11.18".into()];
+    (monday, tuesday, linker)
+}
+
+#[test]
+fn daily_notes_that_share_a_year_prefix_resolve_to_the_one_named() {
+    let (_d, idx, _c) = setup();
+    let (monday, tuesday, linker) = daily_notes();
+
+    let docs = vec![monday, tuesday.clone(), linker.clone()];
+    idx.index_documents(&docs).unwrap();
+    idx.resolve_links(&docs).unwrap();
+
+    assert_eq!(
+        idx.store().linked_docs(&linker.id, "wikilink").unwrap(),
+        vec![tuesday.id]
+    );
+}
+
+#[test]
+fn daily_notes_that_share_a_year_prefix_are_not_reported_as_ambiguous() {
+    let (_d, idx, _c) = setup();
+    let (monday, tuesday, linker) = daily_notes();
+    let first_v1 = Document::new(
+        SourceType::Markdown,
+        "file:///proj-a/v1.md",
+        "First draft",
+        "A.",
+    );
+    let second_v1 = Document::new(
+        SourceType::Markdown,
+        "file:///proj-b/v1.md",
+        "Second draft",
+        "B.",
+    );
+
+    idx.index_documents(&[monday, tuesday, linker, first_v1, second_v1])
+        .unwrap();
+    let ambiguous = idx.ambiguous_titles().unwrap();
+
+    assert!(
+        !ambiguous.contains(&"2026".to_string()),
+        "{ambiguous:?} names a key no wikilink can mean"
+    );
+    assert_eq!(ambiguous, vec!["v1".to_string()]);
+}
