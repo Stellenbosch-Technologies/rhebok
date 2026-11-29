@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Session start
+
+- **Session-start output is one document.** When a newer release was available
+  and a lesson applied, the hook printed the update notice as JSON and then the
+  `<rhebok-lessons>` block as plain text. Claude Code read all of it as plain
+  text, so the notice was never shown to you and Claude got the raw JSON as
+  context. The notice is now a plain-text line before the block when lessons
+  apply, and stays JSON when none do. When lessons apply, the notice reaches
+  Claude as context but Claude Code does not show it to you as a message.
+
 ### MCP
 
 - **Every tool is renamed to one verb-then-noun pattern:** `rhebok_search` is
