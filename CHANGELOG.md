@@ -10,6 +10,14 @@
   [docs/agent-install.md](docs/agent-install.md), which holds the steps, asks
   the person three questions in one message, accepts "defaults", and is also
   on the docs site.
+- **The installer pulls the embedding model through Ollama's API.** It used
+  to run the `ollama pull` program, so an install that reached Ollama in a
+  container, on another machine, or through the macOS app without its
+  command-line link said "cannot run `ollama pull`" and left the model
+  missing. It now asks the Ollama server it already reached at
+  `embed.ollama_url` to pull the model, prints the download's progress, and
+  reports Ollama's own reason when a pull fails. The `ollama` program is no
+  longer needed.
 
 ### Session start
 

@@ -174,14 +174,62 @@ pub fn probe(url: &str, models: &[String]) -> OllamaState {
     OllamaState::Reachable { missing }
 }
 
-pub fn pull(model: &str) -> Result<()> {
-    let status = std::process::Command::new("ollama")
-        .arg("pull")
-        .arg(model)
-        .status()
-        .context("cannot run `ollama pull`; is the ollama CLI installed?")?;
-    if !status.success() {
-        bail!("`ollama pull {model}` exited {status}");
+pub fn pull(url: &str, model: &str) -> Result<()> {
+    pull_with_progress(url, model, &mut std::io::stderr())
+}
+
+pub fn pull_with_progress(url: &str, model: &str, progress: &mut dyn std::io::Write) -> Result<()> {
+    use std::io::BufRead;
+    let endpoint = format!("{}/api/pull", url.trim_end_matches('/'));
+    let client = reqwest::blocking::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(5))
+        .timeout(None)
+        .build()?;
+    let response = client
+        .post(&endpoint)
+        .json(&serde_json::json!({ "model": model, "stream": true }))
+        .send()
+        .with_context(|| format!("cannot reach Ollama at {endpoint} to pull {model}"))?;
+    let status = response.status();
+    let mut last_shown: Option<(String, u64)> = None;
+    let mut succeeded = false;
+    for line in std::io::BufReader::new(response).lines() {
+        let line =
+            line.with_context(|| format!("the pull of {model} from {endpoint} broke off"))?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else {
+            continue;
+        };
+        if let Some(e) = v["error"].as_str() {
+            bail!("Ollama could not pull {model}: {e}");
+        }
+        let Some(step) = v["status"].as_str() else {
+            continue;
+        };
+        if step == "success" {
+            succeeded = true;
+        }
+        let tenth = match (v["completed"].as_u64(), v["total"].as_u64()) {
+            (Some(done), Some(total)) if total > 0 => done.saturating_mul(10) / total,
+            _ => 0,
+        };
+        let shown = (step.to_string(), tenth);
+        if last_shown.as_ref() != Some(&shown) {
+            let _ = if v["total"].as_u64().is_some_and(|t| t > 0) {
+                writeln!(progress, "ollama:   {model}: {step} {}%", tenth * 10)
+            } else {
+                writeln!(progress, "ollama:   {model}: {step}")
+            };
+            last_shown = Some(shown);
+        }
+    }
+    if !status.is_success() {
+        bail!("Ollama answered {status} to the pull of {model} at {endpoint}");
+    }
+    if !succeeded {
+        bail!("Ollama stopped the pull of {model} before it finished");
     }
     Ok(())
 }
@@ -260,7 +308,7 @@ pub fn preflight(
     url: &str,
     models: &OllamaModels,
     consent: &Consent,
-    pull: fn(&str) -> Result<()>,
+    pull: fn(&str, &str) -> Result<()>,
 ) -> (Vec<String>, Vec<String>) {
     let mut lines = Vec::new();
     let mut warnings = Vec::new();
@@ -297,7 +345,7 @@ pub fn preflight(
     warnings.extend(refusals);
     if !missing_required.is_empty() {
         if consent.to_pull_required(&format!("pull {}?", with_sizes(&missing_required))) {
-            pull_each(&missing_required, pull, &mut lines, &mut warnings);
+            pull_each(url, &missing_required, pull, &mut lines, &mut warnings);
         } else {
             warnings.push(format!(
                 "missing model(s): {} — run: {}",
@@ -316,7 +364,13 @@ pub fn preflight(
             with_sizes(std::slice::from_ref(m))
         );
         if consent.to_pull_optional(&question) {
-            pull_each(std::slice::from_ref(m), pull, &mut lines, &mut warnings);
+            pull_each(
+                url,
+                std::slice::from_ref(m),
+                pull,
+                &mut lines,
+                &mut warnings,
+            );
         } else {
             lines.push(format!("ollama:   {}", optional_model_advice(m)));
         }
@@ -325,13 +379,14 @@ pub fn preflight(
 }
 
 fn pull_each(
+    url: &str,
     models: &[String],
-    pull: fn(&str) -> Result<()>,
+    pull: fn(&str, &str) -> Result<()>,
     lines: &mut Vec<String>,
     warnings: &mut Vec<String>,
 ) {
     for m in models {
-        match pull(m) {
+        match pull(url, m) {
             Ok(()) => lines.push(format!("ollama:   pulled {m}")),
             Err(e) => warnings.push(format!("{e:#}; run: ollama pull {m}")),
         }
