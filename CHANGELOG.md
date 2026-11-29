@@ -12,6 +12,20 @@
   apply, and stays JSON when none do. When lessons apply, the notice reaches
   Claude as context but Claude Code does not show it to you as a message.
 
+### CLI
+
+- **`rhebok status --json` prints the status report as one JSON object.**
+  Scripts, CI health checks and bug reports no longer parse the aligned text.
+  It carries the same facts: the document, section and pending-vector counts,
+  the stored and configured model, every install check with its `ok` flag,
+  config problems, `store_unavailable` (the error that stopped the index from
+  opening, null when it opens), memory and usage counts, the embedding backend,
+  the hook and MCP tiers, the Ollama and OCR lines, index progress, skipped
+  files, the build hash and the hook binary's verdict. It exits 0 like the text report, also with no index, and it
+  never includes the remote embedding token. The text report is unchanged,
+  except that it now also says when a backfill is running between batches,
+  which `indexing` in the JSON already counts.
+
 ### MCP
 
 - **Every tool is renamed to one verb-then-noun pattern:** `rhebok_search` is

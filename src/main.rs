@@ -4,7 +4,7 @@ use rhebok::budget::{escape_reserved_tags, one_line, quote_lines, CONTEXT_PREAMB
 use rhebok::config::{Config, Profile, Surface};
 use rhebok::index::{discover, reindex_swap_with, Indexer, RebuildMode};
 use rhebok::retrieve::Retriever;
-use rhebok::store::{query::Hit, StatusSnapshot, Store};
+use rhebok::store::{query::Hit, Store};
 
 #[derive(Parser)]
 #[command(name = "rhebok", version, about = "Local RAG over your knowledge base")]
@@ -65,7 +65,11 @@ enum Cmd {
         cwd: Option<std::path::PathBuf>,
     },
     /// Show index size and configuration
-    Status,
+    Status {
+        /// Print the report as one JSON object
+        #[arg(long)]
+        json: bool,
+    },
     /// Check the embedding endpoint and the index agree
     Doctor,
     /// Add a single URL or file to the index
@@ -407,40 +411,6 @@ enum MemoryCmd {
     },
     /// Read JSON lines written by export and save each as a memory
     Import { file: std::path::PathBuf },
-}
-
-/// Render the progress file written by a running index, if one is active.
-///
-/// Returns `None` when no run is in progress, and also when the file is stale:
-/// a killed indexer cannot clean up after itself, so a progress file whose
-/// process is gone must not be reported as live work.
-fn read_progress(path: &std::path::Path) -> Option<String> {
-    let raw = std::fs::read_to_string(path).ok()?;
-    let num = |k: &str| -> f64 {
-        raw.split(&format!("\"{k}\":"))
-            .nth(1)
-            .and_then(|s| {
-                s.split(|c: char| !c.is_ascii_digit() && c != '.' && c != '-')
-                    .find(|t| !t.is_empty())
-            })
-            .and_then(|t| t.parse().ok())
-            .unwrap_or(0.0)
-    };
-    let pid = num("pid") as u32;
-    if pid != 0 && !rhebok::index::pid_is_alive(pid) {
-        let _ = std::fs::remove_file(path);
-        return None;
-    }
-    let mins = |s: f64| format!("{}m{:02}s", (s as u64) / 60, (s as u64) % 60);
-    Some(format!(
-        "{:.1}%  {}/{} docs  {} chunks  {} elapsed  {} left",
-        num("pct"),
-        num("docs_done") as u64,
-        num("docs_total") as u64,
-        num("chunks") as u64,
-        mins(num("elapsed_s")),
-        mins(num("eta_s")),
-    ))
 }
 
 fn confirm_on_stdin(question: &str, default_yes: bool) -> bool {
@@ -1015,293 +985,12 @@ fn main() -> Result<()> {
                 }
             }
         }
-        Cmd::Status => {
-            let cfg_path = Config::config_path();
-            let db = Config::db_path();
-            let opened = Store::open_existing(&db, cfg.embed.dimensions);
-            // A missing index (fresh machine, `rhebok index` never run) is a
-            // normal empty state — `open_existing`'s own "no index at ..."
-            // error names it. Any other failure to open — most often
-            // `LOAD EXTENSION vector` refusing to load — is a broken build,
-            // and must say so on both stderr and in the status line itself.
-            // Rendering it as "documents: 0" would read as an empty knowledge
-            // base instead of a link/toolchain problem the user needs to fix.
-            let store_broken = match &opened {
-                Ok(_) => None,
-                Err(e) if e.downcast_ref::<rhebok::store::NoIndex>().is_some() => None,
-                Err(e) => {
-                    eprintln!("rhebok: status — the store could not be opened: {e:#}");
-                    Some(
-                        e.downcast_ref::<rhebok::store::VectorExtensionMissing>()
-                            .map(ToString::to_string)
-                            .unwrap_or_else(|| "could not open (see stderr)".to_string()),
-                    )
-                }
-            };
-            let snap = opened
-                .map(|s| s.status_snapshot())
-                .unwrap_or(StatusSnapshot {
-                    documents: 0,
-                    chunks: 0,
-                    model: None,
-                    skipped: Vec::new(),
-                    vectors_pending: 0,
-                });
-            let (skipped, skipped_ignored) = rhebok::skip::split_ignored(snap.skipped, &cfg.ignore);
-            let paths = rhebok::setup::Paths::from_env();
-            let installed = env!("CARGO_PKG_VERSION");
-            println!(
-                "version:    {}",
-                rhebok::update::version_line(
-                    installed,
-                    rhebok::update::UpdateCheck::read(&paths.update_json).as_ref(),
-                    rhebok::update::Status::running(&paths.update_status).as_ref(),
-                    rhebok::update::now(),
-                )
-            );
-            let checks = rhebok::setup::install::install_checks(
-                &paths,
-                &rhebok::setup::claude::ClaudeCli::from_env(),
-                installed,
-                &std::env::current_exe().unwrap_or_default(),
-            );
-            let failed: Vec<_> = checks.iter().filter(|c| !c.ok).collect();
-            if failed.is_empty() {
-                println!("install:    {}  ok", paths.root.display());
+        Cmd::Status { json } => {
+            let report = rhebok::status::gather(&cfg);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
             } else {
-                println!(
-                    "install:    {}  {} problem(s) — run rhebok install",
-                    paths.root.display(),
-                    failed.len()
-                );
-                for c in failed {
-                    println!("  - {}: {}", c.name, c.detail);
-                }
-            }
-            println!("config:     {}", cfg_path.display());
-            let config_errors = rhebok::config::edit::read_document(&cfg_path)
-                .ok()
-                .flatten()
-                .map(|text| rhebok::config::check::check(&text))
-                .unwrap_or_default();
-            if !config_errors.is_empty() {
-                println!(
-                    "            {} problem(s) — run rhebok config check; the hook ignores what it cannot read",
-                    config_errors.len()
-                );
-                for e in &config_errors {
-                    println!("  - {e}");
-                }
-            }
-            println!("database:   {}", db.display());
-            if let Some(why) = &store_broken {
-                println!("store:      UNAVAILABLE — {why}; counts below are not meaningful");
-            }
-            println!("documents:  {}", snap.documents);
-            match rhebok::memory::counts_at(&rhebok::memory::default_root()) {
-                Ok(counts) => {
-                    let mut kinds: Vec<String> = counts
-                        .iter()
-                        .map(|(k, n)| {
-                            format!("{n} {}{}", k.as_str(), if *n == 1 { "" } else { "s" })
-                        })
-                        .collect();
-                    kinds.sort();
-                    if kinds.is_empty() {
-                        println!("memory:     none");
-                    } else {
-                        println!("memory:     {}", kinds.join(", "));
-                    }
-                }
-                Err(e) => {
-                    eprintln!("rhebok: status — the memory store could not be read: {e:#}");
-                    println!(
-                        "memory:     UNAVAILABLE — could not read the memory store (see stderr)"
-                    );
-                }
-            }
-            // A half-embedded index that presents as complete is a worse
-            // outcome than the slow synchronous index this task replaces, so
-            // the backlog is always named explicitly rather than folded
-            // silently into the chunk count.
-            if snap.vectors_pending > 0 {
-                println!(
-                    "chunks:     {} ({} vectors pending — run `rhebok index --backfill`)",
-                    snap.chunks, snap.vectors_pending
-                );
-            } else {
-                println!("chunks:     {}", snap.chunks);
-            }
-            let db = Config::db_path();
-            match rhebok::usage::load(&db) {
-                Ok(map) => println!(
-                    "usage:      {} documents retrieved, {} records waiting for the next index",
-                    map.len(),
-                    rhebok::usage::pending(&db)
-                ),
-                Err(e) => println!("usage:      UNAVAILABLE — {e:#}"),
-            }
-            println!(
-                "model:      {} (configured: {})",
-                snap.model.as_deref().unwrap_or("-"),
-                cfg.embed.model
-            );
-            match (&cfg.embed.remote, &cfg.embed.remote_error) {
-                (_, Some(e)) => println!("embed:      MISCONFIGURED — {e}"),
-                (Some(r), None) => {
-                    println!("embed:      {} (model {}; ollama bypassed)", r.url, r.model)
-                }
-                (None, None) => println!("embed:      {} (ollama)", cfg.embed.ollama_url),
-            }
-            let hq = cfg.quality_for(Surface::Hook);
-            let mq = cfg.quality_for(Surface::Mcp);
-            println!("hook:       tier {hq} ({})", Profile::tier(hq).name);
-            println!("prehook:    {}", cfg.prehook.injector.describe());
-            if let Ok(here) = std::env::current_dir() {
-                for line in
-                    rhebok::project::describe(&rhebok::project::resolve(&cfg, &here), &here).lines()
-                {
-                    println!("project:    {line}");
-                }
-            }
-            println!("mcp:        tier {mq} ({})", Profile::tier(mq).name);
-            println!("sources:    {}", cfg.sources.len());
-            #[cfg(feature = "backup")]
-            if rhebok::backup::is_configured(&cfg) {
-                println!(
-                    "backup:     {} ({})",
-                    rhebok::backup::describe_age(rhebok::backup::read_stamp(&db)),
-                    cfg.backup.targets.join(", ")
-                );
-            }
-
-            for line in rhebok::setup::ollama::status_lines(
-                &cfg.embed.ollama_url,
-                &rhebok::setup::ollama::ollama_models(&cfg),
-            ) {
-                println!("ollama:     {line}");
-            }
-
-            // Scanned PDFs are read only if two external libraries are present,
-            // and neither is discoverable by default on macOS. Reporting them
-            // here is the difference between "OCR is on" and OCR actually
-            // having a chance to run. Location only — a library that is found
-            // can still fail to load, so this never claims OCR works.
-            match cfg.pdf.ocr {
-                rhebok::config::OcrMode::Off => println!("ocr:        off"),
-                mode => {
-                    let libs = rhebok::loaders::pdf::ocr_library_paths(&cfg.pdf);
-                    let missing: Vec<&str> = libs
-                        .iter()
-                        .filter(|(_, path)| path.is_none())
-                        .map(|(name, _)| *name)
-                        .collect();
-                    let mode = if matches!(mode, rhebok::config::OcrMode::Force) {
-                        "force"
-                    } else {
-                        "auto"
-                    };
-                    // Reported beside the library paths for the same reason
-                    // they are: an offline install that silently tried the
-                    // network, or a locked-down one that silently did not,
-                    // both look like "OCR did nothing".
-                    //
-                    // UNCONDITIONAL, symmetric with the `ocr:` line below.
-                    // Printing only the offline case meant a user who had
-                    // explicitly set `if-missing` saw exactly what a user who
-                    // had set nothing saw, so the setting could not be
-                    // confirmed to have taken effect from the tool's own
-                    // output — which is the shape of thing this project's
-                    // failure culture exists to refuse.
-                    println!(
-                        "ocr models: {}",
-                        match cfg.pdf.model_downloads {
-                            rhebok::config::ModelDownloads::Offline => "offline (never downloaded)",
-                            rhebok::config::ModelDownloads::IfMissing =>
-                                "if-missing (downloaded on first use)",
-                        }
-                    );
-                    println!(
-                        "ocr:        {}",
-                        rhebok::loaders::pdf::describe_ocr(mode, &cfg.pdf, &missing)
-                    );
-                }
-            }
-
-            // A run in progress. The SessionStart indexer is detached and its
-            // stderr goes to a log file, so without this there is no way to ask
-            // how far a background index has got — or whether one is running.
-            if let Some(p) = read_progress(&db.with_extension("progress")) {
-                println!("indexing:   {p}");
-            } else if rhebok::index::IndexLock::is_held(&db) {
-                println!("indexing:   starting…");
-            }
-            // The last run's skips. Without this the only report was an
-            // `eprintln!` from a process whose stderr goes to a log nobody
-            // opens, so a scanned PDF vanished from search with no explanation.
-            if skipped.is_empty() && skipped_ignored == 0 {
-                println!("skipped:    none");
-            } else if skipped.is_empty() {
-                println!("skipped:    none shown, {skipped_ignored} matched by `ignore`");
-            } else {
-                println!("skipped:    {} (not indexed)", skipped.len());
-                for line in skipped.iter().take(10) {
-                    println!("  - {line}");
-                }
-                if skipped.len() > 10 {
-                    println!("  … and {} more", skipped.len() - 10);
-                }
-            }
-
-            match std::env::current_exe().and_then(|p| rhebok::sha256::hex_of_file(&p)) {
-                Ok(h) => println!("build:      {h}"),
-                Err(e) => {
-                    println!("build:      unknown (could not read this binary's own bytes: {e})")
-                }
-            }
-            match std::fs::metadata(&paths.bin) {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => println!(
-                    "hook binary:{} — not installed yet (run `rhebok install`)",
-                    paths.bin.display()
-                ),
-                Err(e) => println!("hook binary:{} — could not read ({e})", paths.bin.display()),
-                Ok(_) => {
-                    let theirs = match rhebok::sha256::hex_of_file(&paths.bin) {
-                        Ok(h) => h,
-                        Err(e) => {
-                            println!("hook binary:{} — could not read ({e})", paths.bin.display());
-                            return Ok(());
-                        }
-                    };
-                    match std::env::current_exe() {
-                        Err(e) => println!(
-                            "hook binary:{} — could not determine this binary's own path to compare ({e})",
-                            paths.bin.display()
-                        ),
-                        Ok(mine_path) => match rhebok::sha256::hex_of_file(&mine_path) {
-                            Err(e) => println!(
-                                "hook binary:{} — could not read this binary's own bytes to compare ({e})",
-                                paths.bin.display()
-                            ),
-                            Ok(mine) => {
-                                let verdict = if theirs == mine {
-                                    "same as this binary"
-                                } else {
-                                    "MISMATCH — the hook runs a different build"
-                                };
-                                println!("hook binary:{} — {verdict}", paths.bin.display());
-                                if theirs != mine {
-                                    println!(
-                                        "            fix: rm -f {} && cp {} {}",
-                                        paths.bin.display(),
-                                        mine_path.display(),
-                                        paths.bin.display()
-                                    );
-                                }
-                            }
-                        },
-                    }
-                }
+                print!("{}", report.text());
             }
         }
 
