@@ -239,3 +239,131 @@ fn an_ollama_server_error_is_not_blamed_on_the_model() {
         assert!(!err.contains("rejected model"), "{status}: {err}");
     }
 }
+
+fn scripted(
+    answers: Vec<(&'static str, &'static str)>,
+) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let seen = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = seen.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let mut buf = [0u8; 65536];
+            let _ = stream.read(&mut buf);
+            let n = counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let (status, body) = answers[n.min(answers.len() - 1)];
+            if status == "DROP" {
+                drop(stream);
+                continue;
+            }
+            let resp = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        }
+    });
+    (url, seen)
+}
+
+fn narrow(url: String) -> OllamaEmbedder {
+    let mut c = cfg();
+    c.ollama_url = url;
+    c.dimensions = 2;
+    OllamaEmbedder::new(&c)
+}
+
+const ONE_VECTOR: &str = r#"{"embeddings":[[3.0,4.0]]}"#;
+const UNAVAILABLE: (&str, &str) = ("503 Service Unavailable", r#"{"error":"loading"}"#);
+
+fn requests(seen: &std::sync::atomic::AtomicUsize) -> usize {
+    seen.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+#[test]
+fn a_bulk_embed_survives_one_unavailable_answer() {
+    let (url, seen) = scripted(vec![UNAVAILABLE, ("200 OK", ONE_VECTOR)]);
+    let out = narrow(url).embed_documents(&["a".into()]).unwrap();
+    assert!((out[0][0] - 0.6).abs() < 1e-5, "{out:?}");
+    assert_eq!(requests(&seen), 2);
+}
+
+#[test]
+fn a_bulk_embed_survives_a_dropped_connection() {
+    let (url, seen) = scripted(vec![("DROP", ""), ("200 OK", ONE_VECTOR)]);
+    narrow(url).embed_documents(&["a".into()]).unwrap();
+    assert_eq!(requests(&seen), 2);
+}
+
+#[test]
+fn a_bulk_embed_that_stays_unavailable_gives_up_with_todays_error() {
+    let (url, seen) = scripted(vec![UNAVAILABLE]);
+    let err = format!(
+        "{:#}",
+        narrow(url).embed_documents(&["a".into()]).unwrap_err()
+    );
+    assert!(err.contains("ollama answered 503"), "{err}");
+    assert_eq!(requests(&seen), rhebok::embed::BULK_ATTEMPTS as usize);
+}
+
+#[test]
+fn a_permanent_refusal_is_asked_once() {
+    for status in [
+        "400 Bad Request",
+        "401 Unauthorized",
+        "403 Forbidden",
+        "404 Not Found",
+        "500 Internal Server Error",
+    ] {
+        let (url, seen) = scripted(vec![
+            (status, r#"{"error":"nope"}"#),
+            ("200 OK", ONE_VECTOR),
+        ]);
+        assert!(narrow(url).embed_documents(&["a".into()]).is_err());
+        assert_eq!(requests(&seen), 1, "{status}");
+    }
+}
+
+#[test]
+fn an_answer_that_does_not_decode_is_asked_once() {
+    for body in [r#"{"embeddings":[]}"#, r#"{"embeddings":[[1.0]]}"#] {
+        let (url, seen) = scripted(vec![("200 OK", body), ("200 OK", ONE_VECTOR)]);
+        assert!(narrow(url).embed_documents(&["a".into()]).is_err());
+        assert_eq!(requests(&seen), 1, "{body}");
+    }
+}
+
+#[test]
+fn a_query_is_asked_once_even_when_the_answer_is_transient() {
+    let (url, seen) = scripted(vec![UNAVAILABLE, ("200 OK", ONE_VECTOR)]);
+    assert!(narrow(url).embed_query("q").is_err());
+    assert_eq!(requests(&seen), 1);
+}
+
+#[test]
+fn a_warm_is_asked_once_even_when_the_answer_is_transient() {
+    let (url, seen) = scripted(vec![UNAVAILABLE, ("200 OK", ONE_VECTOR)]);
+    narrow(url).warm().unwrap();
+    assert_eq!(requests(&seen), 1);
+}
+
+#[test]
+fn a_refused_connection_is_transient() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    drop(listener);
+    let err = narrow(url).embed_query("q").unwrap_err();
+    assert!(rhebok::embed::transient(&err), "{err:#}");
+}
+
+#[test]
+fn a_url_that_cannot_be_sent_to_is_not_transient() {
+    for url in ["not a url", "ftp://127.0.0.1:1"] {
+        let err = narrow(url.into())
+            .embed_documents(&["a".into()])
+            .unwrap_err();
+        assert!(!rhebok::embed::transient(&err), "{url}: {err:#}");
+    }
+}

@@ -606,6 +606,79 @@ fn search_reports_a_blown_budget_on_stderr_instead_of_silently_skipping_stages()
     serde_json::from_str::<serde_json::Value>(stdout.trim())
         .unwrap_or_else(|e| panic!("stdout not JSON ({e}): {stdout}"));
 }
+
+fn index_against_a_briefly_unavailable_embedder(
+    embedder: &str,
+    embed_path: &str,
+    embeds: &std::sync::atomic::AtomicUsize,
+    configure: impl Fn(&mut Command, &str) -> String,
+) {
+    let t = tempfile::tempdir().unwrap();
+    let notes = t.path().join("notes");
+    std::fs::create_dir_all(&notes).unwrap();
+    for i in 0..3 {
+        std::fs::write(
+            notes.join(format!("n{i}.md")),
+            format!("# Pooling {i}\n\nPgBouncer runs in transaction mode, note {i}."),
+        )
+        .unwrap();
+    }
+    let mut index = rhebok(t.path());
+    let ollama_url = configure(&mut index, embedder);
+    std::fs::write(
+        t.path().join("config.toml"),
+        format!(
+            "index_transcripts = false\nsources = [\"{}\"]\n\n[embed]\nollama_url = \"{ollama_url}\"\nconcurrency = 1\n",
+            notes.display()
+        ),
+    )
+    .unwrap();
+
+    let out = index.arg("index").output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "stderr: {err}");
+    assert!(
+        err.contains(&format!("embedding at {embedder}{embed_path} failed"))
+            && err.contains("503")
+            && err.contains("attempt 2 of 3"),
+        "the retry must be announced on stderr; got: {err}"
+    );
+    assert!(
+        embeds.load(std::sync::atomic::Ordering::SeqCst) >= 4,
+        "three notes plus the retried request"
+    );
+
+    let mut status = rhebok(t.path());
+    configure(&mut status, embedder);
+    let status = status.arg("status").output().unwrap();
+    let status = String::from_utf8_lossy(&status.stdout);
+    assert!(
+        status
+            .lines()
+            .any(|l| l.split_whitespace().collect::<Vec<_>>() == ["documents:", "3"]),
+        "every note must be indexed despite the 503; got: {status}"
+    );
+}
+
+#[test]
+fn an_index_survives_an_ollama_that_is_briefly_unavailable() {
+    let (ollama, embeds) = common::fake_ollama_unavailable_for_first_embeds(1);
+    index_against_a_briefly_unavailable_embedder(&ollama, "/api/embed", &embeds, |_, url| {
+        url.to_string()
+    });
+}
+
+#[test]
+fn an_index_survives_a_remote_endpoint_that_is_briefly_unavailable() {
+    let (remote, embeds) = common::fake_remote_unavailable_for_first_embeds(1);
+    index_against_a_briefly_unavailable_embedder(&remote, "/v1/embeddings", &embeds, |c, url| {
+        c.env("RHEBOK_EMBED_URL", url)
+            .env("RHEBOK_EMBED_MODEL", "wire-name")
+            .env("RHEBOK_EMBED_TOKEN", "tok");
+        "http://127.0.0.1:1".to_string()
+    });
+}
+
 #[test]
 fn the_pack_rows_lifecycle_byte_demotes_a_superseded_document() {
     let t = tempfile::tempdir().unwrap();

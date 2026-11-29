@@ -522,6 +522,17 @@ prompt can wait. rhebok loads it in the background at session start, and again
 when a prompt times out; that prompt reports `loading it in the background` on
 stderr and injects nothing, and the next one finds the model ready.
 
+Indexing tries a failed batch again when the failure is likely to pass: a
+refused or dropped connection, or an answer of `429`, `502`, `503` or `504`.
+This applies to Ollama and to a remote endpoint. rhebok tries each batch at
+most 3 times. It waits 0.5 to 1 second before the second try and 1 to 2
+seconds before the third. Each retry prints one line on stderr that names the
+endpoint and the attempt. If the last try fails, the run stops with the same
+error as before. A token or model that the server refuses (`400`, `401`,
+`403`, `404`), a `500`, an answer that does not decode, and a batch that is
+still unanswered after 120 seconds are not tried again. A prompt's own embed is
+never tried again, because the hook must answer within 5 seconds.
+
 Run `rhebok doctor` after any change. It checks the file, the endpoint, the
 token, the model, the dimensions, and whether the endpoint still agrees with
 the vectors already in your index, and exits non-zero if anything fails.

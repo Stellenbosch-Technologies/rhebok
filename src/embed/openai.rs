@@ -1,5 +1,5 @@
 use super::ollama::PrefixScheme;
-use super::{decode_vectors, Embedder};
+use super::{decode_vectors, retrying_transient, Embedder, EndpointAnswered};
 use crate::config::EmbedConfig;
 use crate::env_file::RemoteEmbed;
 use anyhow::{Context, Result};
@@ -41,14 +41,18 @@ impl OpenAiEmbedder {
         }
     }
 
+    fn embed_endpoint(&self) -> String {
+        format!("{}/v1/embeddings", self.url)
+    }
+
     fn call_with(
         &self,
         client: &reqwest::blocking::Client,
-        inputs: Vec<String>,
+        inputs: &[String],
     ) -> Result<Vec<Vec<f32>>> {
         let expected = inputs.len();
         let body = serde_json::json!({ "model": self.wire_model, "input": inputs });
-        let request = client.post(format!("{}/v1/embeddings", self.url));
+        let request = client.post(self.embed_endpoint());
         let request = match &self.token {
             Some(token) => request.bearer_auth(token),
             None => request,
@@ -84,11 +88,13 @@ impl OpenAiEmbedder {
                 self.wire_model
             );
         }
-        anyhow::ensure!(
-            status.is_success(),
-            "{} answered {status} to /v1/embeddings",
-            self.url
-        );
+        if !status.is_success() {
+            return Err(EndpointAnswered::new(
+                status,
+                format!("{} answered {status} to /v1/embeddings", self.url),
+            )
+            .into());
+        }
         let resp: serde_json::Value = resp.json().with_context(|| {
             format!(
                 "{} answered /v1/embeddings with something that is not JSON",
@@ -132,23 +138,24 @@ impl OpenAiEmbedder {
 impl Embedder for OpenAiEmbedder {
     fn embed_documents(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
         let mut out = Vec::with_capacity(texts.len());
+        let endpoint = self.embed_endpoint();
         for batch in texts.chunks(self.batch) {
-            out.extend(self.call_with(
-                &self.client,
-                batch.iter().map(|t| self.scheme.doc(t)).collect(),
-            )?);
+            let inputs: Vec<String> = batch.iter().map(|t| self.scheme.doc(t)).collect();
+            out.extend(retrying_transient(&endpoint, || {
+                self.call_with(&self.client, &inputs)
+            })?);
         }
         Ok(out)
     }
 
     fn embed_query(&self, text: &str) -> Result<Vec<f32>> {
-        self.call_with(&self.query_client, vec![self.scheme.query(text)])?
+        self.call_with(&self.query_client, &[self.scheme.query(text)])?
             .pop()
             .context("empty embedding response")
     }
 
     fn warm(&self) -> Result<()> {
-        let _ = self.call_with(&self.query_client, vec!["warm".to_string()]);
+        let _ = self.call_with(&self.query_client, &["warm".to_string()]);
         Ok(())
     }
 

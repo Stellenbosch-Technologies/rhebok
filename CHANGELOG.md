@@ -71,6 +71,18 @@
   because its text has not changed. `rhebok index --reindex` restores every
   such link at once, but it embeds every note again.
 
+### Indexing
+
+- **A short embedding outage no longer ends an index run.** When Ollama or a
+  remote endpoint refuses or drops a connection, or answers `429`, `502`,
+  `503` or `504`, `rhebok index` tries that batch again, at most 3 times in
+  all. It waits 0.5 to 1 second before the second try and 1 to 2 seconds
+  before the third. Each retry prints one line on stderr that names the
+  endpoint and the attempt. Before, one `503` while a server reloaded its
+  model stopped the run, and the run's work was lost. Refusals of the token or
+  model, a `500`, answers that do not decode, and the 120-second timeout still
+  fail at once, and a prompt's own embed is still tried only once.
+
 ## 0.2.3 — 2026-11-26
 
 ### Scanned PDFs

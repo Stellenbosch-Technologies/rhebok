@@ -101,6 +101,97 @@ pub fn unreachable(e: &anyhow::Error) -> bool {
         .any(reqwest::Error::is_connect)
 }
 
+#[derive(Debug)]
+pub struct EndpointAnswered {
+    pub status: reqwest::StatusCode,
+    message: String,
+}
+
+impl EndpointAnswered {
+    pub(crate) fn new(status: reqwest::StatusCode, message: String) -> Self {
+        Self { status, message }
+    }
+}
+
+impl std::fmt::Display for EndpointAnswered {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for EndpointAnswered {}
+
+pub fn transient(e: &anyhow::Error) -> bool {
+    if timed_out(e) {
+        return false;
+    }
+    e.chain().any(|cause| {
+        if let Some(http) = cause.downcast_ref::<reqwest::Error>() {
+            return http.is_request();
+        }
+        cause
+            .downcast_ref::<EndpointAnswered>()
+            .is_some_and(|answered| matches!(answered.status.as_u16(), 429 | 502 | 503 | 504))
+    })
+}
+
+pub const BULK_ATTEMPTS: u32 = 3;
+
+pub(crate) fn retrying_transient<T>(endpoint: &str, call: impl FnMut() -> Result<T>) -> Result<T> {
+    retry_transient_with(
+        endpoint,
+        BULK_ATTEMPTS,
+        jittered_backoff,
+        announce_on_stderr,
+        call,
+    )
+}
+
+fn announce_on_stderr(notice: &str) {
+    use std::io::IsTerminal;
+    let clear_progress_line = if std::io::stderr().is_terminal() {
+        "\r\x1b[2K"
+    } else {
+        ""
+    };
+    eprintln!("{clear_progress_line}{notice}");
+}
+
+fn retry_transient_with<T>(
+    endpoint: &str,
+    attempts: u32,
+    backoff: impl Fn(u32) -> std::time::Duration,
+    mut notify: impl FnMut(&str),
+    mut call: impl FnMut() -> Result<T>,
+) -> Result<T> {
+    let mut attempt = 1;
+    loop {
+        match call() {
+            Err(e) if attempt < attempts && transient(&e) => {
+                let wait = backoff(attempt);
+                attempt += 1;
+                notify(&format!(
+                    "rhebok: embedding at {endpoint} failed ({e:#}); retrying in {:.1}s, \
+                     attempt {attempt} of {attempts}",
+                    wait.as_secs_f64()
+                ));
+                std::thread::sleep(wait);
+            }
+            outcome => return outcome,
+        }
+    }
+}
+
+fn jittered_backoff(failed_attempt: u32) -> std::time::Duration {
+    use std::hash::{BuildHasher, Hasher};
+    let ceiling_ms = 1000u64 << failed_attempt.saturating_sub(1).min(2);
+    let noise = std::collections::hash_map::RandomState::new()
+        .build_hasher()
+        .finish();
+    let fraction = 0.5 + 0.5 * (noise % 1000) as f64 / 1000.0;
+    std::time::Duration::from_millis((ceiling_ms as f64 * fraction) as u64)
+}
+
 pub fn for_config(cfg: &crate::config::EmbedConfig) -> Result<Box<dyn Embedder>> {
     if let Some(e) = &cfg.remote_error {
         anyhow::bail!("{e}");
@@ -135,6 +226,99 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("2 dimensions") && err.contains("512"), "{err}");
+    }
+
+    fn answered(status: u16) -> anyhow::Error {
+        anyhow::Error::new(EndpointAnswered::new(
+            reqwest::StatusCode::from_u16(status).unwrap(),
+            format!("the endpoint answered {status}"),
+        ))
+    }
+
+    #[test]
+    fn only_overload_and_gateway_statuses_are_transient() {
+        for status in [429, 502, 503, 504] {
+            assert!(transient(&answered(status)), "{status}");
+        }
+        for status in [400, 401, 403, 404, 500, 501] {
+            assert!(!transient(&answered(status)), "{status}");
+        }
+    }
+
+    #[test]
+    fn a_transient_status_is_found_under_added_context() {
+        assert!(transient(&answered(503).context("while indexing")));
+    }
+
+    #[test]
+    fn an_error_that_only_says_503_in_its_text_is_not_transient() {
+        assert!(!transient(&anyhow::anyhow!(
+            "the endpoint answered 503 Service Unavailable"
+        )));
+    }
+
+    fn run_with(outcomes: Vec<Result<u32>>) -> (Result<u32>, usize, Vec<String>) {
+        let mut outcomes = outcomes.into_iter();
+        let mut calls = 0;
+        let mut notices = Vec::new();
+        let result = retry_transient_with(
+            "http://host:1/api/embed",
+            3,
+            |_| std::time::Duration::ZERO,
+            |n| notices.push(n.to_string()),
+            || {
+                calls += 1;
+                outcomes.next().unwrap()
+            },
+        );
+        (result, calls, notices)
+    }
+
+    #[test]
+    fn a_transient_failure_is_retried_and_announced_with_endpoint_and_attempt() {
+        let (result, calls, notices) = run_with(vec![Err(answered(503)), Ok(7)]);
+        assert_eq!(result.unwrap(), 7);
+        assert_eq!(calls, 2);
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        assert!(
+            notices[0].contains("http://host:1/api/embed"),
+            "{notices:?}"
+        );
+        assert!(notices[0].contains("attempt 2 of 3"), "{notices:?}");
+        assert!(notices[0].contains("503"), "{notices:?}");
+    }
+
+    #[test]
+    fn a_permanent_failure_is_returned_after_one_call() {
+        let (result, calls, notices) = run_with(vec![Err(answered(404)), Ok(7)]);
+        assert_eq!(result.unwrap_err().to_string(), "the endpoint answered 404");
+        assert_eq!(calls, 1);
+        assert!(notices.is_empty(), "{notices:?}");
+    }
+
+    #[test]
+    fn the_last_attempt_returns_its_own_error_unchanged() {
+        let (result, calls, notices) = run_with(vec![
+            Err(answered(503)),
+            Err(answered(502)),
+            Err(answered(504)),
+            Ok(7),
+        ]);
+        assert_eq!(result.unwrap_err().to_string(), "the endpoint answered 504");
+        assert_eq!(calls, 3);
+        assert_eq!(notices.len(), 2, "{notices:?}");
+        assert!(notices[1].contains("attempt 3 of 3"), "{notices:?}");
+    }
+
+    #[test]
+    fn the_backoff_starts_near_a_second_and_doubles() {
+        for _ in 0..50 {
+            let first = jittered_backoff(1).as_millis();
+            let second = jittered_backoff(2).as_millis();
+            assert!((500..=1000).contains(&first), "{first}");
+            assert!((1000..=2000).contains(&second), "{second}");
+            assert!(jittered_backoff(9).as_millis() <= 4000);
+        }
     }
 
     #[test]

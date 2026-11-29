@@ -62,6 +62,13 @@ and forward with `ssh -L 7331:127.0.0.1:7331 <host>`. Behind a reverse proxy,
 make the proxy rewrite `Host` to `127.0.0.1:<dashboard port>`; see
 [Security model](security-model.md#the-dashboard), which also covers `Origin`.
 
+**`rhebok index` prints "retrying in 0.8s, attempt 2 of 3".** The embedding
+server refused or dropped a connection, or answered `429`, `502`, `503` or
+`504`, and rhebok is trying that batch again. One such line is normal while
+Ollama restarts or a remote server reloads its model. If all 3 tries fail, the
+run stops with the server's error; see
+[Embedding somewhere other than local Ollama](configuration.md#embedding-somewhere-other-than-local-ollama).
+
 **Update messages.** "No rhebok release has been published yet" means there is
 nothing to update to. "GitHub refused the request" usually means GitHub's
 limit of 60 anonymous requests an hour; see
