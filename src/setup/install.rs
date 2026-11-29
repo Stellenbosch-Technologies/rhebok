@@ -77,7 +77,7 @@ pub fn install(paths: &Paths, opts: &InstallOpts) -> Result<InstallReport> {
             prefix.join("bin").display()
         ));
     } else {
-        link_onto_path(paths, &mut r);
+        link_onto_path(paths, opts.quiet, &mut r);
     }
 
     let fresh = !opts.config_path.is_file();
@@ -215,12 +215,15 @@ fn require_the_linked_keg(paths: &Paths, exe: &Path) -> Result<()> {
     }
 }
 
-fn link_onto_path(paths: &Paths, r: &mut InstallReport) {
+fn link_onto_path(paths: &Paths, quiet: bool, r: &mut InstallReport) {
     match link_binary(paths) {
         Ok(Some(link)) => {
             r.lines.push(format!("link:     {}", link.display()));
             if let Some(hint) = path_hint(&link) {
-                r.warnings.push(hint);
+                match paths.shell.as_ref().filter(|_| !quiet) {
+                    Some(shell) => put_on_path(shell, &link, hint, r),
+                    None => r.warnings.push(hint),
+                }
             }
         }
         Ok(None) => r.warnings.push(format!(
@@ -236,6 +239,41 @@ fn link_onto_path(paths: &Paths, r: &mut InstallReport) {
         Err(e) => r
             .warnings
             .push(format!("could not link `rhebok` onto PATH: {e:#}")),
+    }
+}
+
+fn put_on_path(
+    shell: &super::shell_path::ShellProfile,
+    link: &Path,
+    hint: String,
+    r: &mut InstallReport,
+) {
+    let Some(dir) = link.parent() else {
+        r.warnings.push(hint);
+        return;
+    };
+    let export = format!("export PATH=\"{}:$PATH\"", dir.display());
+    match shell.add(dir) {
+        Ok(written) if !written.is_empty() => r.lines.push(format!(
+            "path:     added {} to PATH in {}; open a new terminal to use `rhebok`, or run: {export}",
+            dir.display(),
+            written
+                .iter()
+                .map(|f| f.display().to_string())
+                .collect::<Vec<_>>()
+                .join(" and ")
+        )),
+        Ok(_) => r.lines.push(format!(
+            "path:     {} already puts {} on PATH; open a new terminal to use `rhebok`, or run: {export}",
+            shell
+                .files()
+                .iter()
+                .map(|f| f.display().to_string())
+                .collect::<Vec<_>>()
+                .join(" and "),
+            dir.display()
+        )),
+        Err(e) => r.warnings.push(format!("{hint}\n    ({e:#})")),
     }
 }
 
@@ -530,6 +568,18 @@ pub fn uninstall(paths: &Paths, opts: &UninstallOpts) -> Result<UninstallReport>
                 Err(e) => r
                     .warnings
                     .push(format!("could not remove {}: {e}", link.display())),
+            }
+        }
+    }
+
+    if let Some(shell) = &paths.shell {
+        for (file, result) in shell.remove() {
+            match result {
+                Ok(()) => r.lines.push(format!(
+                    "removed rhebok's PATH line from {}",
+                    file.display()
+                )),
+                Err(e) => r.warnings.push(format!("{e:#}")),
             }
         }
     }

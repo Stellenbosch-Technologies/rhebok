@@ -203,9 +203,14 @@ program is installed the mod injects nothing and the status line reads
 
 It prints what it did. Read the last lines:
 
-- **An `export PATH=...` line:** your shell can't find `rhebok` yet. Add that
-  line to your shell profile (`~/.zshrc` on a Mac, usually `~/.bashrc` on
-  Linux) and open a new terminal.
+- **A `path:` line:** the folder that holds `rhebok` was not on your PATH, so
+  the installer added it to your shell profile (`~/.zshrc` for zsh,
+  `~/.bashrc` and `~/.profile` or `~/.bash_profile` for bash, a file in
+  `~/.config/fish/conf.d` for fish, `~/.profile` for any other shell). Open a
+  new terminal, or run the `export PATH=...` command the line ends with. To
+  keep your profile untouched, add `--no-modify-path` (after `sh -s --` in the
+  one-line installer) or set `RHEBOK_NO_MODIFY_PATH=1`; the installer then
+  prints the `export PATH=...` line for you to add yourself.
 - **A warning:** run `rhebok install` again. It repairs whatever it can and
   names what it can't.
 
@@ -408,7 +413,7 @@ check = false
 ## Uninstall
 
 ```bash
-rhebok uninstall            # removes rhebok, its plugin, the PATH link, and its entries in every connected agent
+rhebok uninstall            # removes rhebok, its plugin, the PATH link and profile line, and its entries in every connected agent
 rhebok uninstall --purge    # also deletes everything rhebok stored: index, memories, config, golden set, backup key
 ```
 
@@ -536,8 +541,9 @@ Run `rhebok status` first. It names the problem.
 
 - **`install:` shows a failed check:** run `rhebok install` again. It repairs
   every check it can and prints the ones it cannot.
-- **`command not found: rhebok`:** add the `export PATH=...` line the
-  installer printed to your shell profile, then open a new terminal.
+- **`command not found: rhebok`:** open a new terminal, so your shell reads
+  the PATH line the installer added to your profile. If the installer printed
+  an `export PATH=...` line instead, add it to your shell profile first.
 - **macOS says it can't verify rhebok, or stops it the moment it starts:**
   the file came from a browser and still has the "downloaded" mark. Run
   `xattr -d com.apple.quarantine rhebok` on the unpacked file, or use Option A,

@@ -6,6 +6,7 @@ pub mod migrate;
 pub mod model;
 pub mod ollama;
 pub mod plugin;
+pub mod shell_path;
 
 use std::path::{Path, PathBuf};
 
@@ -22,6 +23,7 @@ pub struct Paths {
     pub claude_cache: PathBuf,
     pub applications: PathBuf,
     pub homebrew: Option<PathBuf>,
+    pub shell: Option<shell_path::ShellProfile>,
 }
 
 impl Paths {
@@ -41,6 +43,7 @@ impl Paths {
         let mut paths = Paths::at(&root, link_dirs, home.join(".claude/plugins/cache/rhebok"));
         paths.db = db;
         paths.applications = home.join("Applications");
+        paths.shell = shell_path::ShellProfile::from_env(&home);
         let exe = std::env::current_exe().and_then(|e| e.canonicalize()).ok();
         match exe.as_deref().and_then(homebrew_prefix) {
             Some(prefix) => paths.installed_by_homebrew(&prefix),
@@ -61,6 +64,7 @@ impl Paths {
             claude_cache,
             applications: root.join("Applications"),
             homebrew: None,
+            shell: None,
         }
     }
 

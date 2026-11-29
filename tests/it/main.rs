@@ -79,6 +79,7 @@ mod setup_install;
 mod setup_model;
 mod setup_ollama;
 mod setup_plugin;
+mod shell_path;
 mod slices;
 mod store;
 mod surface_weights;
