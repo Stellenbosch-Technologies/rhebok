@@ -265,3 +265,31 @@ the right version, a tier-2 search opens the database (the only check that
 the export-dynamic linker flag survived the release profile), the archive
 holds `rhebok`, `LICENSE` and `THIRD-PARTY-NOTICES.md` in that order, and the
 notices list the Rust crates and the font licence.
+
+## Clean install and update in Docker
+
+`scripts/install-sandbox.sh` installs the current checkout the way a new
+Linux user would, with nothing of this machine in reach (org ADR-0008). It
+builds the tree for Linux in a container, serves the result as a release
+from a second container, and runs Ollama in a third. Each scenario then
+runs in a new Ubuntu 24.04 container and prints `PASS` or `FAIL` per check:
+
+- `bare`: no Ollama. The installer exits 0, names what is missing, and a new
+  shell finds `rhebok`.
+- `ollama`: Ollama reachable, but no `ollama` program. The installer pulls
+  the embedding model and `rhebok status` finds it.
+- `update`: the newest GitHub release older than this checkout, then
+  `rhebok update` to this checkout.
+
+```bash
+scripts/install-sandbox.sh                # every scenario
+scripts/install-sandbox.sh update         # one scenario
+scripts/install-sandbox.sh --release --claude   # release profile, with Claude Code installed
+```
+
+Run it before a release that touches the installer or the updater. It needs
+Docker (Rancher Desktop works) and covers only the Linux build. The first run
+downloads a Rust toolchain, the crates and the embedding model into named
+volumes and takes about fifteen minutes; later runs reuse them.
+`--clean` removes those volumes, and `--keep` leaves the containers running
+so you can look inside.
