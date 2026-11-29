@@ -239,7 +239,9 @@ pub struct HitsOutput {
     pub notice: String,
     /// The excerpts. Empty when nothing matched.
     pub hits: Vec<HitOutput>,
-    /// Why the search could not run and what to do next: nothing indexed yet, the embedding server not reachable, or an index that must be rebuilt. Never a no-match. Null on every normal answer, an empty one included.
+    /// Why search results may be incomplete. Empty on normal answers, including a genuine no-match.
+    pub notes: Vec<String>,
+    /// Why the search could not run and what to do next. Never a no-match. Null when search ran, including an empty result; check `notes` for degradation.
     pub error: Option<String>,
 }
 
@@ -356,8 +358,14 @@ impl HitsOutput {
                     text: safe(&h.text),
                 })
                 .collect(),
+            notes: Vec::new(),
             error: None,
         }
+    }
+
+    pub fn with_notes(mut self, notes: Vec<String>) -> Self {
+        self.notes = notes;
+        self
     }
 
     pub fn refused(message: String) -> Self {
@@ -996,13 +1004,17 @@ impl RhebokTools {
         // actually about to run, not the surface's default — see the same
         // reasoning on the dashboard's tier override in `dashboard.rs`.
         self.retriever_for(crate::config::Surface::Mcp, &profile)
-            .and_then(|r| r.search_gated(query, &profile, min))
-            .map(|hits| {
+            .and_then(|r| r.search_gated_with_report(query, &profile, min))
+            .map(|(hits, report)| {
                 if hits.is_empty() && self.nothing_indexed() {
                     return Self::cannot_search(NOTHING_INDEXED.to_string());
                 }
                 crate::usage::record_hits(&crate::config::Config::db_path(), &hits);
-                (Self::format_hits(&hits), HitsOutput::from_hits(&hits))
+                let notes = Self::degradation_notes(&report);
+                (
+                    Self::format_search_reply(&hits, &report),
+                    HitsOutput::from_hits(&hits).with_notes(notes),
+                )
             })
             .unwrap_or_else(Self::search_failure)
     }
@@ -1171,6 +1183,45 @@ impl RhebokTools {
         memories_at(&self.config, &crate::memory::default_root(), args)
     }
 
+    pub fn format_search_reply(hits: &[Hit], report: &crate::retrieve::StageReport) -> String {
+        let body = Self::format_hits(hits);
+        let notes = Self::degradation_notes(report);
+        if notes.is_empty() {
+            body
+        } else if hits.is_empty() {
+            format!("{}\n\n{body}", notes.join("\n"))
+        } else {
+            format!("{body}\n\n{}", notes.join("\n"))
+        }
+    }
+
+    fn degradation_notes(report: &crate::retrieve::StageReport) -> Vec<String> {
+        let mut notes = Vec::new();
+        if report.degraded {
+            notes.push(format!(
+                "Note: retrieval degraded — time budget exceeded, ran only [{}]; results may be incomplete.",
+                report.stages_run.join("+")
+            ));
+        }
+        if let Some(reason) = &report.vectors_unavailable {
+            if report.stages_run.contains(&"bm25") {
+                notes.push(format!(
+                    "Note: retrieval degraded — vectors unavailable, answered by keyword only ({reason})."
+                ));
+            } else {
+                notes.push(format!(
+                    "Note: retrieval degraded — vectors unavailable ({reason}); no retrieval stage that could match ran."
+                ));
+            }
+        }
+        if let Some(reason) = &report.memory_unavailable {
+            notes.push(format!(
+                "Note: memory unavailable, so saved memories were not searched ({reason}); run `rhebok memory rebuild`."
+            ));
+        }
+        notes
+    }
+
     pub fn format_hits(hits: &[Hit]) -> String {
         if hits.is_empty() {
             return "No matching notes found in the knowledge base.".to_string();
@@ -1246,11 +1297,11 @@ impl RhebokTools {
                        and 4 can take about two seconds. Search again at 4 only when the first \
                        pass came back thin.\n\nBehavior: only the query text leaves rhebok, to \
                        the configured embedding server (a local Ollama by default). Hits under \
-                       the relevance gate are dropped, so an empty list is an honest no-match. \
-                       When the search cannot run, `error` says why and what to do, and that is \
-                       never a no-match.\n\nReturns: at most 10 hits, most relevant first, each \
+                       the relevance gate are dropped, so an empty list is a no-match unless `notes` \
+                       says retrieval was degraded. When the search cannot run, `error` says why \
+                       and what to do, and that is never a no-match.\n\nReturns: at most 10 hits, most relevant first, each \
                        with its `source` uri, heading, page, `relevance` from 0 to 1 and excerpt \
-                       text."
+                       text; `notes` explains any retrieval degradation."
     )]
     async fn rhebok_search_knowledge(
         &self,

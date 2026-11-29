@@ -175,6 +175,71 @@ fn a_pack_refusal_surfaces_its_own_message_instead_of_no_results() {
 }
 
 #[test]
+fn a_degraded_search_with_no_hits_says_which_stage_was_lost() {
+    let vectorless = rhebok::retrieve::StageReport {
+        degraded: true,
+        stages_run: vec!["vector"],
+        vectors_unavailable: Some("the pack has no vectors yet".to_string()),
+        ..Default::default()
+    };
+    let text = RhebokTools::format_search_reply(&[], &vectorless);
+    assert!(
+        text.contains("vectors unavailable"),
+        "a search that lost its vector stage must say so, not only report no matches; got: {text:?}"
+    );
+    assert!(
+        text.starts_with("Note:"),
+        "degradation must lead an empty reply: {text:?}"
+    );
+    assert!(
+        !text.contains("answered by keyword only"),
+        "without a completed BM25 stage, do not claim keyword results: {text:?}"
+    );
+    assert!(
+        text.contains("no retrieval stage that could match ran"),
+        "say when the deadline stopped before a matching stage ran: {text:?}"
+    );
+
+    let budgeted = rhebok::retrieve::StageReport {
+        degraded: true,
+        stages_run: vec!["bm25"],
+        ..Default::default()
+    };
+    let text = RhebokTools::format_search_reply(&[], &budgeted);
+    assert!(
+        text.contains("time budget exceeded"),
+        "a search cut short by its budget must say so; got: {text:?}"
+    );
+}
+
+#[test]
+fn a_search_that_lost_memory_says_so() {
+    let memoryless = rhebok::retrieve::StageReport {
+        memory_unavailable: Some("the memory pack cannot be read".to_string()),
+        ..Default::default()
+    };
+    let text = RhebokTools::format_search_reply(&[], &memoryless);
+    assert!(
+        text.contains("memory unavailable"),
+        "a search that could not read saved memories must say so; got: {text:?}"
+    );
+}
+
+#[test]
+fn an_embedding_outage_is_not_reported_as_no_matches() {
+    let outage = rhebok::retrieve::EmbedUnavailable(anyhow::anyhow!("connection refused"));
+    let text = RhebokTools::format_search_failure(anyhow::Error::new(outage));
+    assert!(
+        !text.to_lowercase().contains("no matching notes"),
+        "an embedding outage must not be answered with no matches; got: {text:?}"
+    );
+    assert!(
+        text.contains("the query must be embedded to search"),
+        "an embedding outage must say the embedding step is what failed; got: {text:?}"
+    );
+}
+
+#[test]
 fn any_other_search_failure_says_it_could_not_search_and_why() {
     let text = RhebokTools::format_search_failure(anyhow::anyhow!("transient store error"));
     assert!(text.starts_with("Could not search"), "{text:?}");
@@ -326,8 +391,11 @@ fn every_tool_declares_an_output_schema_that_names_its_fields() {
     let answers = handshake(t.path());
     let tools = answers[&2]["result"]["tools"].as_array().unwrap();
     let expected: &[(&str, &[&str])] = &[
-        ("rhebok_search_knowledge", &["notice", "hits", "error"]),
-        ("rhebok_list_related", &["notice", "hits", "error"]),
+        (
+            "rhebok_search_knowledge",
+            &["notice", "hits", "notes", "error"],
+        ),
+        ("rhebok_list_related", &["notice", "hits", "notes", "error"]),
         ("rhebok_get_context", &["block", "hits", "notes", "skipped"]),
         (
             "rhebok_update_index",
@@ -776,6 +844,27 @@ fn a_search_of_an_index_with_no_documents_says_nothing_is_indexed() {
     let (text, structured) = reply_of(&exchange(t.path(), &[search_call("connection pooling")]));
     assert_could_not_search(&text, &structured);
     assert!(text.contains("nothing is indexed yet"), "{text}");
+}
+
+#[test]
+fn a_search_of_a_vectorless_index_reports_degradation_in_text_and_structured_output() {
+    let t = tempfile::tempdir().unwrap();
+    indexed_with(t.path(), &[POOLING], &["--no-embed"]);
+    let (text, structured) = reply_of(&exchange(t.path(), &[search_call("xylophone")]));
+    assert!(text.starts_with("Note: retrieval degraded"), "{text}");
+    assert!(
+        text.find("vectors unavailable").unwrap() < text.find("No matching notes").unwrap(),
+        "the degradation note must precede the no-match line: {text}"
+    );
+    assert!(text.contains("answered by keyword only"), "{text}");
+    assert_eq!(structured["hits"], serde_json::json!([]), "{structured}");
+    assert!(structured["error"].is_null(), "{structured}");
+    assert!(
+        structured["notes"][0]
+            .as_str()
+            .is_some_and(|note| note.contains("vectors unavailable")),
+        "{structured}"
+    );
 }
 
 #[test]
