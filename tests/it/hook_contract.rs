@@ -235,6 +235,36 @@ fn context_respects_the_token_budget() {
     );
 }
 
+fn cut_to_300_tokens(text: &str) -> String {
+    build_context(&[note("A", text, "file:///n/a.md")], 300).unwrap()
+}
+
+fn assert_the_cut_fills_the_budget(ctx: &str, unit: &str, bytes_per_char: usize) {
+    let budget = 300 * 4;
+    assert!(ctx.contains(unit), "the cut excerpt carries no text: {ctx}");
+    assert!(
+        (budget + 1 - bytes_per_char..=budget).contains(&ctx.len()),
+        "a cut of {bytes_per_char}-byte characters must land within {} bytes under the {budget}-byte budget, got {}",
+        bytes_per_char - 1,
+        ctx.len()
+    );
+}
+
+#[test]
+fn an_ascii_excerpt_is_cut_to_fill_the_budget_exactly() {
+    assert_the_cut_fills_the_budget(&cut_to_300_tokens(&"q".repeat(3_000)), "q", 1);
+}
+
+#[test]
+fn a_three_byte_excerpt_is_cut_by_bytes_and_fills_the_budget() {
+    assert_the_cut_fills_the_budget(&cut_to_300_tokens(&"あ".repeat(3_000)), "あ", 3);
+}
+
+#[test]
+fn a_four_byte_excerpt_is_cut_by_bytes_and_fills_the_budget() {
+    assert_the_cut_fills_the_budget(&cut_to_300_tokens(&"𠀀".repeat(3_000)), "𠀀", 4);
+}
+
 #[test]
 fn no_hits_yields_no_context_block() {
     assert!(build_context(&[], 1500).is_none());

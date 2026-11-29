@@ -886,7 +886,7 @@ fn injected_stops_at_the_token_budget_like_the_hook_does() {
     );
 
     // Small enough to admit some but not all of them.
-    let max_tokens = 30 + rhebok::budget::framing_chars().div_ceil(4);
+    let max_tokens = 30 + rhebok::budget::framing_bytes().div_ceil(4);
     let ex = r
         .search_explained("anything", &profile, 0.0, max_tokens)
         .unwrap();
