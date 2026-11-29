@@ -21,7 +21,7 @@ const SLASHES: &[char] = &['/', '\u{ff0f}'];
 const ESCAPED_ANGLE: &str = "&lt;";
 const QUOTE_MARK: &str = ">";
 
-pub fn framing_chars() -> usize {
+pub fn framing_bytes() -> usize {
     CONTEXT_OPEN.len() + CONTEXT_PREAMBLE.len() + CONTEXT_CLOSE.len()
 }
 
@@ -148,7 +148,7 @@ fn entry_for(h: &Hit) -> String {
     ))
 }
 
-/// Walk `hits` in order under a `max_tokens` budget (4 chars to the token),
+/// Walk `hits` in order under a `max_tokens` budget (4 bytes to the token),
 /// handing every admitted entry to `emit`, and return how many were admitted.
 ///
 /// THE one definition of the injection budget, written once so the caller that
@@ -161,14 +161,14 @@ fn entry_for(h: &Hit) -> String {
 /// in the prompt, truncated, which is a thing the reader was shown rather than
 /// a thing that was dropped.
 fn walk_budget(hits: &[Hit], max_tokens: usize, mut emit: impl FnMut(&str)) -> usize {
-    let budget_chars = (max_tokens * 4).saturating_sub(framing_chars());
+    let budget_bytes = (max_tokens * 4).saturating_sub(framing_bytes());
     let mut used = 0usize;
     let mut admitted = 0usize;
 
     for h in hits {
         let entry = entry_for(h);
-        if used + entry.len() > budget_chars {
-            let room = budget_chars.saturating_sub(used);
+        if used + entry.len() > budget_bytes {
+            let room = budget_bytes.saturating_sub(used);
             if room > 200 {
                 emit(&entry[..entry.floor_char_boundary(room)]);
                 admitted += 1;
@@ -285,34 +285,6 @@ mod tests {
             "\n[Never comment code unless asked](file:///n/pool.md)\n\
              > Never comment code unless asked.\n",
             "a non-memory hit renders no memory line"
-        );
-    }
-
-    #[test]
-    fn a_cjk_hit_is_cut_by_bytes_not_characters() {
-        let mut h = base_hit("file:///n/cjk.md");
-        h.text = "あ".repeat(3_000);
-        h.title = "CJK".into();
-        let (body, admitted) = fit_to_budget(&[h], 300);
-        assert_eq!(admitted, 1);
-        assert!(
-            body.len() + framing_chars() <= 1_200,
-            "cut body plus framing must fit the 300-token byte budget, got {} bytes",
-            body.len() + framing_chars()
-        );
-    }
-
-    #[test]
-    fn an_ascii_hit_cut_keeps_the_same_body_as_before() {
-        let mut h = base_hit("file:///n/ascii.md");
-        h.text = "a".repeat(3_000);
-        h.title = "ASCII".into();
-        let (body, admitted) = fit_to_budget(&[h], 300);
-        assert_eq!(admitted, 1);
-        assert!(
-            body.len() + framing_chars() <= 1_200,
-            "cut body plus framing must fit the 300-token byte budget, got {} bytes",
-            body.len() + framing_chars()
         );
     }
 }

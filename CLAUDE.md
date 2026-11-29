@@ -424,7 +424,7 @@ block; `ContextHit::from` (`src/context.rs`) puts each title and uri through
 `one_line` and the escape, since serde_json leaves `<` alone. Hits from a
 mounted pack never carry memory facts (`mounted_hit` in
 `src/retrieve/mod.rs`). The tags and the preamble count against `max_tokens`
-through `framing_chars`, so the hook, `admitted_by_budget`, the dashboard and
+through `framing_bytes`, so the hook, `admitted_by_budget`, the dashboard and
 bench agree on what fits. Keep `br8n-` in `RESERVED_TAG_PREFIXES`: audit and
 distill still treat the former name as an injection marker. New code that
 puts indexed text in front of an agent must go through these functions.
