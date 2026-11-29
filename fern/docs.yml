@@ -22,6 +22,9 @@ navigation:
       - page: Install
         path: ../docs/install.md
         slug: install
+      - page: Install with a coding agent
+        path: ../docs/agent-install.md
+        slug: agent-install
       - page: Using rhebok
         path: ../docs/usage.md
         slug: usage

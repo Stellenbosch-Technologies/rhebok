@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Install
+
+- **The prompt that lets a coding agent install rhebok is one line.** The
+  README's prompt held all nine steps, so a pasted copy went stale whenever
+  the steps changed. It now points the agent at
+  [docs/agent-install.md](docs/agent-install.md), which holds the steps, asks
+  the person three questions in one message, accepts "defaults", and is also
+  on the docs site.
+
 ### Session start
 
 - **Session-start output is one document.** When a newer release was available
