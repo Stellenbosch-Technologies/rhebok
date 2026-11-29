@@ -503,7 +503,7 @@ fn run_session_start(cfg: &Config) {
         }
     }
 
-    session_update_check(cfg, &paths, &log_path);
+    let update_notice = session_update_check(cfg, &paths, &log_path);
 
     let db = Config::db_path();
     // Log, do not discard. This indexer runs on EVERY session and its output is
@@ -517,13 +517,18 @@ fn run_session_start(cfg: &Config) {
     // silently did not happen is indistinguishable from one that happened and
     // found nothing, which is the failure mode this project keeps shipping.
     let payload = session_payload(STDIN_WAIT);
-    match crate::memory::lessons_block(cfg, payload.cwd.as_deref()) {
-        Ok(Some(block)) => print!("{block}"),
-        Ok(None) => {}
-        Err(err) => log_line(
-            &log,
-            &format!("rhebok: lessons pack unreadable, lessons not injected — {err}"),
-        ),
+    let lessons = match crate::memory::lessons_block(cfg, payload.cwd.as_deref()) {
+        Ok(block) => block,
+        Err(err) => {
+            log_line(
+                &log,
+                &format!("rhebok: lessons pack unreadable, lessons not injected — {err}"),
+            );
+            None
+        }
+    };
+    if let Some(out) = session_start_stdout(update_notice, lessons) {
+        print!("{out}");
     }
     let source = payload.source;
     match session_start_decision(source.as_deref(), crate::index::last_index_age(&db)) {
@@ -557,14 +562,36 @@ fn run_session_start(cfg: &Config) {
         .spawn();
 }
 
-fn session_update_check(cfg: &Config, paths: &crate::setup::Paths, log: &std::path::Path) {
+fn session_start_stdout(update_notice: Option<String>, lessons: Option<String>) -> Option<String> {
+    match (update_notice, lessons) {
+        (None, None) => None,
+        (None, Some(block)) => Some(block),
+        (Some(notice), Some(block)) => Some(format!("{notice}\n\n{block}")),
+        (Some(notice), None) => {
+            let out = serde_json::json!({
+                "systemMessage": notice,
+                "hookSpecificOutput": {
+                    "hookEventName": "SessionStart",
+                    "additionalContext": notice,
+                }
+            });
+            Some(format!("{out}\n"))
+        }
+    }
+}
+
+fn session_update_check(
+    cfg: &Config,
+    paths: &crate::setup::Paths,
+    log: &std::path::Path,
+) -> Option<String> {
     use crate::update::{check_decision, CheckDecision, Status, UpdateCheck};
     if !paths.plugin.is_dir() {
         log_line(
             log,
             "rhebok: SessionStart update check skipped — not installed (no plugin directory)",
         );
-        return;
+        return None;
     }
     let cached = UpdateCheck::read(&paths.update_json);
     match check_decision(cached.as_ref(), crate::update::now(), cfg.update.check) {
@@ -601,14 +628,5 @@ fn session_update_check(cfg: &Config, paths: &crate::setup::Paths, log: &std::pa
         }
     }
     let updating = Status::running(&paths.update_status).is_some();
-    if let Some(msg) = update_notice(cached.as_ref(), updating, env!("CARGO_PKG_VERSION")) {
-        let out = serde_json::json!({
-            "systemMessage": msg,
-            "hookSpecificOutput": {
-                "hookEventName": "SessionStart",
-                "additionalContext": msg,
-            }
-        });
-        println!("{out}");
-    }
+    update_notice(cached.as_ref(), updating, env!("CARGO_PKG_VERSION"))
 }

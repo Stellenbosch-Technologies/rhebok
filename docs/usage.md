@@ -98,7 +98,14 @@ turned into spaces. A lesson Claude saved with a confidence below
 If no lesson is left, no block is printed. `rhebok memory list` still shows
 every lesson. [Security model](security-model.md#lessons) explains why.
 
-Beyond that, every memory — lesson, fact or episode — is also retrieved by
+When a newer rhebok release is available, session start also prints an update
+notice. If no lesson applies, the notice is one JSON object, and Claude Code
+shows it to you as a message. If lessons apply, the notice is a plain-text line
+before the block, so stdout is never JSON followed by text. The trade-off: in
+that case the notice reaches Claude as context, but Claude Code does not show
+it to you as a message.
+
+Beyond session start, every memory — lesson, fact or episode — is also retrieved by
 relevance on ordinary prompts and MCP searches, alongside your notes, ranked
 and gated by the same `relevance` score. In a `<rhebok-context>` block, a
 memory carries a line such as
