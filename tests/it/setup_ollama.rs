@@ -44,7 +44,7 @@ fn present_and_missing_models_are_told_apart() {
 
 static PULLED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 static PULLED_TESTS_SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-fn record_pull(m: &str) -> anyhow::Result<()> {
+fn record_pull(_url: &str, m: &str) -> anyhow::Result<()> {
     PULLED
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -408,7 +408,7 @@ fn serve_ollama(version: &'static str) -> String {
     format!("http://{addr}")
 }
 
-fn pull_must_not_run(m: &str) -> anyhow::Result<()> {
+fn pull_must_not_run(_url: &str, m: &str) -> anyhow::Result<()> {
     panic!("pulled {m} on an Ollama too old to run it")
 }
 
@@ -540,4 +540,112 @@ fn an_empty_answer_takes_the_default_and_only_yes_counts_as_yes() {
     assert!(answer_is_yes("yes\n", false));
     assert!(!answer_is_yes("n\n", true));
     assert!(!answer_is_yes("maybe\n", true));
+}
+
+fn serve_pull(body: &'static str) -> (String, std::sync::mpsc::Receiver<String>) {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let Ok(mut s) = s else { return };
+            let mut request = Vec::new();
+            let mut buf = [0u8; 4096];
+            while let Ok(n) = s.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&request);
+                if let Some(head_end) = text.find("\r\n\r\n") {
+                    let length = text[..head_end]
+                        .lines()
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(|v| v.trim().parse::<usize>().unwrap_or(0))
+                        })
+                        .unwrap_or(0);
+                    if request.len() >= head_end + 4 + length {
+                        break;
+                    }
+                }
+            }
+            let _ = tx.send(String::from_utf8_lossy(&request).into_owned());
+            let _ = write!(
+                s,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+        }
+    });
+    (format!("http://{addr}"), rx)
+}
+
+const PULL_STREAM: &str = concat!(
+    "{\"status\":\"pulling manifest\"}\n",
+    "{\"status\":\"pulling 0123\",\"digest\":\"sha256:0123\",\"total\":1000,\"completed\":0}\n",
+    "{\"status\":\"pulling 0123\",\"digest\":\"sha256:0123\",\"total\":1000,\"completed\":500}\n",
+    "{\"status\":\"pulling 0123\",\"digest\":\"sha256:0123\",\"total\":1000,\"completed\":1000}\n",
+    "{\"status\":\"verifying sha256 digest\"}\n",
+    "{\"status\":\"success\"}\n",
+);
+
+#[test]
+fn a_model_is_pulled_through_the_api_of_the_ollama_rhebok_reached() {
+    let (url, requests) = serve_pull(PULL_STREAM);
+    let mut progress = Vec::new();
+    rhebok::setup::ollama::pull_with_progress(&url, "qwen3-embedding:0.6b", &mut progress).unwrap();
+    let request = requests.recv().unwrap();
+    assert!(request.starts_with("POST /api/pull "), "{request}");
+    assert!(
+        request.contains(r#""model":"qwen3-embedding:0.6b""#),
+        "{request}"
+    );
+    let progress = String::from_utf8(progress).unwrap();
+    assert!(
+        progress.contains("qwen3-embedding:0.6b: pulling 0123 50%"),
+        "{progress}"
+    );
+    assert!(progress.contains("pulling 0123 100%"), "{progress}");
+    assert!(progress.contains("success"), "{progress}");
+}
+
+#[test]
+fn an_error_from_ollama_fails_the_pull_with_its_reason() {
+    let (url, _requests) = serve_pull(concat!(
+        "{\"status\":\"pulling manifest\"}\n",
+        "{\"error\":\"pull model manifest: file does not exist\"}\n",
+    ));
+    let e = rhebok::setup::ollama::pull_with_progress(&url, "no-such-model", &mut Vec::new())
+        .unwrap_err();
+    let e = format!("{e:#}");
+    assert!(
+        e.contains("no-such-model") && e.contains("file does not exist"),
+        "{e}"
+    );
+}
+
+#[test]
+fn a_pull_that_ends_before_success_is_a_failure() {
+    let (url, _requests) = serve_pull("{\"status\":\"pulling manifest\"}\n");
+    let e =
+        rhebok::setup::ollama::pull_with_progress(&url, "qwen3-embedding:0.6b", &mut Vec::new())
+            .unwrap_err();
+    assert!(format!("{e:#}").contains("before it finished"), "{e:#}");
+}
+
+#[test]
+fn an_unreachable_ollama_fails_the_pull_and_names_where_it_looked() {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    drop(l);
+    let e =
+        rhebok::setup::ollama::pull_with_progress(&url, "qwen3-embedding:0.6b", &mut Vec::new())
+            .unwrap_err();
+    assert!(
+        format!("{e:#}").contains(&format!("{url}/api/pull")),
+        "{e:#}"
+    );
 }

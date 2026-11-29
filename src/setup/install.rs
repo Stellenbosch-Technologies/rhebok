@@ -15,7 +15,7 @@ pub struct InstallOpts {
     pub models: super::ollama::OllamaModels,
     pub embed: Option<&'static crate::embed::choice::EmbedChoice>,
     pub confirm: fn(&str, bool) -> bool,
-    pub pull: fn(&str) -> Result<()>,
+    pub pull: fn(&str, &str) -> Result<()>,
     pub app: Option<super::app::AppOpts>,
 }
 

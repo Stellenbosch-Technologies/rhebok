@@ -65,7 +65,7 @@ fn homebrew_fixture() -> Fx {
         models: rhebok::setup::ollama::OllamaModels::default(),
         embed: None,
         confirm: |_, _| false,
-        pull: |_| Ok(()),
+        pull: |_, _| Ok(()),
         app: None,
     };
     Fx {

@@ -71,7 +71,7 @@ fn fixture(version_printed: &str) -> Fx {
         },
         embed: None,
         confirm: |_, _| false,
-        pull: |_| Ok(()),
+        pull: |_, _| Ok(()),
         app: None,
     };
     Fx {
@@ -568,7 +568,7 @@ fn install_yes_quiet_as_update_runs_it_does_not_pull_the_distill_model() {
             optional: vec!["qwen3:4b-instruct".to_string()],
         },
         confirm: |q, _| panic!("install --yes --quiet asked: {q}"),
-        pull: |m| {
+        pull: |_, m| {
             PULLED_BY_UPDATE.lock().unwrap().push(m.to_string());
             Ok(())
         },
