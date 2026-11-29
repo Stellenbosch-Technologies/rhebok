@@ -117,6 +117,94 @@ pub fn fake_ollama() -> String {
     format!("http://{addr}")
 }
 
+fn read_http_request(stream: &mut std::net::TcpStream) -> Vec<u8> {
+    let mut received: Vec<u8> = Vec::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        match stream.read(&mut buf) {
+            Ok(0) | Err(_) => return received,
+            Ok(n) => {
+                received.extend_from_slice(&buf[..n]);
+                if let Some(end) = received.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let headers = String::from_utf8_lossy(&received[..end]);
+                    let want: usize = headers
+                        .lines()
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(|v| v.trim().to_string())
+                        })
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(0);
+                    if received.len() - (end + 4) >= want {
+                        return received;
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn fake_ollama_unavailable_for_first_embeds(failures: usize) -> (String, Arc<AtomicUsize>) {
+    fake_embedder_unavailable_for_first_embeds(failures, b"POST /api/embed ", |inputs| {
+        let one = format!("[{}]", vec!["0.044"; 512].join(","));
+        format!(
+            r#"{{"embeddings":[{}]}}"#,
+            vec![one.as_str(); inputs].join(",")
+        )
+    })
+}
+
+pub fn fake_remote_unavailable_for_first_embeds(failures: usize) -> (String, Arc<AtomicUsize>) {
+    fake_embedder_unavailable_for_first_embeds(failures, b"POST /v1/embeddings ", |inputs| {
+        let one = format!("[{}]", vec!["0.044"; 512].join(","));
+        let rows: Vec<String> = (0..inputs)
+            .map(|index| format!(r#"{{"index":{index},"embedding":{one}}}"#))
+            .collect();
+        format!(r#"{{"data":[{}]}}"#, rows.join(","))
+    })
+}
+
+fn fake_embedder_unavailable_for_first_embeds(
+    failures: usize,
+    embed_request_line: &'static [u8],
+    answer_for_inputs: fn(usize) -> String,
+) -> (String, Arc<AtomicUsize>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind fake embedder");
+    let addr = listener.local_addr().expect("fake embedder addr");
+    let embeds = Arc::new(AtomicUsize::new(0));
+    let counted = embeds.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let received = read_http_request(&mut stream);
+            let is_embed = received.starts_with(embed_request_line);
+            let resp = if is_embed && counted.fetch_add(1, Ordering::SeqCst) < failures {
+                let body = r#"{"error":"loading model"}"#;
+                format!(
+                    "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+            } else {
+                let inputs = received
+                    .windows(4)
+                    .position(|w| w == b"\r\n\r\n")
+                    .map(|end| &received[end + 4..])
+                    .and_then(|body| serde_json::from_slice::<serde_json::Value>(body).ok())
+                    .and_then(|v| v["input"].as_array().map(|a| a.len()))
+                    .unwrap_or(1);
+                let body = answer_for_inputs(inputs.max(1));
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+            };
+            let _ = stream.write_all(resp.as_bytes());
+        }
+    });
+    (format!("http://{addr}"), embeds)
+}
+
 pub fn fake_ollama_embedding(embed: fn(&str) -> Vec<f32>) -> String {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind fake ollama");
     let addr = listener.local_addr().expect("fake ollama addr");

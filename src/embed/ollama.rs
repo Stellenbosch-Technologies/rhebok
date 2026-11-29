@@ -147,20 +147,20 @@ impl OllamaEmbedder {
         }
     }
 
-    fn call(&self, inputs: Vec<String>) -> Result<Vec<Vec<f32>>> {
-        self.call_with(&self.client, inputs)
+    fn embed_endpoint(&self) -> String {
+        format!("{}/api/embed", self.url)
     }
 
     fn call_with(
         &self,
         client: &reqwest::blocking::Client,
-        inputs: Vec<String>,
+        inputs: &[String],
     ) -> Result<Vec<Vec<f32>>> {
         let expected = inputs.len();
         // keep_alive pins the model in memory: 2000ms cold vs 24ms warm (Spike 2).
-        let body = embed_request_body(&self.model, &inputs, &self.keep_alive);
+        let body = embed_request_body(&self.model, inputs, &self.keep_alive);
         let resp = client
-            .post(format!("{}/api/embed", self.url))
+            .post(self.embed_endpoint())
             .json(&body)
             .send()
             .map_err(|e| {
@@ -184,11 +184,16 @@ impl OllamaEmbedder {
                 self.model
             );
         }
-        anyhow::ensure!(
-            status.is_success(),
-            "ollama answered {status} to /api/embed — it is up but failed to embed, so check \
-             its log"
-        );
+        if !status.is_success() {
+            return Err(super::EndpointAnswered::new(
+                status,
+                format!(
+                    "ollama answered {status} to /api/embed — it is up but failed to embed, so \
+                     check its log"
+                ),
+            )
+            .into());
+        }
         let resp: serde_json::Value = resp.json()?;
 
         let raw = resp["embeddings"]
@@ -213,15 +218,19 @@ impl OllamaEmbedder {
 impl Embedder for OllamaEmbedder {
     fn embed_documents(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
         let mut out = Vec::with_capacity(texts.len());
+        let endpoint = self.embed_endpoint();
         // Batch to keep request bodies and Ollama memory bounded on large corpora.
         for batch in texts.chunks(self.batch) {
-            out.extend(self.call(batch.iter().map(|t| self.scheme.doc(t)).collect())?);
+            let inputs: Vec<String> = batch.iter().map(|t| self.scheme.doc(t)).collect();
+            out.extend(super::retrying_transient(&endpoint, || {
+                self.call_with(&self.client, &inputs)
+            })?);
         }
         Ok(out)
     }
 
     fn embed_query(&self, text: &str) -> Result<Vec<f32>> {
-        self.call_with(&self.query_client, vec![self.scheme.query(text)])?
+        self.call_with(&self.query_client, &[self.scheme.query(text)])?
             .pop()
             .context("empty embedding response")
     }
@@ -235,7 +244,7 @@ impl Embedder for OllamaEmbedder {
         // failure `run_session_start` says is worse than the one it solves.
         // The 120s budget belongs to bulk embedding, which legitimately takes
         // minutes; a single warm token never does.
-        let _ = self.call_with(&self.query_client, vec!["warm".to_string()]);
+        let _ = self.call_with(&self.query_client, &["warm".to_string()]);
         Ok(())
     }
 
