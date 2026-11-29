@@ -42,6 +42,25 @@
   long a call can take. Glama's TDQS review scored the old descriptions 3 for
   parameters on four tools and 3 for behavior on `rhebok_remember`.
 
+### Fixes
+
+- **A wikilink to a note whose file name has a dot in it now links to that
+  note.** `[[2026.11.18]]` links to `2026.11.18.md`, and
+  `[[v1.2-release-notes]]` to `v1.2-release-notes.md`. The file name was cut
+  at its first dot, so two daily notes both read as `2026` and a link to
+  either linked to neither. `rhebok add` also no longer lists keys such as
+  `2026` as ambiguous wikilink targets. A link that names only the part
+  before the first dot, such as `[[v1]]`, no longer reaches
+  `v1.2-release-notes.md`. On an index built before this fix, a missing link
+  belongs to the note that writes it, and it comes back when `rhebok index`
+  next reads that note, which happens when the note's size or modification
+  time changes. A change to the note it points at does not bring it back,
+  and neither does `rhebok index --compact`, which copies the stored links
+  as they are. To restore it now, `touch` the note that holds the link and
+  run `rhebok index`. The note is read again, and nothing is embedded again
+  because its text has not changed. `rhebok index --reindex` restores every
+  such link at once, but it embeds every note again.
+
 ## 0.2.3 — 2026-11-26
 
 ### Scanned PDFs
