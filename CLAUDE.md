@@ -159,7 +159,15 @@ target, with the reason, never to make CI green.
 --omit=dev` for the dashboard on pushes to `main`, weekly, and on a pull
 request only when it changes that job's lockfile or manifest (or `audit.yml`).
 A skipped audit job counts as passed for the `main` ruleset, and a failed
-change check runs both jobs. Every workflow
+change check runs both jobs. On a pull request, `ci.yml`'s `changes` job runs
+`scripts/ci-changed-scopes.sh` on the diff from the merge base: `test`,
+`perf`, `msrv` and `e2e` run only when a file outside its short ignore list
+changed (`app/`, `docs/` except `docs/backups.md`, `fern/` except
+`fern/openapi/dashboard.yml`, the other workflows, issue templates,
+`dependabot.yml`, root markdown), and `macos-app` runs when that holds or
+`app/` changed. A skipped job passes as a required check. When a test starts
+reading a file on that list, add the file to the script's exceptions. If
+`changes` fails, every job runs. Every workflow
 declares `permissions: contents: read` (only the release publish job gets
 `contents: write`), and every action is pinned to a full commit SHA; keep new
 ones pinned the same way. Dependabot opens grouped weekly minor and patch updates and ignores every
