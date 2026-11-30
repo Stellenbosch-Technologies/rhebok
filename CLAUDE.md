@@ -204,7 +204,7 @@ plugin folder.
 **Performance guards, and how to recalibrate them.** Two exist and neither
 runs on a developer's machine by default.
 
-- `scripts/perf-compare.sh <base> <head>` (the CI `perf` job, PRs only) builds
+- `scripts/perf-compare.sh <base> <head>` (the CI `perf` job on a PR) builds
   a 35,000-chunk synthetic pack with each binary, then runs seven interleaved
   `--reuse` pairs. It fails on tier-1 p50 more than 15% slower in at least 5 of
   7 pairs, median reuse peak RSS or the single build peak RSS more than 10%
@@ -217,6 +217,18 @@ runs on a developer's machine by default.
   above the largest self-versus-self difference seen; a threshold inside that
   noise fails PRs at random. The job skips itself green when the merge base
   has no `bench --synthetic --reuse`.
+
+  On a push to main the same job compares nothing. It builds main's release
+  binary and caches it as `perf-bin-<sha>-<toolchain>`, and it saves the
+  release build cache in main's scope. GitHub lets a PR read main's caches but
+  not another PR's, and before this every PR's first perf run compiled all
+  ~580 crates in release mode from scratch (11m46s on PR #117). A PR now
+  restores its merge base's binary from that cache and builds only its own.
+  When the entry is missing (main's run was superseded, or `rustc -vV`
+  changed), it falls back to building the merge base as before. The
+  toolchain is part of the key so that base and head are never built by two
+  different compilers. CI runs on main are no longer cancelled by a newer
+  push, so that most main commits leave a binary behind.
 - `scripts/runtime-budget.sh <binary> 35000 --budget scripts/runtime-budget.json`
   (the release workflow's x86_64 Linux `package` job, which smoke-tests the
   binary its `build` job uploaded, in a container clamped to at most 8 GB and
