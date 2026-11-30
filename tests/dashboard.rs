@@ -674,6 +674,41 @@ fn update_is_refused_from_a_foreign_origin_under_an_index_lock_and_while_running
 }
 
 #[test]
+fn a_finished_update_to_the_running_version_is_not_reported_again() {
+    let addr = server_over_temp_corpus();
+    let _guard = ENV_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+    let root = root_of_shared_db();
+    let finished_to = |to: &str| serde_json::json!({ "pid": 9_999_999, "started_at": 0, "from": "0.0.1", "to": to, "phase": "done", "message": "updated", "done": true, "ok": true });
+
+    std::fs::write(
+        root.join("update.status"),
+        finished_to(env!("CARGO_PKG_VERSION")).to_string(),
+    )
+    .unwrap();
+    let (status, body) = get(addr, "/api/version");
+    assert_eq!(status, 200);
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(
+        v["update"].is_null(),
+        "a process already running the version it was updated to has nothing left to restart: {v}"
+    );
+
+    std::fs::write(
+        root.join("update.status"),
+        finished_to("99.0.0").to_string(),
+    )
+    .unwrap();
+    let (status, body) = get(addr, "/api/version");
+    assert_eq!(status, 200);
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        v["update"]["to"], "99.0.0",
+        "a process still running the old version must keep asking for a restart: {v}"
+    );
+    std::fs::remove_file(root.join("update.status")).unwrap();
+}
+
+#[test]
 fn memories_endpoint_serves_the_pack_and_names_a_broken_one() {
     let addr = server_over_temp_corpus();
     let _guard = ENV_GUARD.lock().unwrap_or_else(|e| e.into_inner());

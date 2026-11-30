@@ -29,7 +29,8 @@ pub fn version(refresh: bool) -> Result<Version, DashboardError> {
     }
     let check = crate::update::UpdateCheck::read(&paths.update_json);
     let running = crate::update::Status::read(&paths.update_status)
-        .filter(|s| s.done || crate::index::pid_is_alive(s.pid));
+        .filter(|s| s.done || crate::index::pid_is_alive(s.pid))
+        .filter(|s| !(s.ok == Some(true) && s.to.as_deref() == Some(installed)));
     Ok(Version {
         pid: std::process::id(),
         installed: installed.to_string(),
