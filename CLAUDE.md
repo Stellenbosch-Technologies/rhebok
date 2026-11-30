@@ -156,7 +156,10 @@ target, with the reason, never to make CI green.
 
 **CI runs on GitHub Actions, and locally too.** `ci.yml` runs on pushes to
 `main` and on pull requests; `audit.yml` runs `cargo audit` and `npm audit
---omit=dev` for the dashboard on the same events and weekly. Every workflow
+--omit=dev` for the dashboard on pushes to `main`, weekly, and on a pull
+request only when it changes that job's lockfile or manifest (or `audit.yml`).
+A skipped audit job counts as passed for the `main` ruleset, and a failed
+change check runs both jobs. Every workflow
 declares `permissions: contents: read` (only the release publish job gets
 `contents: write`), and every action is pinned to a full commit SHA; keep new
 ones pinned the same way. Dependabot opens grouped weekly minor and patch updates and ignores every
