@@ -43,40 +43,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master on 2026-10-16
+      - uses: ./.github/actions/rust-setup
         with:
           toolchain: stable
           components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Rerun lbug's build script against the pinned, checksum-verified LadybugDB library
-        run: |
-          cargo clean -p lbug
-          scripts/fetch-lbug.sh
-      - name: Install OpenSSL dev headers
-        run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config
+          free-disk: true
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy --all-targets --no-default-features -- -D warnings
       # Debug info off, and the reason is disk rather than speed: the runner
       # has ~14 GB for every test binary plus every rlib, and a full disk
       # shows up as `collect2: fatal error: ld terminated with signal 7 [Bus
       # error]` at link time, on whichever target happens to link last.
       #
-      # The runner also ships ~25 GB of toolchains this repo never builds
-      # against (Android alone is about 9 GB). Removing them buys far more
-      # headroom than any codegen flag can, and it costs seconds. The `df -h /`
-      # on either side is deliberate: the next person to hit this needs the
-      # number, not an assurance.
-      #
       # If the suite outgrows this too, split the job by test target.
       # Deleting coverage is not on the list.
-      - name: Free the runner's unused toolchains
-        run: |
-          df -h / | tail -1
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
-                      /usr/local/share/boost /usr/share/swift \
-                      /opt/hostedtoolcache/CodeQL
-          df -h / | tail -1
-      - run: cargo clippy --all-targets --no-default-features -- -D warnings
       - run: cargo test --all --timings
         env:
           CARGO_PROFILE_TEST_DEBUG: 0
@@ -98,23 +79,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master on 2026-10-16
+      - uses: ./.github/actions/rust-setup
         with:
           toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Rerun lbug's build script against the pinned, checksum-verified LadybugDB library
-        run: |
-          cargo clean -p lbug
-          scripts/fetch-lbug.sh
-      - name: Free the runner's unused toolchains
-        run: |
-          df -h / | tail -1
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
-                      /usr/local/share/boost /usr/share/swift \
-                      /opt/hostedtoolcache/CodeQL
-          df -h / | tail -1
-      - name: Install OpenSSL dev headers
-        run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config
+          free-disk: true
       - name: Check out the merge base and whether it can be compared
         id: base
         run: |
@@ -160,16 +128,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master on 2026-10-16
+      - uses: ./.github/actions/rust-setup
         with:
           toolchain: "1.95"
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Rerun lbug's build script against the pinned, checksum-verified LadybugDB library
-        run: |
-          cargo clean -p lbug
-          scripts/fetch-lbug.sh
-      - name: Install OpenSSL dev headers
-        run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config
       # `check`, not `build`, and the distinction is load-bearing.
       # This job answers one question: does the toolchain we DECLARE
       # accept this code? `check` type- and borrow-checks every target,
@@ -204,16 +165,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master on 2026-10-16
+      - uses: ./.github/actions/rust-setup
         with:
           toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Rerun lbug's build script against the pinned, checksum-verified LadybugDB library
-        run: |
-          cargo clean -p lbug
-          scripts/fetch-lbug.sh
-      - name: Install OpenSSL dev headers
-        run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
@@ -231,19 +185,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master on 2026-10-16
+      - uses: ./.github/actions/rust-setup
         with:
           toolchain: "1.98"
           components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: |
+          cache-workspaces: |
             . -> target
             app -> target
-      - name: Rerun lbug's build script against the pinned, checksum-verified LadybugDB library
-        run: |
-          cargo clean -p lbug
-          ../scripts/fetch-lbug.sh
+          lbug-workspace: app
       - run: cargo fmt --check
       - run: cargo build --locked
       - run: cargo clippy --all-targets --locked -- -D warnings

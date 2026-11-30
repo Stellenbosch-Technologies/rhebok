@@ -42,7 +42,12 @@ where the build script looks first, so the build downloads nothing itself. It
 refuses when `Cargo.lock` locks a different lbug than the pin, or when it has
 no checksum for the host, and it fetches only for the host triple. Every CI
 and release job that builds runs `cargo clean -p lbug` and then this script,
-and so does `scripts/build-release.sh`. `scripts/ci-local.sh` runs the script,
+and so does `scripts/build-release.sh`. In `ci.yml` that pair lives in the
+local composite action `.github/actions/rust-setup`, with the toolchain, the
+cargo cache, the Linux OpenSSL headers and, where a job asks for it, freeing
+the runner's unused toolchains; change that setup there, once, not per job.
+The release build keeps its own steps, because it cleans and fetches per
+target. `scripts/ci-local.sh` runs the script,
 without the clean, once before the first job it runs that builds. The clean makes the
 build script run again against the library the script just placed. Without
 it, a `target/` restored by `Swatinem/rust-cache` can hold a build-script
