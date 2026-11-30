@@ -37,7 +37,32 @@ permissions:
 # "fatal error: format: No such file or directory". macOS never sees this
 # because Apple clang's libc++ has had <format> for years.
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    outputs:
+      core: ${{ steps.scopes.outputs.core }}
+      app: ${{ steps.scopes.outputs.app }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Classify the files the pull request changes against its merge base
+        id: scopes
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = pull_request ]; then
+            scripts/ci-changed-scopes.sh HEAD^1 HEAD > "$RUNNER_TEMP/scopes"
+          else
+            printf 'core=true\napp=true\n' > "$RUNNER_TEMP/scopes"
+          fi
+          cat "$RUNNER_TEMP/scopes"
+          cat "$RUNNER_TEMP/scopes" >> "$GITHUB_OUTPUT"
+
   test:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.core != 'false' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -71,7 +96,8 @@ jobs:
           path: target/cargo-timings/
 
   perf:
-    if: github.event_name == 'pull_request'
+    needs: changes
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.core != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -123,6 +149,8 @@ jobs:
     # sets it: oar-ocr and its two siblings declare 1.95, reached through
     # rhebok's own `ocr` feature. Building on exactly that toolchain, not
     # just `stable`, is what actually proves the declared MSRV is real.
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.core != 'false' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -160,6 +188,8 @@ jobs:
 
   e2e:
     # scripts/ci-local.sh runs the same suite; see dashboard/e2e/run.mjs.
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.core != 'false' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -177,6 +207,8 @@ jobs:
     # The native app is its own cargo workspace in app/. This job is not a
     # required check: it builds GPUI against the macOS SDK and is allowed to
     # fail without blocking a merge.
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' }}
     runs-on: macos-15
     defaults:
       run:
