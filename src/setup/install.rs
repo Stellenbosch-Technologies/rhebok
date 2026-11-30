@@ -384,6 +384,16 @@ pub fn next_steps(config: &Path, warnings: usize) -> String {
     )
 }
 
+pub const REPOSITORY: &str = "https://github.com/Stellenbosch-Technologies/rhebok";
+
+pub fn star_request(first_install: bool) -> Option<String> {
+    first_install.then(|| {
+        format!(
+            "\nIf rhebok helps you, a star on GitHub helps other people find it:\n  {REPOSITORY}"
+        )
+    })
+}
+
 pub fn path_hint(link: &Path) -> Option<String> {
     let dir = link.parent()?;
     let on_path = std::env::var_os("PATH")

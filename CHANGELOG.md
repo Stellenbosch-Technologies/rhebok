@@ -21,6 +21,8 @@
   words and their weights, and each lifted result shows its relevance before
   and after the boost, before source weighting, and how much of the
   rare-word weight its chunk matches.
+- **The header links to rhebok on GitHub.** A "Star on GitHub" button at the
+  right of the header opens the repository in a new tab.
 
 ### Indexing
 
@@ -40,6 +42,13 @@
   the indexing of their text, and, when no index is running, how many PDFs
   still wait for OCR. `rhebok status` names the OCR pass on its `indexing:`
   line, and `/api/progress` carries a `phase`.
+
+### Install
+
+- **A first install ends by asking for a star.** After the next steps, the
+  `rhebok install` that writes the starter config prints one line with the
+  repository's address. A reinstall, `rhebok update` and `--quiet` print
+  nothing new.
 
 ## 0.2.4 — 2026-11-30
 

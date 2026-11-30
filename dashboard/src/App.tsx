@@ -119,6 +119,11 @@ export default function App() {
         <span className="font-mono text-xs tracking-[0.06em] text-muted">
           {stats ? `${stats.documents} docs · ${stats.chunks.toLocaleString()} chunks` : statsErr !== null ? "stats unavailable" : "—"}
         </span>
+        <a data-testid="star-link" href="https://github.com/Stellenbosch-Technologies/rhebok" target="_blank" rel="noreferrer"
+          title="If rhebok helps you, a star helps other people find it"
+          className="flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-line text-[13px] font-medium text-muted hover:text-ink hover:border-ink">
+          <span aria-hidden="true">★</span> Star on GitHub
+        </a>
       </header>
       <main className="grow p-4 min-h-0">
         {setup === "deciding" && <p className="text-sm text-muted p-4">Loading…</p>}

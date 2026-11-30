@@ -754,6 +754,18 @@ fn the_closing_summary_points_at_the_warnings_when_there_are_any() {
 }
 
 #[test]
+fn only_a_first_install_asks_for_a_star() {
+    let request = rhebok::setup::install::star_request(true)
+        .unwrap_or_else(|| panic!("a first install asks for nothing"));
+    assert!(request.contains("a star on GitHub"), "{request}");
+    assert!(
+        request.contains("https://github.com/Stellenbosch-Technologies/rhebok"),
+        "{request}"
+    );
+    assert_eq!(rhebok::setup::install::star_request(false), None);
+}
+
+#[test]
 fn install_with_an_app_archive_beside_the_binary_reports_the_bundle() {
     use rhebok::setup::app::{archive_name, checksum_name, AppOpts, BUNDLE_ID};
     use sha2::Digest;

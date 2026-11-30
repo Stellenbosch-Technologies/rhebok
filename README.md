@@ -171,20 +171,29 @@ rhebok uninstall            # remove rhebok; keeps the config, index and memorie
 the golden set and the default backup key. The
 [install guide](docs/install.md#uninstall) lists what to save first.
 
+## Contributing
+
+rhebok is young, and help is welcome. The issues labelled
+[good first issue](https://github.com/Stellenbosch-Technologies/rhebok/issues?q=is%3Aissue%20state%3Aopen%20label%3A%22good%20first%20issue%22)
+are small and self-contained, and each one says where in the code to start.
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how to build, test and open a pull
+request.
+
+Ask a question, share an idea or show what you built in
+[Discussions](https://github.com/Stellenbosch-Technologies/rhebok/discussions).
+Report a bug in the
+[issues](https://github.com/Stellenbosch-Technologies/rhebok/issues). Please
+report security problems privately, as [SECURITY.md](SECURITY.md) describes.
+Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+If rhebok helps you, a star on GitHub helps other people find it.
+
 ## Roadmap
 
 - **Native Windows support** is planned. Until then, use the Linux build
   inside WSL.
 - **Intel Macs** have no release build yet, because of an upstream library
   issue.
-
-Ask a question, share an idea or show what you built in
-[Discussions](https://github.com/Stellenbosch-Technologies/rhebok/discussions).
-Report a bug in the
-[issues](https://github.com/Stellenbosch-Technologies/rhebok/issues), and see
-[CONTRIBUTING.md](CONTRIBUTING.md) to get started on the code. Please report
-security problems privately, as [SECURITY.md](SECURITY.md) describes. Everyone
-taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Documentation
 

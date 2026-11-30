@@ -1600,6 +1600,9 @@ fn main() -> Result<()> {
                     "{}",
                     rhebok::setup::install::next_steps(&opts.config_path, warnings.len())
                 );
+                if let Some(request) = rhebok::setup::install::star_request(first_install) {
+                    println!("{request}");
+                }
             }
         }
         Cmd::Agents { json } => run_agents(json)?,
