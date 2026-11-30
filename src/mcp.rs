@@ -801,6 +801,7 @@ pub fn status_at(
         chunks: 0,
         model: None,
         skipped: Vec::new(),
+        ocr_pending: Vec::new(),
         vectors_pending: 0,
     });
     let (skipped, _) = crate::skip::split_ignored(snapshot.skipped, &cfg.ignore);

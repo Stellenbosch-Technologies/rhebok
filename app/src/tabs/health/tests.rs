@@ -23,8 +23,10 @@ use rhebok::dashboard::core::config::ConfigView;
 use rhebok::dashboard::core::ignore::IgnorePreview;
 use rhebok::skip::{Skip, SkipKind};
 
+use rhebok::index::IndexPhase;
+
 use super::ignore_editor::{short_path, suggestions_for};
-use super::index_panel::{progress_line, running_line, IndexState, IndexStatus};
+use super::index_panel::{ocr_queue_line, progress_line, running_line, IndexState, IndexStatus};
 use super::install_card::embed_outcome;
 use super::retrieval_panel::{threshold_label, to_fixed_2};
 use crate::backend::{self, Answer, AppRestarted, FixtureBackend};
@@ -42,6 +44,7 @@ fn stats() -> Stats {
         model: Some("qwen3-embedding:0.6b@abc".to_string()),
         skipped: Vec::new(),
         skipped_ignored: 0,
+        ocr_pending: Vec::new(),
         bench: None,
         bench_provenance: None,
         bench_at: None,
@@ -59,6 +62,7 @@ fn fixture() -> Arc<FixtureBackend> {
 
 fn running(pct: f64) -> Progress {
     Progress::Running(RunningProgress {
+        phase: IndexPhase::Index,
         pct,
         docs_done: 1,
         docs_total: 4,
@@ -1091,6 +1095,70 @@ fn the_retrieval_panel_says_how_to_populate_it(cx: &mut TestAppContext) {
         label(cx, window, "skipped-empty").as_deref(),
         Some("The last index run read every file it found.")
     );
+}
+
+#[gpui_kit::test]
+fn pdfs_waiting_for_ocr_are_announced_instead_of_listed_as_skipped(cx: &mut TestAppContext) {
+    let fixture = fixture();
+    let mut waiting = stats();
+    waiting.ocr_pending = vec!["/h/scans/a.pdf".into(), "/h/scans/b.pdf".into()];
+    fixture.stats.set(Ok(waiting));
+    let (window, _) = show_tall(cx, fixture);
+    assert_eq!(
+        label(cx, window, "skipped-ocr-pending").as_deref(),
+        Some("2 scanned PDFs are waiting for OCR, so they are not listed here. The OCR queue in the Index panel shows their progress.")
+    );
+    assert!(!exists(cx, window, "skipped-empty"));
+    assert_eq!(
+        label(cx, window, "ocr-waiting").as_deref(),
+        Some("2 scanned PDFs are waiting for OCR. The next index run reads them.")
+    );
+}
+
+fn in_phase(phase: IndexPhase, docs_done: u64) -> Progress {
+    let Progress::Running(mut p) = running(50.) else {
+        unreachable!()
+    };
+    p.phase = phase;
+    p.docs_done = docs_done;
+    Progress::Running(p)
+}
+
+#[test]
+fn the_ocr_queue_follows_the_ocr_pass_and_says_what_is_left() {
+    assert_eq!(
+        ocr_queue_line(&in_phase(IndexPhase::OcrRecognize, 1), 4),
+        Some((
+            Some(50.),
+            "Recognized 1 of 4 scanned PDFs, about 3 min left".to_string()
+        ))
+    );
+    assert_eq!(
+        ocr_queue_line(&in_phase(IndexPhase::OcrRecognize, 0), 4),
+        Some((
+            Some(50.),
+            "Recognizing 4 scanned PDFs, starting".to_string()
+        ))
+    );
+    assert_eq!(
+        ocr_queue_line(&in_phase(IndexPhase::OcrIndex, 1), 0),
+        Some((
+            Some(50.),
+            "Indexing the recognized text, 1/4 documents, about 3 min left".to_string()
+        ))
+    );
+    assert_eq!(
+        ocr_queue_line(&in_phase(IndexPhase::Index, 1), 1),
+        Some((
+            None,
+            "1 scanned PDF is waiting for OCR. The next index run reads it.".to_string()
+        ))
+    );
+    assert_eq!(ocr_queue_line(&in_phase(IndexPhase::Index, 1), 0), None);
+    let Progress::Running(p) = in_phase(IndexPhase::OcrRecognize, 1) else {
+        unreachable!()
+    };
+    assert_eq!(running_line(&p), "OCR pass · 50.0% · 1/4 PDFs");
 }
 
 #[test]

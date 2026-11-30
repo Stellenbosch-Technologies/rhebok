@@ -80,7 +80,7 @@ export function IndexStatus({ runner }: { runner: IndexRunner }) {
           <div className="h-full bg-accent rounded transition-all" style={{ width: `${p.idle ? 0 : (p.pct ?? 0)}%` }} />
         </div>
         <span className="font-mono text-xs shrink-0">
-          {p.idle ? "preparing…" : `${(p.pct ?? 0).toFixed(1)}% · ${p.docs_done ?? 0}/${p.docs_total ?? 0} docs`}
+          {p.idle ? "preparing…" : `${p.phase === "ocr_recognize" || p.phase === "ocr_index" ? "OCR pass · " : ""}${(p.pct ?? 0).toFixed(1)}% · ${p.docs_done ?? 0}/${p.docs_total ?? 0} ${p.phase === "ocr_recognize" ? "PDFs" : "docs"}`}
         </span>
       </div>
     );

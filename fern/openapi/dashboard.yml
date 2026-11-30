@@ -255,9 +255,11 @@ paths:
                     model: qwen3-embedding:0.6b
                     skipped:
                       - path: /Users/me/vault/scans/receipt.pdf
-                        kind: scanned
+                        kind: ocr_empty
                         detail: "`/Users/me/vault/scans/receipt.pdf` appears to be a scanned PDF with no reliable text layer; skipping (OCR ran and recovered no text)"
                     skipped_ignored: 3
+                    ocr_pending:
+                      - /Users/me/vault/scans/invoice.pdf
                     bench:
                       - tier: instant
                         recall_at_5: 0.7
@@ -297,6 +299,7 @@ paths:
                     model: null
                     skipped: []
                     skipped_ignored: 0
+                    ocr_pending: []
                     bench: null
                     bench_provenance: null
                     bench_at: null
@@ -1755,7 +1758,7 @@ components:
         - $ref: "#/components/schemas/SearchFailed"
     SkipKind:
       type: string
-      enum: [settling, empty, unreadable, scanned, failed]
+      enum: [settling, empty, unreadable, scanned, ocr_empty, failed]
     IoCode:
       type: object
       required: [kind, os_error]
@@ -1831,7 +1834,7 @@ components:
           type: [boolean, "null"]
     Stats:
       type: object
-      required: [documents, chunks, by_source, sessions_by_agent, model, skipped, skipped_ignored, bench, bench_provenance, bench_at, tiers, hook_threshold, memory]
+      required: [documents, chunks, by_source, sessions_by_agent, model, skipped, skipped_ignored, ocr_pending, bench, bench_provenance, bench_at, tiers, hook_threshold, memory]
       properties:
         documents:
           type: integer
@@ -1858,6 +1861,11 @@ components:
         skipped_ignored:
           type: integer
           description: How many skipped files the `ignore` list covers.
+        ocr_pending:
+          type: array
+          description: Paths of PDFs the last index run queued for its OCR pass. They are not in `skipped`.
+          items:
+            type: string
         bench:
           type: [array, "null"]
           items:
@@ -1888,8 +1896,12 @@ components:
             type: integer
     RunningProgress:
       type: object
-      required: [pct, docs_done, docs_total, chunks, bytes_done, bytes_total, elapsed_s, eta_s, pid]
+      required: [phase, pct, docs_done, docs_total, chunks, bytes_done, bytes_total, elapsed_s, eta_s, pid]
       properties:
+        phase:
+          type: string
+          enum: [index, ocr_recognize, ocr_index]
+          description: "`index` is an ordinary run. `ocr_recognize` is the OCR pass reading the PDFs the run queued, with `docs_done` and `docs_total` counting those PDFs. `ocr_index` is the OCR pass indexing the text it recognized."
         pct:
           type: number
         docs_done:

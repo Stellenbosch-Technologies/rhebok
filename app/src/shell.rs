@@ -693,6 +693,7 @@ mod tests {
             model: None,
             skipped: Vec::new(),
             skipped_ignored: 0,
+            ocr_pending: Vec::new(),
             bench: None,
             bench_provenance: None,
             bench_at: None,

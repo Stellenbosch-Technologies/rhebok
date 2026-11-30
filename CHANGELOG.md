@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+### Indexing
+
+- **A scanned PDF waiting for OCR is no longer listed as skipped.** The
+  first pass of an index run publishes before the OCR pass reads scanned
+  PDFs, and it listed every one of them under "Scanned PDFs" with the advice
+  to turn on OCR, even when OCR was on and about to run. They now appear
+  as a count of PDFs waiting for the OCR pass, in the Health tab, the app
+  and `rhebok status` (`ocr queue:`). A PDF that OCR ran on without
+  recovering any text, because the page is blank or faint or because the OCR
+  engine failed, is listed under its own heading, "OCR found no text", so
+  "Scanned PDFs" now means only PDFs that OCR never tried.
+- **The OCR pass shows its progress.** It used to run with no progress at
+  all, so the dashboard looked idle while it recognized scanned PDFs. The
+  Index panel in the Health tab and the app now has an "OCR queue" row: a
+  progress bar with how many of the queued PDFs have been recognized, then
+  the indexing of their text, and, when no index is running, how many PDFs
+  still wait for OCR. `rhebok status` names the OCR pass on its `indexing:`
+  line, and `/api/progress` carries a `phase`.
+
 ## 0.2.4 — 2026-11-30
 
 ### Install

@@ -37,6 +37,7 @@ pub struct StatusReport {
     pub index_run: IndexRun,
     pub skipped: Vec<Skip>,
     pub skipped_ignored: usize,
+    pub ocr_pending: Vec<String>,
     pub build: Option<String>,
     pub build_unreadable: Option<String>,
     pub hook_binary: HookBinary,
@@ -171,6 +172,7 @@ pub fn gather(cfg: &Config) -> StatusReport {
             chunks: 0,
             model: None,
             skipped: Vec::new(),
+            ocr_pending: Vec::new(),
             vectors_pending: 0,
         });
     let (skipped, skipped_ignored) = crate::skip::split_ignored(snap.skipped, &cfg.ignore);
@@ -287,6 +289,7 @@ pub fn gather(cfg: &Config) -> StatusReport {
         index_run,
         skipped,
         skipped_ignored,
+        ocr_pending: snap.ocr_pending,
         build: own_hash.as_ref().ok().cloned(),
         build_unreadable: own_hash.as_ref().err().cloned(),
         hook_binary,
@@ -423,8 +426,15 @@ fn read_progress(path: &std::path::Path) -> Option<String> {
         return None;
     }
     let mins = |s: f64| format!("{}m{:02}s", (s as u64) / 60, (s as u64) % 60);
+    let phase = if raw.contains(r#""phase":"ocr_recognize""#) {
+        "OCR pass, recognizing scanned PDFs: "
+    } else if raw.contains(r#""phase":"ocr_index""#) {
+        "OCR pass, indexing recognized text: "
+    } else {
+        ""
+    };
     Some(format!(
-        "{:.1}%  {}/{} docs  {} chunks  {} elapsed  {} left",
+        "{phase}{:.1}%  {}/{} docs  {} chunks  {} elapsed  {} left",
         num("pct"),
         num("docs_done") as u64,
         num("docs_total") as u64,
@@ -595,6 +605,13 @@ impl StatusReport {
                 writeln!(out, "  … and {} more", self.skipped.len() - 10)?;
             }
         }
+        if !self.ocr_pending.is_empty() {
+            writeln!(
+                out,
+                "ocr queue:  {} PDF(s) waiting for the OCR pass",
+                self.ocr_pending.len()
+            )?;
+        }
 
         match (&self.build, &self.build_unreadable) {
             (Some(h), _) => writeln!(out, "build:      {h}")?,
@@ -631,5 +648,29 @@ impl StatusReport {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_progress;
+
+    fn line(phase: &str) -> String {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db.progress");
+        let raw = format!(
+            r#"{{"phase":"{phase}","pct":50.0,"docs_done":2,"docs_total":4,"chunks":0,"bytes_done":0,"bytes_total":0,"elapsed_s":60,"eta_s":60,"pid":{}}}"#,
+            std::process::id()
+        );
+        std::fs::write(&path, raw).unwrap();
+        read_progress(&path).unwrap()
+    }
+
+    #[test]
+    fn the_indexing_line_names_the_ocr_pass() {
+        assert!(line("ocr_recognize")
+            .starts_with("OCR pass, recognizing scanned PDFs: 50.0%  2/4 docs"));
+        assert!(line("ocr_index").starts_with("OCR pass, indexing recognized text: 50.0%"));
+        assert!(line("index").starts_with("50.0%  2/4 docs"));
     }
 }

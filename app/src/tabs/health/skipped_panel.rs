@@ -22,10 +22,11 @@ pub const ROWS_MAX_HEIGHT: f32 = 384.;
 const CHIP_LINE: f32 = 11. * 20. / 14.;
 const SM_MONO_LINE: [Face; 2] = [SM_FACE, XS_MONO_FACE];
 
-pub const ORDER: [SkipKind; 5] = [
+pub const ORDER: [SkipKind; 6] = [
     SkipKind::Unreadable,
     SkipKind::Failed,
     SkipKind::Scanned,
+    SkipKind::OcrEmpty,
     SkipKind::Settling,
     SkipKind::Empty,
 ];
@@ -36,6 +37,7 @@ pub fn kind_key(kind: SkipKind) -> &'static str {
         SkipKind::Settling => "settling",
         SkipKind::Unreadable => "unreadable",
         SkipKind::Scanned => "scanned",
+        SkipKind::OcrEmpty => "ocr_empty",
         SkipKind::Failed => "failed",
     }
 }
@@ -46,6 +48,7 @@ pub fn kind_text(kind: SkipKind) -> (&'static str, &'static str) {
         SkipKind::Settling => ("Still being written", "A session is still adding to these. The first index after ten quiet minutes reads them."),
         SkipKind::Unreadable => ("Could not be read", "The operating system refused to open these files. The error code says why."),
         SkipKind::Scanned => ("Scanned PDFs", "These PDFs have no text layer. Turn on OCR in Settings to read them."),
+        SkipKind::OcrEmpty => ("OCR found no text", "OCR ran on these PDFs but recovered no text. They may be blank, handwritten or too faint, or the OCR engine failed. The reason says which."),
         SkipKind::Failed => ("Could not be indexed", "rhebok opened these files but could not turn them into documents. The detail names the problem."),
     }
 }
@@ -92,6 +95,14 @@ pub fn ignore_label(count: usize) -> String {
     }
 }
 
+pub fn ocr_pending_line(pending: usize) -> Option<String> {
+    match pending {
+        0 => None,
+        1 => Some("1 scanned PDF is waiting for OCR, so it is not listed here. The OCR queue in the Index panel shows its progress.".to_string()),
+        n => Some(format!("{n} scanned PDFs are waiting for OCR, so they are not listed here. The OCR queue in the Index panel shows their progress.")),
+    }
+}
+
 pub fn empty_line(hidden: usize) -> String {
     format!(
         "The last index run read every file it found{}.",
@@ -113,6 +124,7 @@ pub struct SkippedPanel {
     shell: WeakEntity<Shell>,
     skipped: Vec<Skip>,
     hidden: usize,
+    ocr_pending: usize,
     filter: Option<Entity<InputState>>,
     filter_text: String,
     open: BTreeSet<SkipKind>,
@@ -130,6 +142,7 @@ impl SkippedPanel {
             shell,
             skipped: Vec::new(),
             hidden: 0,
+            ocr_pending: 0,
             filter: None,
             filter_text: String::new(),
             open: BTreeSet::new(),
@@ -142,10 +155,17 @@ impl SkippedPanel {
         }
     }
 
-    pub fn set_skipped(&mut self, skipped: Vec<Skip>, hidden: usize, cx: &mut Context<Self>) {
-        if skipped != self.skipped || hidden != self.hidden {
+    pub fn set_skipped(
+        &mut self,
+        skipped: Vec<Skip>,
+        hidden: usize,
+        ocr_pending: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if skipped != self.skipped || hidden != self.hidden || ocr_pending != self.ocr_pending {
             self.skipped = skipped;
             self.hidden = hidden;
+            self.ocr_pending = ocr_pending;
             cx.notify();
         }
     }
@@ -382,12 +402,18 @@ impl SkippedPanel {
                             .child(baseline::text(explain)),
                     ),
             )
-            .when(kind == SkipKind::Scanned, |d| {
-                d.child(
-                    button::secondary("skip-group-scanned-ocr", "OCR settings")
+            .when(
+                matches!(kind, SkipKind::Scanned | SkipKind::OcrEmpty),
+                |d| {
+                    d.child(
+                        button::secondary(
+                            SharedString::from(format!("skip-group-{key}-ocr")),
+                            "OCR settings",
+                        )
                         .on_click(cx.listener(|panel, _, _, cx| panel.open_setting("pdf.ocr", cx))),
-                )
-            })
+                    )
+                },
+            )
             .child(
                 button::secondary(
                     SharedString::from(format!("skip-group-{key}-ignore")),
@@ -680,7 +706,17 @@ impl Render for SkippedPanel {
         if let Some(added) = self.added.clone() {
             body = body.child(self.added_banner(&added, &t, cx));
         }
-        if self.skipped.is_empty() {
+        if let Some(line) = ocr_pending_line(self.ocr_pending) {
+            body = body.child(
+                div()
+                    .id("skipped-ocr-pending")
+                    .test_support()
+                    .aria_label(line.clone())
+                    .size_sm()
+                    .child(baseline::text(line)),
+            );
+        }
+        if self.skipped.is_empty() && self.ocr_pending == 0 {
             let line = empty_line(self.hidden);
             body = body.child(
                 div()

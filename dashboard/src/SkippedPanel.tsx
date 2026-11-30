@@ -8,10 +8,11 @@ const KINDS: Record<SkipKind, { title: string; explain: string }> = {
   settling: { title: "Still being written", explain: "A session is still adding to these. The first index after ten quiet minutes reads them." },
   unreadable: { title: "Could not be read", explain: "The operating system refused to open these files. The error code says why." },
   scanned: { title: "Scanned PDFs", explain: "These PDFs have no text layer. Turn on OCR in Settings to read them." },
+  ocr_empty: { title: "OCR found no text", explain: "OCR ran on these PDFs but recovered no text. They may be blank, handwritten or too faint, or the OCR engine failed. The reason says which." },
   failed: { title: "Could not be indexed", explain: "rhebok opened these files but could not turn them into documents. The detail names the problem." },
 };
 
-const ORDER: SkipKind[] = ["unreadable", "failed", "scanned", "settling", "empty"];
+const ORDER: SkipKind[] = ["unreadable", "failed", "scanned", "ocr_empty", "settling", "empty"];
 
 function baseName(path: string) {
   return path.slice(path.lastIndexOf("/") + 1);
@@ -208,11 +209,13 @@ type Editing = { key: string; items: Skip[] };
 export default function SkippedPanel({
   skipped,
   hidden,
+  ocrPending,
   onChanged,
   onOpenSetting,
 }: {
   skipped: Skip[];
   hidden: number;
+  ocrPending: string[];
   onChanged: () => void;
   onOpenSetting: (key: string) => void;
 }) {
@@ -276,7 +279,14 @@ export default function SkippedPanel({
           <button onClick={() => setAdded(null)} className="text-xs font-semibold text-accent">dismiss</button>
         </div>
       )}
-      {skipped.length === 0 && <p className="text-sm text-muted">The last index run read every file it found{hidden > 0 ? " that is not on your ignore list" : ""}.</p>}
+      {ocrPending.length > 0 && (
+        <p className="bg-sunken/60 rounded-md px-3.5 py-2 text-sm" data-testid="ocr-pending">
+          {ocrPending.length === 1
+            ? "1 scanned PDF is waiting for OCR, so it is not listed here. The OCR queue in the Index panel shows its progress."
+            : `${ocrPending.length} scanned PDFs are waiting for OCR, so they are not listed here. The OCR queue in the Index panel shows their progress.`}
+        </p>
+      )}
+      {skipped.length === 0 && ocrPending.length === 0 && <p className="text-sm text-muted">The last index run read every file it found{hidden > 0 ? " that is not on your ignore list" : ""}.</p>}
       {skipped.length > 0 && groups.length === 0 && <p className="text-sm text-muted">No skipped file matches “{filter}”.</p>}
       {groups.length > 0 && (
         <div className="flex flex-col gap-2">
@@ -294,7 +304,7 @@ export default function SkippedPanel({
                     <span className="text-sm tabular-nums bg-sunken rounded px-1.5 shrink-0">{g.items.length}</span>
                     <span className="text-sm text-muted truncate min-w-0">{meta.explain}</span>
                   </button>
-                  {g.kind === "scanned" && <button onClick={() => onOpenSetting("pdf.ocr")} className={secondaryButton}>OCR settings</button>}
+                  {(g.kind === "scanned" || g.kind === "ocr_empty") && <button onClick={() => onOpenSetting("pdf.ocr")} className={`${secondaryButton} shrink-0 whitespace-nowrap`}>OCR settings</button>}
                   <button onClick={() => setEditing({ key: `group:${g.kind}`, items: g.items })} className={secondaryButton}>
                     {g.items.length === 1 ? "Ignore…" : `Ignore all ${g.items.length}…`}
                   </button>
