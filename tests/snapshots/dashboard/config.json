@@ -43,6 +43,7 @@
           "memory": null,
           "pdf": null,
           "proposed": null,
+          "rare_word": null,
           "superseded": null,
           "transcript": null,
           "web": null
@@ -66,6 +67,7 @@
           "memory": null,
           "pdf": null,
           "proposed": null,
+          "rare_word": null,
           "superseded": null,
           "transcript": null,
           "web": null
@@ -120,6 +122,7 @@
         "memory": 1.0,
         "pdf": 1.0,
         "proposed": 1.0,
+        "rare_word": 0.0,
         "superseded": 0.88,
         "transcript": 0.45,
         "web": 1.0
@@ -168,6 +171,7 @@
           "memory": null,
           "pdf": null,
           "proposed": null,
+          "rare_word": null,
           "superseded": null,
           "transcript": null,
           "web": null
@@ -191,6 +195,7 @@
           "memory": null,
           "pdf": null,
           "proposed": null,
+          "rare_word": null,
           "superseded": null,
           "transcript": null,
           "web": null
@@ -245,6 +250,7 @@
         "memory": 1.0,
         "pdf": 1.0,
         "proposed": 1.0,
+        "rare_word": 0.0,
         "superseded": 0.88,
         "transcript": 0.45,
         "web": 1.0
@@ -311,6 +317,7 @@
         "memory": 1.0,
         "pdf": 1.0,
         "proposed": 1.0,
+        "rare_word": 0.0,
         "superseded": 0.88,
         "transcript": 0.45,
         "web": 1.0
@@ -329,6 +336,7 @@
         "memory": 1.0,
         "pdf": 1.0,
         "proposed": 1.0,
+        "rare_word": 0.0,
         "superseded": 0.88,
         "transcript": 0.85,
         "web": 1.0

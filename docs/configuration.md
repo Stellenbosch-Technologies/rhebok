@@ -392,6 +392,47 @@ count. It is a bounded lift, never a penalty: an unlinked note keeps exactly
 1.0, the most-linked reaches `1.0 + authority`. Measured on a 100-case golden
 set, `authority = 0.3` gains 0.02-0.03 recall at the middle tiers.
 
+`rare_word` (default off, range 0 to 1) lifts a hit whose chunk contains the
+query's rare words, for example a person's name that vector search ranks
+below chunks that only look similar:
+
+```toml
+[hook.weights]
+rare_word = 0.05
+```
+
+A query word is rare when it occurs in at most 1% of the chunks in your main
+index. Each rare word has the weight `ln(rows / df)`: `rows` is the number of
+chunks, and `df` is the number of chunks that contain the word. A rarer word
+therefore counts for more. A hit's `share` is the fraction of that weight
+that its chunk contains. The boost changes the hit's relevance `r` to
+
+    r + (1 - r) × rare_word × share
+
+and the source weights above multiply the result, so a boosted transcript is
+still multiplied by its transcript weight. A hit that has no measured
+relevance is not lifted. The hook, `rhebok_get_context`, the dashboard's
+search and `rhebok bench` use the hook's weights, so set the value in
+`[hook.weights]` or `[weights]`. `rhebok_search_knowledge` uses
+`[mcp.weights]`. When the value is above 0, the dashboard's Search tab lists
+the query's rare words with their `ln(rows / df)` weight, and each lifted hit
+shows its relevance before and after the boost, before source weighting.
+
+Measured on one index (598 documents, 21,612 chunks, a 228-case golden set),
+`rare_word = 0.05` raised recall@5 by 0.01 at `instant` and by 0.04-0.05 at
+the other tiers. At tier 4 with a 0.82 gate, it let no more questions
+without an answer into the prompt, and it added about 4 ms to each query. At
+0.1 and above, more such questions cleared the gate because they matched a
+single uncommon word. The lift at 0.05 is small: a name whose chunk is far below its
+look-alikes stays below them.
+
+A word is rare when it occurs in at most 1% of the chunks, or in exactly one
+chunk. The second rule matters only in an index of fewer than 100 chunks,
+where 1% is less than one chunk: there, a word in one chunk is rare and a word
+in two is not. From 100 chunks up, the 1% rule alone decides. Rarity is counted in
+the main index only, so a word that occurs only in your memories or in a
+mounted pack is never rare.
+
 ### Superseded decision records are demoted — ON by default
 
 If a note's frontmatter says `status: superseded`, its chunks are multiplied by

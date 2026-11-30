@@ -472,6 +472,94 @@ raw struct, where MCP's transcript reads as unset; the Settings tab shows it
 in an empty surface cell, marked "shipped default". The hook gate is calibrated together with the transcript weight
 (see `default_threshold`), so do not change one without measuring the other.
 
+**Relevance has an additive writer now, and it must run before the
+multipliers.** "Ranking weights multiply `relevance`" is no longer the whole
+story. `Retriever::boost_rare_words` (`src/retrieve/mod.rs`), called first in
+`weight_and_order`, changes a hit's relevance `r` to
+`r + (1 - r) * strength * share` (`rare::boosted`, clamped to [0, 1]), and
+only then does `rank_weight` multiply it, so a boosted transcript is still
+capped by its transcript weight. In the other order the boost would add back
+what the source weight took away, and a transcript could clear a gate its
+weight exists to keep it under. `the_boost_runs_before_the_source_weight`
+pins the order with a transcript weight that is not 1.0, because at 1.0 both
+orders give the same number. A hit with relevance <= 0 is never lifted, and a
+hit with no pack or no row is left alone. `strength` is `[weights] rare_word`
+for the retriever's surface: range [0, 1] (`config::check`), shipped 0.0,
+per-surface overrides allowed. The hook, `rhebok context`, the dashboard and
+`rhebok bench` read the hook surface's weights.
+
+Rarity comes from the MAIN pack only, and containment from the hit's OWN
+pack. `RareTerms::from_query` reads `df` and `rows` from the main pack's
+postings. A query term is rare when `df * 100 <= rows * RARE_PERCENT`
+(`RARE_PERCENT = 1`, integer arithmetic, `src/retrieve/rare.rs`), and its
+weight is `ln(rows / df)`, the number the dashboard's rare-words strip shows.
+`pack_holding` then reads containment from the memory pack, the mount or the
+main pack, whichever holds the hit. Rarity is not read from the memory pack
+because it is far too small for a `df` to mean anything there. The
+consequence: a name found ONLY in a memory or a mounted pack is never rare,
+because the main pack's `df` for it is 0 and a term with `df = 0` is dropped.
+`a_memory_hit_is_boosted_by_main_pack_rarity` and
+`a_mounted_hit_reads_containment_from_its_own_pack` pin the two sides.
+`postings::Reader::rows_with` sorts its rows because the containment check
+binary-searches them, and postings are not stored in row order: with the sort
+deleted, `pack_reports_document_frequency_and_rows_per_analyzed_term`
+(`tests/it/pack.rs`) fails on `sudoku`, `[1, 0]` against `[0, 1]`.
+
+A term is rare when `df == 1` or `df * 100 <= rows` (`is_rare`): the integer
+form of `df <= max(1, rows / 100)`. The `df == 1` floor exists because the
+percentage alone gives a pack under 100 rows NO rare word at all, and the boost
+then silently did nothing on every small vault and fresh install; e2e spec 10
+still indexes 260 filler notes from that era. The floor changes nothing at or
+above 100 rows, and `the_floor_changes_nothing_from_one_hundred_rows_up` checks
+that against the percentage-only rule for every row count from 100 to 5,000, so
+the 2026-11-30 measurements below (21,612 rows) still stand.
+`a_word_in_one_chunk_is_rare_in_a_pack_of_any_size` and
+`rarity_is_one_percent_of_rows_counted_exactly` pin the edges, and
+`a_name_query_finds_the_chunk_that_names_it` (`tests/it/retrieve_primitives.rs`)
+pins it end to end on a 12-row pack: without the floor, nothing there is rare
+and the boost cannot lift the naming chunk. That fixture was 400 rows of one
+shared filler vector until CI's Linux runner showed the trap: 400 identical
+vectors leave usearch's HNSW graph so degenerate that the vector stage missed
+the look-alikes on Linux but not on macOS, and the "boost off" premise failed.
+Every row of a fixture that relies on vector ORDER needs its own vector.
+The integer test replaced
+`df as f32 / rows as f32 <= 0.01`; a brute-force comparison of the two at the
+four `df` values around the boundary, for every row count from 1 to
+50,000,000, found no difference below 16,777,299 rows, where the f32 form
+starts to round.
+
+Measured 2026-11-30 on the live index (598 documents, 21,612 chunks,
+embeddinggemma-2), against a golden set of 228 cases (sha `6a3cb0e7b5fe`), 37
+of them name questions. Every arm ran on that corpus and that set, and the
+numbers belong to them; they are not comparable with any other figure in this
+file:
+
+    tier          recall@5 off   recall@5 at 0.05
+    instant          0.777           0.787
+    fast             0.777           0.817
+    balanced         0.772           0.812
+    thorough         0.772           0.817
+    exhaustive       0.767           0.817
+
+The name questions alone read 0.89/0.86/0.86/0.86/0.86 in both arms. At the
+user's 0.82 gate, tier 4: negative cases injected 19/26 both ways, answer cases
+lost 11/196 off and 10/196 at 0.05. Strength 0.1 or more injected at least one
+more negative case, and every one that crossed matched a single uncommon word
+("garlic", "rugby", "puppy", "dinghy") and sat at 0.809-0.819 before the
+boost. That is why the user chose 0.05. Strength 0.25, with the rarity cut at
+0.5%, raised the name questions to 0.97 at every tier and injected 23/26
+negatives.
+
+The case that motivated the boost still FAILS at 0.05. A probe of 15 real names
+searched alone at tier 4, counting a mention in the top 5, went from 2/15 to
+4/15, but "Nelishia Pillay" is not in its top 5: the vector look-alikes sit at
+0.829-0.835 and the lift there is about +0.01. Latency over 10 interleaved
+pairs: tier 1 p50 43.4 to 44.1 ms; tier 4, the user's hook tier, 92.1 to 96.4
+ms, slower in 10 of 10 pairs, about +4.3 ms. 100 real user prompts replayed
+through `rhebok context`: 26 changed (9 only reordered, 17 swapped a document),
+graded 1 better, 1 worse, the rest neutral. The shipped default stays 0.0, and
+the user sets 0.05 in their own config.
+
 **A model with no preset gets gates estimated from its own scores.**
 `embed::calibrate::measure` embeds the 24 built-in `PAIRS` with the real
 embedder, so prefixes and width match indexing. It then places the hook gate

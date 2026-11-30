@@ -29,7 +29,8 @@ export type HitSummary = { chunk_id: string; doc_id: string; title: string; sour
 /// diversity selection; `injected` is the subset of those chunk ids the
 /// surface's token budget actually admits — what the prompt hook really
 /// sends. They are not the same list: see `Retriever::search_explained`.
-export type Explain = { stages: { name: string; hits: HitSummary[] }[]; fused: HitSummary[]; threshold: number; injected: string[]; degraded: boolean; elapsed_ms: number; error?: string };
+export type RareBoost = { chunk_id: string; unboosted: number; boosted: number; share: number };
+export type Explain = { stages: { name: string; hits: HitSummary[] }[]; fused: HitSummary[]; threshold: number; injected: string[]; degraded: boolean; elapsed_ms: number; error?: string; rare_terms?: [string, number][]; boosts?: RareBoost[] };
 export type GraphNode = { id: string; title: string; source_type: string; chunks: number; inbound: number; memory_kind?: string; memory_id?: string; agent?: string };
 export const AGENT_NAME: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex" };
 export type GraphEdge = { from: string; to: string; kind: string };

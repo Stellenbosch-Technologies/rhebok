@@ -807,6 +807,8 @@ pub struct Weights {
     /// leaves of the graph, which are usually where the answers are.
     #[serde(default)]
     pub authority: f32,
+    #[serde(default)]
+    pub rare_word: f32,
     /// Lifecycle multipliers. THREE ship at 1.0; `superseded` ships at 0.88 and
     /// is ON by default.
     ///
@@ -899,6 +901,7 @@ impl Weights {
             transcript: o.transcript.unwrap_or(self.transcript),
             memory: o.memory.unwrap_or(self.memory),
             authority: o.authority.unwrap_or(self.authority),
+            rare_word: o.rare_word.unwrap_or(self.rare_word),
             current: o.current.unwrap_or(self.current),
             investigating: o.investigating.unwrap_or(self.investigating),
             proposed: o.proposed.unwrap_or(self.proposed),
@@ -981,6 +984,8 @@ pub struct WeightOverrides {
     #[serde(default)]
     pub authority: Option<f32>,
     #[serde(default)]
+    pub rare_word: Option<f32>,
+    #[serde(default)]
     pub markdown: Option<f32>,
     #[serde(default)]
     pub pdf: Option<f32>,
@@ -1035,6 +1040,7 @@ fn default_weights() -> Weights {
         transcript: default_transcript_weight(),
         memory: one(),
         authority: 0.0,
+        rare_word: 0.0,
         current: one(),
         investigating: one(),
         proposed: one(),
@@ -1243,6 +1249,46 @@ mod tests {
     use super::{
         concurrency_for_cores, Config, OcrEngineChoice, OcrMode, PdfConfig, Profile, Surface,
     };
+
+    const EVERY_SURFACE: [Surface; 2] = [Surface::Hook, Surface::Mcp];
+
+    #[test]
+    fn rare_word_ships_off() {
+        let c = Config::default();
+        assert_eq!(c.weights.rare_word, 0.0);
+        for s in EVERY_SURFACE {
+            assert_eq!(c.weights_for(s).rare_word, 0.0);
+        }
+    }
+
+    #[test]
+    fn a_surface_can_override_rare_word() {
+        let c: Config =
+            toml::from_str("[weights]\nrare_word = 0.25\n[hook.weights]\nrare_word = 0.5\n")
+                .unwrap();
+        assert_eq!(c.weights_for(Surface::Hook).rare_word, 0.5);
+        assert_eq!(c.weights_for(Surface::Mcp).rare_word, 0.25);
+    }
+
+    #[test]
+    fn config_check_refuses_a_rare_word_outside_zero_to_one() {
+        use crate::config::check::check;
+        let mentions = |text: &str, path: &str| check(text).iter().any(|e| e.path == path);
+        for bad in ["1.5", "-0.1"] {
+            assert!(mentions(
+                &format!("[weights]\nrare_word = {bad}\n"),
+                "weights.rare_word"
+            ));
+            assert!(mentions(
+                &format!("[hook.weights]\nrare_word = {bad}\n"),
+                "hook.weights.rare_word"
+            ));
+        }
+        for good in ["0.0", "1.0"] {
+            assert!(check(&format!("[weights]\nrare_word = {good}\n")).is_empty());
+            assert!(check(&format!("[hook.weights]\nrare_word = {good}\n")).is_empty());
+        }
+    }
 
     /// Measured warm floor for any search at all: ~40ms fixed + ~24ms embed.
     const WARM_FLOOR_MS: u32 = 65;

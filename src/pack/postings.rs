@@ -288,6 +288,21 @@ impl Reader {
         self.num_rows as usize
     }
 
+    pub fn df(&self, term: &str) -> usize {
+        self.lookup(term).map_or(0, |run| run.len() / 8)
+    }
+
+    pub fn rows_with(&self, term: &str) -> Vec<usize> {
+        let Some(run) = self.lookup(term) else {
+            return Vec::new();
+        };
+        let mut rows: Vec<usize> = (0..run.len() / 8)
+            .map(|i| posting(run, i).0 as usize)
+            .collect();
+        rows.sort_unstable();
+        rows
+    }
+
     pub fn search(&self, query: &str, k: usize) -> Vec<(usize, f32)> {
         self.search_filtered(query, k, |_| true)
     }

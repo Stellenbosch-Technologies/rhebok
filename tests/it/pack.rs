@@ -1778,3 +1778,41 @@ fn a_pack_hydrates_each_rows_last_use_from_the_usage_map() {
         None
     );
 }
+
+#[test]
+fn pack_reports_document_frequency_and_rows_per_analyzed_term() {
+    let d = tempfile::tempdir().unwrap();
+    let texts = [
+        "Nelishia Pillay wrote on sudoku",
+        "sudoku solvers",
+        "timetable",
+    ];
+    let rows: Vec<(Record, Vec<f32>)> = texts
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            let mut r = rec(i);
+            r.text = (*t).to_string();
+            (r, basis(8, i))
+        })
+        .collect();
+    Pack::build(
+        d.path(),
+        "qwen3-embedding:0.6b@512+qwen3",
+        8,
+        rows,
+        &Default::default(),
+        &Default::default(),
+    )
+    .unwrap();
+    let pack = Pack::open(d.path(), "qwen3-embedding:0.6b@512+qwen3", 8).unwrap();
+    let pillay = &analyze::analyze("Pillay")[0];
+    let sudoku = &analyze::analyze("sudoku")[0];
+    assert_eq!(pack.rows(), 3);
+    assert_eq!(pack.term_df(pillay), 1);
+    assert_eq!(pack.rows_with_term(pillay), vec![0]);
+    assert_eq!(pack.term_df(sudoku), 2);
+    assert_eq!(pack.rows_with_term(sudoku), vec![0, 1]);
+    assert_eq!(pack.term_df("zzzabsent"), 0);
+    assert!(pack.rows_with_term("zzzabsent").is_empty());
+}

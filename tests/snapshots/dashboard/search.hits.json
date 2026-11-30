@@ -1,6 +1,7 @@
 {
   "body": {
     "bm25_unavailable": null,
+    "boosts": [],
     "degraded": false,
     "elapsed_ms": "<n>",
     "fused": [
@@ -20,6 +21,7 @@
       "8374a6197b806e58c5dce92aac456d06:0"
     ],
     "memory_unavailable": null,
+    "rare_terms": [],
     "stages": [
       {
         "hits": [
