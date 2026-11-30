@@ -8,12 +8,14 @@ on:
     branches: [main]
   pull_request:
 
-# A second push while the first run is still going supersedes it. Without this
-# the older run keeps burning a runner to report on a commit nobody is waiting
-# on any more.
+# A second push to a PR while the first run is still going supersedes it.
+# Without this the older run keeps burning a runner to report on a commit
+# nobody is waiting on any more. A run on main is never cancelled: it checks
+# the commit that landed, and its perf job caches the release binary that
+# later PRs branched from that commit compare against.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Every job only reads the repository. Declaring it here keeps the token
 # read-only even if the repository or organisation default is ever widened,
@@ -99,7 +101,7 @@ jobs:
 
   perf:
     needs: changes
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.core != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.core != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -110,10 +112,27 @@ jobs:
       - uses: ./.github/actions/rust-setup
         with:
           toolchain: stable
+      - name: Name the toolchain in the perf base binary's cache key
+        id: toolchain
+        run: echo "id=$(rustc -vV | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - name: Build main's release binary for later PRs to compare against
+        if: github.event_name == 'push'
+        run: |
+          cargo build --release
+          mkdir -p perf-bin
+          cp target/release/rhebok perf-bin/rhebok
+      - name: Cache main's release binary under its commit
+        if: github.event_name == 'push'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: perf-bin
+          key: perf-bin-${{ github.sha }}-${{ steps.toolchain.outputs.id }}
       - name: Check out the merge base and whether it can be compared
+        if: github.event_name == 'pull_request'
         id: base
         run: |
           MERGE_BASE=$(git merge-base "origin/${{ github.base_ref }}" HEAD)
+          echo "sha=$MERGE_BASE" >> "$GITHUB_OUTPUT"
           echo "perf: merge base is $MERGE_BASE"
           git worktree add "$RUNNER_TEMP/perf-base" "$MERGE_BASE"
           if grep -rqs 'fn run_reuse' "$RUNNER_TEMP/perf-base/src/bench"; then
@@ -122,6 +141,13 @@ jobs:
             echo "perf: the merge base has no bench --synthetic --reuse, so there is nothing to compare against; skipping both builds"
             echo "comparable=false" >> "$GITHUB_OUTPUT"
           fi
+      - name: Restore the merge base's release binary that main cached
+        if: steps.base.outputs.comparable == 'true'
+        id: cached-base
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: perf-bin
+          key: perf-bin-${{ steps.base.outputs.sha }}-${{ steps.toolchain.outputs.id }}
       - name: Build the PR's binary
         if: steps.base.outputs.comparable == 'true'
         run: |
@@ -131,19 +157,22 @@ jobs:
       # A merge base older than the LBUG_VERSION pin in .cargo/config.toml
       # would otherwise link whatever LadybugDB release is newest, so the
       # base is pinned to the lbug version its own Cargo.lock names.
-      - name: Build the merge base's binary into the shared target directory
-        if: steps.base.outputs.comparable == 'true'
+      - name: Build the merge base's binary into the shared target directory, when main cached none
+        if: steps.base.outputs.comparable == 'true' && steps.cached-base.outputs.cache-hit != 'true'
         working-directory: ${{ runner.temp }}/perf-base
         run: |
           LBUG_VERSION="$(awk '$0 == "name = \"lbug\"" { getline; print; exit }' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')"
           export LBUG_VERSION
           cargo build --release --target-dir "$GITHUB_WORKSPACE/target"
+          BASE_BIN="$GITHUB_WORKSPACE/target/release/rhebok"
+          [ -x "$BASE_BIN" ] || BASE_BIN="$GITHUB_WORKSPACE/target/release/br8n"
+          mkdir -p "$GITHUB_WORKSPACE/perf-bin"
+          cp "$BASE_BIN" "$GITHUB_WORKSPACE/perf-bin/rhebok"
       - name: Compare the two binaries
         if: steps.base.outputs.comparable == 'true'
         run: |
-          BASE_BIN="$GITHUB_WORKSPACE/target/release/rhebok"
-          [ -x "$BASE_BIN" ] || BASE_BIN="$GITHUB_WORKSPACE/target/release/br8n"
-          scripts/perf-compare.sh "$BASE_BIN" "$RUNNER_TEMP/rhebok-head"
+          echo "perf: base binary from main's cache: ${{ steps.cached-base.outputs.cache-hit == 'true' }}"
+          scripts/perf-compare.sh perf-bin/rhebok "$RUNNER_TEMP/rhebok-head"
 
   msrv:
     # Cargo.toml declares rust-version = "1.95", and the OCR tree is what
