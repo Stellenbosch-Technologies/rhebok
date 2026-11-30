@@ -239,7 +239,8 @@ pub struct HitsOutput {
     pub notice: String,
     /// The excerpts. Empty when nothing matched.
     pub hits: Vec<HitOutput>,
-    /// Why search results may be incomplete. Empty on normal answers, including a genuine no-match.
+    /// Search degradation notes. Empty on normal searches and on `rhebok_list_related`,
+    /// which follows links instead of searching.
     pub notes: Vec<String>,
     /// Why the search could not run and what to do next. Never a no-match. Null when search ran, including an empty result; check `notes` for degradation.
     pub error: Option<String>,
@@ -1012,7 +1013,7 @@ impl RhebokTools {
                 crate::usage::record_hits(&crate::config::Config::db_path(), &hits);
                 let notes = Self::degradation_notes(&report);
                 (
-                    Self::format_search_reply(&hits, &report),
+                    Self::format_search_reply_with_notes(&hits, &notes),
                     HitsOutput::from_hits(&hits).with_notes(notes),
                 )
             })
@@ -1184,8 +1185,12 @@ impl RhebokTools {
     }
 
     pub fn format_search_reply(hits: &[Hit], report: &crate::retrieve::StageReport) -> String {
-        let body = Self::format_hits(hits);
         let notes = Self::degradation_notes(report);
+        Self::format_search_reply_with_notes(hits, &notes)
+    }
+
+    fn format_search_reply_with_notes(hits: &[Hit], notes: &[String]) -> String {
+        let body = Self::format_hits(hits);
         if notes.is_empty() {
             body
         } else if hits.is_empty() {
@@ -1206,11 +1211,11 @@ impl RhebokTools {
         if let Some(reason) = &report.vectors_unavailable {
             if report.stages_run.contains(&"bm25") {
                 notes.push(format!(
-                    "Note: retrieval degraded — vectors unavailable, answered by keyword only ({reason})."
+                    "Note: retrieval degraded — vectors unavailable ({reason}); any keyword candidates were withheld because cosine relevance could not be measured. Run `rhebok index --backfill` to make them searchable."
                 ));
             } else {
                 notes.push(format!(
-                    "Note: retrieval degraded — vectors unavailable ({reason}); no retrieval stage that could match ran."
+                    "Note: retrieval degraded — vectors unavailable ({reason}); keyword search did not run, so keyword candidates may be missing. Run `rhebok index --backfill` to make them searchable."
                 ));
             }
         }
@@ -1745,4 +1750,48 @@ pub fn serve(config: Config) -> Result<()> {
             service.waiting().await?;
             Ok::<_, anyhow::Error>(())
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RhebokTools;
+    use crate::retrieve::StageReport;
+
+    #[test]
+    fn vectorless_search_explains_withheld_keywords_without_denying_other_results() {
+        let report = StageReport {
+            stages_run: vec!["memory", "bm25", "vector"],
+            vectors_unavailable: Some("pack has no vectors yet".to_string()),
+            ..Default::default()
+        };
+
+        let notes = RhebokTools::degradation_notes(&report);
+        assert!(notes.iter().any(|note| {
+            note.contains("keyword candidates were withheld")
+                && note.contains("cosine relevance could not be measured")
+                && note.contains("rhebok index --backfill")
+        }));
+        assert!(notes.iter().all(|note| {
+            !note.contains("no retrieval stage that could match ran")
+                && !note.contains("no retrieval stage ran")
+        }));
+    }
+
+    #[test]
+    fn vectorless_search_without_bm25_names_only_the_missing_keyword_stage() {
+        let report = StageReport {
+            stages_run: vec!["memory", "vector"],
+            vectors_unavailable: Some("pack has no vectors yet".to_string()),
+            ..Default::default()
+        };
+
+        let notes = RhebokTools::degradation_notes(&report);
+        assert!(notes.iter().any(|note| {
+            note.contains("keyword search did not run") && note.contains("rhebok index --backfill")
+        }));
+        assert!(notes.iter().all(|note| {
+            !note.contains("no retrieval stage that could match ran")
+                && !note.contains("no retrieval stage ran")
+        }));
+    }
 }

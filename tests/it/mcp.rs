@@ -196,8 +196,8 @@ fn a_degraded_search_with_no_hits_says_which_stage_was_lost() {
         "without a completed BM25 stage, do not claim keyword results: {text:?}"
     );
     assert!(
-        text.contains("no retrieval stage that could match ran"),
-        "say when the deadline stopped before a matching stage ran: {text:?}"
+        !text.contains("no retrieval stage that could match ran"),
+        "do not claim that no stage ran when memory or other results may exist: {text:?}"
     );
 
     let budgeted = rhebok::retrieve::StageReport {
@@ -850,15 +850,30 @@ fn a_search_of_an_index_with_no_documents_says_nothing_is_indexed() {
 fn a_search_of_a_vectorless_index_reports_degradation_in_text_and_structured_output() {
     let t = tempfile::tempdir().unwrap();
     indexed_with(t.path(), &[POOLING], &["--no-embed"]);
-    let (text, structured) = reply_of(&exchange(t.path(), &[search_call("xylophone")]));
+    let (text, structured) = reply_of(&exchange(t.path(), &[search_call("PgBouncer")]));
     assert!(text.starts_with("Note: retrieval degraded"), "{text}");
     assert!(
         text.find("vectors unavailable").unwrap() < text.find("No matching notes").unwrap(),
         "the degradation note must precede the no-match line: {text}"
     );
-    assert!(text.contains("answered by keyword only"), "{text}");
+    assert!(text.contains("keyword candidates were withheld"), "{text}");
+    assert!(
+        text.contains("cosine relevance could not be measured"),
+        "{text}"
+    );
+    assert!(text.contains("rhebok index --backfill"), "{text}");
     assert_eq!(structured["hits"], serde_json::json!([]), "{structured}");
     assert!(structured["error"].is_null(), "{structured}");
+    assert!(
+        structured["notes"][0]
+            .as_str()
+            .is_some_and(|note| text.contains(note)),
+        "text and structured output must reuse the same degradation note: {text}\n{structured}"
+    );
+    assert!(
+        !text.contains("no retrieval stage that could match ran"),
+        "do not describe the whole search as not run: {text}"
+    );
     assert!(
         structured["notes"][0]
             .as_str()
