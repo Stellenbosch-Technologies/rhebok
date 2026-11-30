@@ -111,6 +111,45 @@ fn each_tier_option_shows_its_bench_recall_and_latency(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+fn each_tier_has_a_time_budget_field_that_shows_its_shipped_default(cx: &mut TestAppContext) {
+    let folder = Folder::new();
+    let fixture = fixture(folder.view("index_transcripts = false\n[budget_ms]\nthorough = 0\n"));
+    let (window, _, settings) = open(cx, fixture, 2000.);
+    section(cx, window, &settings, Section::Retrieval);
+
+    for (tier, shown_value) in [
+        ("instant", "150"),
+        ("fast", "220"),
+        ("balanced", "320"),
+        ("thorough", "0"),
+        ("exhaustive", "1600"),
+    ] {
+        let path = format!("budget_ms.{tier}");
+        assert_eq!(
+            label(cx, window, &format!("field-budget_ms-{tier}")).as_deref(),
+            Some(tier)
+        );
+        assert_eq!(
+            input_text(cx, &settings, &path).as_deref(),
+            Some(shown_value),
+            "{tier}"
+        );
+    }
+    assert!(shown(cx, window, "field-budget_ms-fast-default"));
+    assert!(
+        !shown(cx, window, "field-budget_ms-thorough-default"),
+        "a budget set in the file is not the default"
+    );
+
+    type_into(cx, window, "input-budget_ms.exhaustive", "0");
+    assert_eq!(
+        pending(cx, &settings, "budget_ms.exhaustive"),
+        Some(Value::Integer(16000)),
+        "typing appends to the shown 1600"
+    );
+}
+
+#[gpui_kit::test]
 fn the_threshold_slider_and_number_stay_in_step(cx: &mut TestAppContext) {
     let folder = Folder::new();
     let fixture = fixture(folder.view("index_transcripts = false\n"));
@@ -564,7 +603,12 @@ fn every_section_renders_its_cards(cx: &mut TestAppContext) {
     for (s, cards) in [
         (
             Section::Retrieval,
-            &["card-hook", "card-mcp", "card-claude-code"][..],
+            &[
+                "card-hook",
+                "card-mcp",
+                "card-time-budgets",
+                "card-claude-code",
+            ][..],
         ),
         (
             Section::Embedding,
