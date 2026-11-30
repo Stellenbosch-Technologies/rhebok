@@ -1,0 +1,56 @@
+name: Rust setup
+description: Install the Rust toolchain, restore the cargo cache, place the pinned LadybugDB library, and on Linux install the OpenSSL dev headers
+inputs:
+  toolchain:
+    description: The rustup toolchain to install, for example stable or 1.95
+    required: true
+  components:
+    description: Comma-separated rustup components to install with the toolchain
+    required: false
+    default: ""
+  cache-workspaces:
+    description: The rust-cache workspaces list; empty caches the repository root's target directory
+    required: false
+    default: ""
+  lbug-workspace:
+    description: The cargo workspace whose lbug build is cleaned before fetch-lbug.sh runs
+    required: false
+    default: "."
+  free-disk:
+    description: Remove the runner's preinstalled toolchains this repository never builds against
+    required: false
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master on 2026-10-16
+      with:
+        toolchain: ${{ inputs.toolchain }}
+        components: ${{ inputs.components }}
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        workspaces: ${{ inputs.cache-workspaces }}
+    - name: Rerun lbug's build script against the pinned, checksum-verified LadybugDB library
+      shell: bash
+      working-directory: ${{ inputs.lbug-workspace }}
+      run: |
+        cargo clean -p lbug
+        "$GITHUB_WORKSPACE/scripts/fetch-lbug.sh"
+    # The runner also ships ~25 GB of toolchains this repo never builds
+    # against (Android alone is about 9 GB). Removing them buys far more
+    # headroom than any codegen flag can, and it costs seconds. The `df -h /`
+    # on either side is deliberate: the next person to hit this needs the
+    # number, not an assurance.
+    - name: Free the runner's unused toolchains
+      if: inputs.free-disk == 'true'
+      shell: bash
+      run: |
+        df -h / | tail -1
+        sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
+                    /usr/local/share/boost /usr/share/swift \
+                    /opt/hostedtoolcache/CodeQL
+        df -h / | tail -1
+    - name: Install OpenSSL dev headers
+      if: runner.os == 'Linux'
+      shell: bash
+      run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config
