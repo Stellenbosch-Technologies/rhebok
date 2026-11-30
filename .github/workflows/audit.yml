@@ -17,23 +17,50 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    outputs:
+      cargo: ${{ steps.lockfiles.outputs.cargo }}
+      npm: ${{ steps.lockfiles.outputs.npm }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Find which lockfiles and manifests the pull request changes
+        id: lockfiles
+        run: |
+          changed=$(git diff --name-only HEAD^1 HEAD)
+          workflow='^\.github/workflows/audit\.yml$'
+          cargo='^(app/)?Cargo\.(lock|toml)$'
+          npm='^dashboard/package(-lock)?\.json$'
+          if grep -Eq "$cargo|$workflow" <<<"$changed"; then echo cargo=true; else echo cargo=false; fi >>"$GITHUB_OUTPUT"
+          if grep -Eq "$npm|$workflow" <<<"$changed"; then echo npm=true; else echo npm=false; fi >>"$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
+
   cargo:
     # Fails on any RustSec vulnerability in Cargo.lock. Unmaintained and
     # unsound notices are printed as warnings and do not fail the job.
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.cargo != 'false') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master on 2026-10-16
+      - name: Install the prebuilt cargo-audit 0.23.0 and verify its sha256
+        uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
         with:
-          toolchain: stable
-      - run: cargo install --locked cargo-audit@0.23.0
+          tool: cargo-audit@0.23.0
+          fallback: none
       - run: cargo audit
 
   npm:
     # Only the dashboard's production packages are compiled into the binary;
     # its build tools and the e2e harness never ship.
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.npm != 'false') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
