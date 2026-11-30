@@ -35,7 +35,7 @@ release can add a file without breaking the updaters already installed. It
 refuses an archive with no `rhebok` or two of them, and any entry that is not
 a regular file at the root: a path with a directory, an absolute path, `..`,
 a link or a directory. A `notices` job writes `THIRD-PARTY-NOTICES.md` once, and
-every build job packs it with `scripts/package-release.sh`. The notices are
+every `package` job packs it with `scripts/package-release.sh`. The notices are
 not a release asset of their own.
 
 The app archive holds only `Rhebok.app`. `scripts/package-app.sh` builds it
@@ -58,9 +58,15 @@ Option C, step 4, in the install guide. A browser-downloaded app archive is
 also quarantined, and Gatekeeper blocks its ad-hoc bundle. Tell users to use
 `install.sh`.
 
-The workflow takes roughly ten to twenty minutes between the merge and the
-release being published, plus the few minutes the `notices` job needs before
-any build starts.
+The `build` jobs compile and nothing else: one per target for the CLI, and
+one more on its own macOS runner for Rhebok.app's binary, all at once and
+alongside the `notices` job. Each uploads its binary as a short-lived
+`binary-*` artifact. A `package` job per target then takes the binaries and
+the notices, packs the archives, runs `scripts/release-smoke.sh` (on macOS
+with the app archive too, which runs `scripts/app-smoke.sh`), and on x86_64
+Linux runs the runtime budget gate. The macOS CLI build is the longest job,
+so the workflow takes about TIMING_PLACEHOLDER between the merge and the
+release being published.
 `rhebok update` in that window reports the previous release as the latest.
 
 To withdraw a bad release: `gh release delete v<version> --cleanup-tag --yes`,

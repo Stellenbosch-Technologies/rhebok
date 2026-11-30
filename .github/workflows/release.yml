@@ -110,7 +110,8 @@ jobs:
           if-no-files-found: error
 
   build:
-    needs: [version, notices]
+    name: build ${{ matrix.binary }} (${{ matrix.target }})
+    needs: version
     # A dry run always builds and smoke-tests, even when nothing would be
     # published, so a workflow change can be proven between releases.
     if: needs.version.outputs.publish == 'true' || inputs.dry_run == true
@@ -131,18 +132,21 @@ jobs:
           #
           # macos-15, not 14: lbug's C++ shim needs a newer libc++ — Xcode
           # 15.4's fails on a pointer_traits template under -std=c++2a.
-          - { os: macos-15,         target: aarch64-apple-darwin }
+          - { os: macos-15,         target: aarch64-apple-darwin,      binary: rhebok,     workspace: . }
+          - { os: macos-15,         target: aarch64-apple-darwin,      binary: rhebok-app, workspace: app }
           # No x86_64-apple-darwin: lbug's prebuilt Intel static library
           # references ___cpu_model, a builtins-runtime symbol Apple's linker
           # cannot resolve — an upstream packaging defect. Intel Mac users
           # build from source.
           # 24.04, not 22.04: lbug's header needs C++20 <format> (GCC 13+).
           # Cost: released Linux binaries require glibc >= 2.39.
-          - { os: ubuntu-24.04,     target: x86_64-unknown-linux-gnu }
-          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+          - { os: ubuntu-24.04,     target: x86_64-unknown-linux-gnu,  binary: rhebok,     workspace: . }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, binary: rhebok,     workspace: . }
     runs-on: ${{ matrix.os }}
     env:
       RHEBOK_RELEASE_BUILD: "1"
+      TARGET: ${{ matrix.target }}
+      MANIFEST: ${{ matrix.workspace }}/Cargo.toml
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -152,22 +156,13 @@ jobs:
           toolchain: stable
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: runner.os == 'macOS'
         with:
-          workspaces: |
-            . -> target
-            app -> target
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: runner.os != 'macOS'
+          key: ${{ matrix.binary }}-${{ matrix.target }}
+          workspaces: ${{ matrix.workspace }} -> target
       - name: Rerun lbug's build script against the pinned, checksum-verified LadybugDB library
-        env:
-          TARGET: ${{ matrix.target }}
         run: |
-          cargo clean -p lbug --target "$TARGET"
+          cargo clean -p lbug --target "$TARGET" --manifest-path "$MANIFEST"
           scripts/fetch-lbug.sh "$TARGET"
-          if [ "$RUNNER_OS" = macOS ]; then
-            cargo clean -p lbug --target "$TARGET" --manifest-path app/Cargo.toml
-          fi
       - name: Install OpenSSL dev headers (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config
@@ -186,54 +181,73 @@ jobs:
           test -f "$lib/libssl.a" && test -f "$lib/libcrypto.a" || {
             echo "::error::no static OpenSSL archives in $lib"; exit 1; }
           rm -f "$lib"/libssl*.dylib "$lib"/libcrypto*.dylib
-      - env:
-          TARGET: ${{ matrix.target }}
-        run: cargo build --release --locked --target "$TARGET"
-      - name: Build Rhebok.app's binary (macOS)
-        if: runner.os == 'macOS'
-        env:
-          TARGET: ${{ matrix.target }}
-        run: cargo build --release --locked --target "$TARGET" --manifest-path app/Cargo.toml
+      - name: Build ${{ matrix.binary }}
+        run: cargo build --release --locked --target "$TARGET" --manifest-path "$MANIFEST"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binary-${{ matrix.binary }}-${{ matrix.target }}
+          path: ${{ matrix.workspace }}/target/${{ matrix.target }}/release/${{ matrix.binary }}
+          if-no-files-found: error
+          retention-days: 1
+
+  package:
+    name: package and smoke-test (${{ matrix.target }})
+    needs: [version, notices, build]
+    if: ${{ !cancelled() && needs.notices.result == 'success' && (needs.version.outputs.publish == 'true' || inputs.dry_run == true) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15,         target: aarch64-apple-darwin,      app: true }
+          - { os: ubuntu-24.04,     target: x86_64-unknown-linux-gnu,  app: false }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, app: false }
+    runs-on: ${{ matrix.os }}
+    env:
+      TARGET: ${{ matrix.target }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: third-party-notices
           path: notices
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: binary-rhebok-${{ matrix.target }}
+          path: bin
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: matrix.app
+        with:
+          name: binary-rhebok-app-${{ matrix.target }}
+          path: bin
+      - name: Restore the executable bit the artifact upload drops
+        run: chmod 755 bin/*
       - name: Package
         # The archive holds the binary, LICENSE and THIRD-PARTY-NOTICES.md,
         # packed with owner 0/0 and no extended attributes; the script
         # refuses an archive that holds anything else.
-        env:
-          TARGET: ${{ matrix.target }}
         run: |
           set -eu
-          scripts/package-release.sh "target/$TARGET/release/rhebok" \
+          scripts/package-release.sh bin/rhebok \
             notices/THIRD-PARTY-NOTICES.md "rhebok-$TARGET.tar.gz"
           shasum -a 256 "rhebok-$TARGET.tar.gz" > "rhebok-$TARGET.sha256"
-      - name: Package Rhebok.app (macOS)
-        if: runner.os == 'macOS'
-        env:
-          TARGET: ${{ matrix.target }}
-          VERSION: ${{ needs.version.outputs.version }}
+      - name: Package Rhebok.app
+        if: matrix.app
         run: |
           set -eu
-          scripts/package-app.sh "app/target/$TARGET/release/rhebok-app" "$VERSION" \
+          scripts/package-app.sh bin/rhebok-app "$VERSION" \
             notices/APP-THIRD-PARTY-NOTICES.md "rhebok-app-$TARGET.tar.gz"
           shasum -a 256 "rhebok-app-$TARGET.tar.gz" > "rhebok-app-$TARGET.sha256"
       - name: Smoke-test the packaged binary
-        env:
-          TARGET: ${{ matrix.target }}
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          set -eu
-          if [ "$RUNNER_OS" = macOS ]; then
-            sh scripts/release-smoke.sh "rhebok-$TARGET.tar.gz" "$VERSION" "rhebok-app-$TARGET.tar.gz"
-          else
-            sh scripts/release-smoke.sh "rhebok-$TARGET.tar.gz" "$VERSION"
-          fi
+        if: ${{ !matrix.app }}
+        run: sh scripts/release-smoke.sh "rhebok-$TARGET.tar.gz" "$VERSION"
+      - name: Smoke-test the packaged binary and Rhebok.app
+        if: matrix.app
+        run: sh scripts/release-smoke.sh "rhebok-$TARGET.tar.gz" "$VERSION" "rhebok-app-$TARGET.tar.gz"
       - name: Runtime budget gate (container of at most 8 GB / 4 CPUs)
         if: matrix.target == 'x86_64-unknown-linux-gnu'
-        env:
-          TARGET: ${{ matrix.target }}
         run: |
           set -eu
           rm -rf budget-extract
@@ -260,7 +274,7 @@ jobs:
             rhebok-${{ matrix.target }}.sha256
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: runner.os == 'macOS'
+        if: matrix.app
         with:
           name: app-${{ matrix.target }}
           path: |
@@ -269,7 +283,7 @@ jobs:
           if-no-files-found: error
 
   bundle:
-    needs: [version, build]
+    needs: [version, package]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -333,9 +347,9 @@ jobs:
 
   publish:
     # On a push to main carrying an unreleased version, the whole job runs
-    # and releases. On a push whose version is already released, `build` is
-    # skipped (needs.version.outputs.publish is false), so this job is
-    # skipped too. On a dry run (workflow_dispatch with dry_run true, the
+    # and releases. On a push whose version is already released, `build` and
+    # `package` are skipped (needs.version.outputs.publish is false), so this
+    # job is skipped too. On a dry run (workflow_dispatch with dry_run true, the
     # default), every step below runs EXCEPT the two that call the releases
     # API: download-artifact, the asset assertion, and the changelog
     # extraction all run regardless, so a workflow change to any of them is
@@ -348,7 +362,7 @@ jobs:
     # `!cancelled()`, a status function rather than a comparison against
     # `inputs`, so it runs after a failed release step too and cannot fire
     # when the release condition would not.
-    needs: [version, build, bundle, bundle-check]
+    needs: [version, build, package, bundle, bundle-check]
     permissions:
       contents: write
     runs-on: ubuntu-24.04

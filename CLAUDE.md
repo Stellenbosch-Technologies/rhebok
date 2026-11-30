@@ -202,8 +202,9 @@ runs on a developer's machine by default.
   noise fails PRs at random. The job skips itself green when the merge base
   has no `bench --synthetic --reuse`.
 - `scripts/runtime-budget.sh <binary> 35000 --budget scripts/runtime-budget.json`
-  (the release workflow, x86_64 Linux only, in a container clamped to at most
-  8 GB and 4 CPUs) measures the hook's p50 and peak RSS, startup time and
+  (the release workflow's x86_64 Linux `package` job, which smoke-tests the
+  binary its `build` job uploaded, in a container clamped to at most 8 GB and
+  4 CPUs) measures the hook's p50 and peak RSS, startup time and
   binary size against a stub embedder, and fails on any key over its ceiling.
   The ceilings are about 2x the first Linux run (a dry run on a
   2-CPU runner, so the container got `--cpus=2`): hook p50
