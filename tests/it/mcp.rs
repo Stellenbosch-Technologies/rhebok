@@ -196,8 +196,8 @@ fn a_degraded_search_with_no_hits_says_which_stage_was_lost() {
         "without a completed BM25 stage, do not claim keyword results: {text:?}"
     );
     assert!(
-        !text.contains("no retrieval stage that could match ran"),
-        "do not claim that no stage ran when memory or other results may exist: {text:?}"
+        text.contains("keyword search did not run"),
+        "without a completed BM25 stage, say that keyword search is what was lost: {text:?}"
     );
 
     let budgeted = rhebok::retrieve::StageReport {
@@ -210,6 +210,45 @@ fn a_degraded_search_with_no_hits_says_which_stage_was_lost() {
         text.contains("time budget exceeded"),
         "a search cut short by its budget must say so; got: {text:?}"
     );
+}
+
+#[test]
+fn a_vectorless_search_that_ran_bm25_says_main_index_keyword_matches_were_withheld() {
+    let report = rhebok::retrieve::StageReport {
+        stages_run: vec!["memory", "vector", "bm25", "measure"],
+        vectors_unavailable: Some("pack has no vectors yet".to_string()),
+        ..Default::default()
+    };
+    let text = RhebokTools::format_search_reply(&[], &report);
+    assert!(
+        text.contains("any keyword matches from the main index were withheld"),
+        "{text:?}"
+    );
+    assert!(
+        text.contains("cosine relevance could not be measured"),
+        "{text:?}"
+    );
+    assert!(
+        !text.contains("keyword search did not run"),
+        "BM25 ran, so do not say it was lost: {text:?}"
+    );
+}
+
+#[test]
+fn a_vectorless_search_names_the_cli_and_the_mcp_tool_that_backfill() {
+    for stages_run in [vec!["memory", "vector", "bm25"], vec!["memory", "vector"]] {
+        let report = rhebok::retrieve::StageReport {
+            stages_run,
+            vectors_unavailable: Some("pack has no vectors yet".to_string()),
+            ..Default::default()
+        };
+        let text = RhebokTools::format_search_reply(&[], &report);
+        assert!(text.contains("`rhebok index --backfill`"), "{text:?}");
+        assert!(
+            text.contains("rhebok_update_index with mode \"backfill\""),
+            "the reader is an agent with the index tool, so name it: {text:?}"
+        );
+    }
 }
 
 #[test]
@@ -850,13 +889,27 @@ fn a_search_of_an_index_with_no_documents_says_nothing_is_indexed() {
 fn a_search_of_a_vectorless_index_reports_degradation_in_text_and_structured_output() {
     let t = tempfile::tempdir().unwrap();
     indexed_with(t.path(), &[POOLING], &["--no-embed"]);
+    let ungated = std::process::Command::new(env!("CARGO_BIN_EXE_rhebok"))
+        .args(["search", "PgBouncer", "--json"])
+        .env("RHEBOK_DB", t.path().join("db"))
+        .env("RHEBOK_CONFIG", t.path().join("config.toml"))
+        .output()
+        .unwrap();
+    let ungated = String::from_utf8_lossy(&ungated.stdout);
+    assert!(
+        ungated.contains("pooling.md"),
+        "keyword search must find the note, or the gated empty reply below proves nothing: {ungated}"
+    );
     let (text, structured) = reply_of(&exchange(t.path(), &[search_call("PgBouncer")]));
     assert!(text.starts_with("Note: retrieval degraded"), "{text}");
     assert!(
         text.find("vectors unavailable").unwrap() < text.find("No matching notes").unwrap(),
         "the degradation note must precede the no-match line: {text}"
     );
-    assert!(text.contains("keyword candidates were withheld"), "{text}");
+    assert!(
+        text.contains("any keyword matches from the main index were withheld"),
+        "{text}"
+    );
     assert!(
         text.contains("cosine relevance could not be measured"),
         "{text}"
@@ -871,8 +924,8 @@ fn a_search_of_a_vectorless_index_reports_degradation_in_text_and_structured_out
         "text and structured output must reuse the same degradation note: {text}\n{structured}"
     );
     assert!(
-        !text.contains("no retrieval stage that could match ran"),
-        "do not describe the whole search as not run: {text}"
+        !text.contains("keyword search did not run"),
+        "BM25 ran on this index, so do not say it was lost: {text}"
     );
     assert!(
         structured["notes"][0]

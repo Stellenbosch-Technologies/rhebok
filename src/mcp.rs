@@ -125,6 +125,8 @@ pub const DEFAULT_READ_LIMIT: usize = 20;
 pub const MAX_READ_LIMIT: usize = 100;
 pub const DEFAULT_STATUS_SKIPPED: usize = 20;
 pub const MAX_STATUS_SKIPPED: usize = 200;
+const BACKFILL_HINT: &str = "Run `rhebok index --backfill`, or call rhebok_update_index with mode \"backfill\", to make them searchable.";
+
 pub const BACKFILL_BUDGET: std::time::Duration = std::time::Duration::from_secs(120);
 
 pub const RENAMED_TOOLS: &[(&str, &str)] = &[
@@ -1211,11 +1213,11 @@ impl RhebokTools {
         if let Some(reason) = &report.vectors_unavailable {
             if report.stages_run.contains(&"bm25") {
                 notes.push(format!(
-                    "Note: retrieval degraded — vectors unavailable ({reason}); any keyword candidates were withheld because cosine relevance could not be measured. Run `rhebok index --backfill` to make them searchable."
+                    "Note: retrieval degraded — vectors unavailable ({reason}); any keyword matches from the main index were withheld because cosine relevance could not be measured. {BACKFILL_HINT}"
                 ));
             } else {
                 notes.push(format!(
-                    "Note: retrieval degraded — vectors unavailable ({reason}); keyword search did not run, so keyword candidates may be missing. Run `rhebok index --backfill` to make them searchable."
+                    "Note: retrieval degraded — vectors unavailable ({reason}); keyword search did not run, so keyword candidates may be missing. {BACKFILL_HINT}"
                 ));
             }
         }
@@ -1750,48 +1752,4 @@ pub fn serve(config: Config) -> Result<()> {
             service.waiting().await?;
             Ok::<_, anyhow::Error>(())
         })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::RhebokTools;
-    use crate::retrieve::StageReport;
-
-    #[test]
-    fn vectorless_search_explains_withheld_keywords_without_denying_other_results() {
-        let report = StageReport {
-            stages_run: vec!["memory", "bm25", "vector"],
-            vectors_unavailable: Some("pack has no vectors yet".to_string()),
-            ..Default::default()
-        };
-
-        let notes = RhebokTools::degradation_notes(&report);
-        assert!(notes.iter().any(|note| {
-            note.contains("keyword candidates were withheld")
-                && note.contains("cosine relevance could not be measured")
-                && note.contains("rhebok index --backfill")
-        }));
-        assert!(notes.iter().all(|note| {
-            !note.contains("no retrieval stage that could match ran")
-                && !note.contains("no retrieval stage ran")
-        }));
-    }
-
-    #[test]
-    fn vectorless_search_without_bm25_names_only_the_missing_keyword_stage() {
-        let report = StageReport {
-            stages_run: vec!["memory", "vector"],
-            vectors_unavailable: Some("pack has no vectors yet".to_string()),
-            ..Default::default()
-        };
-
-        let notes = RhebokTools::degradation_notes(&report);
-        assert!(notes.iter().any(|note| {
-            note.contains("keyword search did not run") && note.contains("rhebok index --backfill")
-        }));
-        assert!(notes.iter().all(|note| {
-            !note.contains("no retrieval stage that could match ran")
-                && !note.contains("no retrieval stage ran")
-        }));
-    }
 }
