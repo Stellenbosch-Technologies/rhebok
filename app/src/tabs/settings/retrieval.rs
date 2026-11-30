@@ -4,12 +4,13 @@ use rhebok::bench::BenchTier;
 use serde_json::Value as Json;
 
 use super::fields::{
-    card, code_line, number_field, number_input, parse_number, range_slider, select_field, shell,
-    slider_fraction, Ctx, Field, Hint, InputSpec, Part,
+    card, code_line, grid, number_field, number_input, parse_number, range_slider, select_field,
+    shell, slider_fraction, Ctx, Field, Hint, InputSpec, Part,
 };
 use crate::theme::{tokens, Type, XS_FACE, XS_MONO_FACE};
 use crate::widgets::js::{to_fixed, wire};
 use crate::widgets::segmented::segmented;
+use crate::widgets::wrap::wrapped_text;
 
 pub const TIERS: [&str; 5] = ["instant", "fast", "balanced", "thorough", "exhaustive"];
 pub const THRESHOLD_HINT: &str =
@@ -17,6 +18,7 @@ pub const THRESHOLD_HINT: &str =
 pub const MAX_TOKENS_HINT: &str = "The token budget for what one search hands back.";
 pub const INJECTOR_HINT: &str =
     "mod is the rhebok-prehook mod; command is the classic UserPromptSubmit hook.";
+pub const BUDGETS_HINT: &str = "How long, in milliseconds, each tier may search before it skips its remaining stages. 0 means no limit. The hook still stops at Claude Code's five seconds.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Surface {
@@ -40,6 +42,10 @@ impl Surface {
     }
 }
 
+pub fn budget_path(tier: &str) -> String {
+    format!("budget_ms.{tier}")
+}
+
 pub fn inputs() -> Vec<InputSpec> {
     [Surface::Hook, Surface::Mcp]
         .into_iter()
@@ -49,6 +55,11 @@ pub fn inputs() -> Vec<InputSpec> {
                 InputSpec::number(&format!("{}.max_tokens", s.key()), false, None),
             ]
         })
+        .chain(
+            TIERS
+                .iter()
+                .map(|tier| InputSpec::number(&budget_path(tier), false, None)),
+        )
         .collect()
 }
 
@@ -171,6 +182,27 @@ fn surface_card(
         .into_any_element()
 }
 
+fn budgets_card(ctx: &Ctx, cx: &App) -> AnyElement {
+    let t = *tokens(cx);
+    let fields = TIERS
+        .iter()
+        .map(|tier| number_field(ctx, &budget_path(tier), tier, None, cx))
+        .collect();
+    card("card-time-budgets", "Time budgets", None, cx)
+        .child(
+            div()
+                .id("time-budgets-hint")
+                .test_support()
+                .aria_label(BUDGETS_HINT)
+                .min_w(px(0.))
+                .size_xs()
+                .text_color(t.muted)
+                .child(wrapped_text(BUDGETS_HINT)),
+        )
+        .child(grid(fields))
+        .into_any_element()
+}
+
 pub fn retrieval_section(ctx: &Ctx, bench: Option<&[BenchTier]>, cx: &App) -> Vec<AnyElement> {
     let claude = card("card-claude-code", "Claude Code", None, cx)
         .child(select_field(
@@ -204,6 +236,7 @@ pub fn retrieval_section(ctx: &Ctx, bench: Option<&[BenchTier]>, cx: &App) -> Ve
             bench,
             cx,
         ),
+        budgets_card(ctx, cx),
         claude.into_any_element(),
     ]
 }

@@ -76,7 +76,7 @@ pub fn section_of(path: &str) -> Section {
         return Section::Sources;
     }
     match head {
-        "hook" | "mcp" => Section::Retrieval,
+        "hook" | "mcp" | "budget_ms" => Section::Retrieval,
         "embed" | "endpoint" => Section::Embedding,
         "memory" => Section::Memory,
         "pdf" => Section::Documents,
@@ -246,6 +246,7 @@ mod tests {
         );
         assert_eq!(section_of("index_codex_sessions"), Section::Sources);
         assert_eq!(section_of("hook.threshold"), Section::Retrieval);
+        assert_eq!(section_of("budget_ms.fast"), Section::Retrieval);
         assert_eq!(section_of("hook.weights.decay"), Section::Advanced);
         assert_eq!(section_of("weights.authority"), Section::Advanced);
         assert_eq!(section_of("endpoint.url"), Section::Embedding);
