@@ -17,6 +17,7 @@ pub struct Stats {
     pub model: Option<String>,
     pub skipped: Vec<crate::skip::Skip>,
     pub skipped_ignored: usize,
+    pub ocr_pending: Vec<String>,
     pub bench: Option<Vec<crate::bench::BenchTier>>,
     pub bench_provenance: Option<crate::bench::Provenance>,
     pub bench_at: Option<u64>,
@@ -34,6 +35,7 @@ pub fn stats(cfg: &Config) -> Result<Stats, DashboardError> {
                 chunks: 0,
                 model: None,
                 skipped: Vec::new(),
+                ocr_pending: Vec::new(),
                 vectors_pending: 0,
             },
             Default::default(),
@@ -67,6 +69,7 @@ pub fn stats(cfg: &Config) -> Result<Stats, DashboardError> {
         model: snap.model,
         skipped,
         skipped_ignored,
+        ocr_pending: snap.ocr_pending,
         bench,
         bench_provenance,
         bench_at,
@@ -85,6 +88,8 @@ pub fn stats(cfg: &Config) -> Result<Stats, DashboardError> {
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct RunningProgress {
+    #[serde(default)]
+    pub phase: crate::index::IndexPhase,
     pub pct: f64,
     pub docs_done: u64,
     pub docs_total: u64,

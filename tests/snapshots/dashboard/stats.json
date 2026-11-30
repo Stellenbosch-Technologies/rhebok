@@ -11,6 +11,7 @@
     "hook_threshold": 0.6600000262260437,
     "memory": {},
     "model": "qwen3-embedding:0.6b@512+qwen3",
+    "ocr_pending": [],
     "sessions_by_agent": {
       "claude-code": 0,
       "codex": 0

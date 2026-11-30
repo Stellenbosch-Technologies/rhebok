@@ -926,6 +926,74 @@ fn a_pdf_awaiting_ocr_is_not_pruned_from_the_index() {
     );
 }
 
+#[test]
+fn a_scanned_pdf_queued_for_ocr_is_not_reported_as_skipped() {
+    let notes = tempfile::tempdir().unwrap();
+    std::fs::copy(
+        "tests/fixtures/corpus/scanned.pdf",
+        notes.path().join("scanned.pdf"),
+    )
+    .unwrap();
+
+    let mut cfg = rhebok::config::Config {
+        sources: vec![notes.path().to_path_buf()],
+        index_transcripts: false,
+        ..Config::default()
+    };
+    cfg.pdf.ocr = rhebok::config::OcrMode::Auto;
+
+    let (found, _) = rhebok::index::discover_stat_first_with(
+        &cfg,
+        &std::collections::HashMap::new(),
+        rhebok::index::Deferral::Forbidden,
+        rhebok::index::OcrPass::Skip,
+    )
+    .unwrap();
+
+    assert_eq!(found.ocr_pending.len(), 1, "the scanned PDF is queued");
+    assert!(
+        found.skipped.is_empty(),
+        "a PDF waiting for the OCR pass is not skipped: {:?}",
+        found.skipped
+    );
+}
+
+#[test]
+fn the_ocr_pass_counts_each_pdf_it_reads_and_nothing_else() {
+    let notes = tempfile::tempdir().unwrap();
+    std::fs::copy(
+        "tests/fixtures/corpus/scanned.pdf",
+        notes.path().join("scanned.pdf"),
+    )
+    .unwrap();
+    std::fs::write(notes.path().join("note.md"), "# Note\n\nbody\n").unwrap();
+
+    let mut cfg = rhebok::config::Config {
+        sources: vec![notes.path().to_path_buf()],
+        index_transcripts: false,
+        ..Config::default()
+    };
+    cfg.pdf.ocr = rhebok::config::OcrMode::Off;
+
+    let state = tempfile::tempdir().unwrap();
+    let path = state.path().join("db.progress");
+    let recognition = rhebok::index::RecognitionProgress::start(path.clone(), 2);
+    rhebok::index::discover_counting(
+        &cfg,
+        &std::collections::HashMap::new(),
+        rhebok::index::Deferral::Forbidden,
+        rhebok::index::OcrPass::Run,
+        &rhebok::loaders::transcript::SessionRoots::from_env(),
+        Some(&recognition),
+    )
+    .unwrap();
+
+    let running: rhebok::dashboard::core::stats::RunningProgress =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(running.phase, rhebok::index::IndexPhase::OcrRecognize);
+    assert_eq!((running.docs_done, running.docs_total), (1, 2));
+}
+
 /// Phase 2 must run only when phase 1 left something, and must never fail the
 /// run — the index is already published by the time it starts.
 ///

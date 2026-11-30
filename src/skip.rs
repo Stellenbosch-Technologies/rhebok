@@ -8,6 +8,7 @@ pub enum SkipKind {
     Empty,
     Unreadable,
     Scanned,
+    OcrEmpty,
     Failed,
 }
 
@@ -70,15 +71,20 @@ impl Skip {
             .chain()
             .find_map(|c| c.downcast_ref::<std::io::Error>())
             .map(IoCode::of);
-        let scanned = e.chain().any(|c| {
-            matches!(
-                c.downcast_ref::<crate::loaders::pdf::PdfError>(),
-                Some(crate::loaders::pdf::PdfError::Scanned { .. })
-            )
-        });
+        let scanned =
+            e.chain().find_map(
+                |c| match c.downcast_ref::<crate::loaders::pdf::PdfError>() {
+                    Some(crate::loaders::pdf::PdfError::Scanned { ocr_attempted, .. }) => {
+                        Some(*ocr_attempted)
+                    }
+                    _ => None,
+                },
+            );
         let kind = if e.chain().any(|c| c.is::<EmptyTranscript>()) {
             SkipKind::Empty
-        } else if scanned {
+        } else if scanned == Some(true) {
+            SkipKind::OcrEmpty
+        } else if scanned == Some(false) {
             SkipKind::Scanned
         } else if io.is_some() {
             SkipKind::Unreadable
@@ -152,6 +158,19 @@ mod tests {
             Skip::from_error(Path::new("/s.jsonl"), &worded).kind,
             SkipKind::Failed
         );
+    }
+
+    #[test]
+    fn a_scanned_pdf_is_split_by_whether_ocr_ran() {
+        let scanned = |ocr_attempted| {
+            let e = anyhow::Error::new(crate::loaders::pdf::PdfError::Scanned {
+                path: "/n/s.pdf".into(),
+                ocr_attempted,
+            });
+            Skip::from_error(Path::new("/n/s.pdf"), &e).kind
+        };
+        assert_eq!(scanned(false), SkipKind::Scanned);
+        assert_eq!(scanned(true), SkipKind::OcrEmpty);
     }
 
     #[test]

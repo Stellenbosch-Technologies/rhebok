@@ -5,8 +5,9 @@ use gpui_kit::*;
 
 use crate::widgets::baseline;
 use rhebok::dashboard::core::index::IndexRun;
-use rhebok::dashboard::core::stats::{Progress, Stats};
+use rhebok::dashboard::core::stats::{Progress, RunningProgress, Stats};
 use rhebok::dashboard::core::DashboardError;
+use rhebok::index::IndexPhase;
 
 use crate::backend::run_backend;
 use crate::shell::grouped;
@@ -98,12 +99,117 @@ pub fn progress_line(p: &rhebok::dashboard::core::stats::RunningProgress) -> Str
 }
 
 pub fn running_line(p: &rhebok::dashboard::core::stats::RunningProgress) -> String {
+    let (lead, unit) = match p.phase {
+        IndexPhase::Index => ("", "docs"),
+        IndexPhase::OcrRecognize => ("OCR pass · ", "PDFs"),
+        IndexPhase::OcrIndex => ("OCR pass · ", "docs"),
+    };
     format!(
-        "{}% · {}/{} docs",
+        "{lead}{}% · {}/{} {unit}",
         to_fixed(p.pct, 1),
         p.docs_done,
         p.docs_total
     )
+}
+
+fn is_ocr(p: &RunningProgress) -> bool {
+    matches!(p.phase, IndexPhase::OcrRecognize | IndexPhase::OcrIndex)
+}
+
+fn minutes_left(p: &RunningProgress) -> String {
+    format!(
+        "about {} min left",
+        ((p.eta_s as f64) / 60.).round().max(1.)
+    )
+}
+
+pub fn ocr_queue_line(progress: &Progress, waiting: usize) -> Option<(Option<f64>, String)> {
+    match progress {
+        Progress::Running(p) if p.phase == IndexPhase::OcrIndex => Some((
+            Some(p.pct),
+            format!(
+                "Indexing the recognized text, {}/{} documents, {}",
+                p.docs_done,
+                p.docs_total,
+                minutes_left(p)
+            ),
+        )),
+        Progress::Running(p) if p.phase == IndexPhase::OcrRecognize && p.docs_done == 0 => Some((
+            Some(p.pct),
+            format!("Recognizing {} scanned PDFs, starting", p.docs_total),
+        )),
+        Progress::Running(p) if p.phase == IndexPhase::OcrRecognize => Some((
+            Some(p.pct),
+            format!(
+                "Recognized {} of {} scanned PDFs, {}",
+                p.docs_done,
+                p.docs_total,
+                minutes_left(p)
+            ),
+        )),
+        _ => match waiting {
+            0 => None,
+            1 => Some((
+                None,
+                "1 scanned PDF is waiting for OCR. The next index run reads it.".to_string(),
+            )),
+            n => Some((
+                None,
+                format!("{n} scanned PDFs are waiting for OCR. The next index run reads them."),
+            )),
+        },
+    }
+}
+
+fn progress_bar(pct: f64, t: &Tokens) -> Div {
+    div()
+        .flex_grow(1.)
+        .h(px(8.))
+        .bg(t.sunken)
+        .rounded(px(4.))
+        .overflow_hidden()
+        .child(
+            div()
+                .h_full()
+                .bg(t.accent)
+                .rounded(px(4.))
+                .w(relative((pct / 100.).clamp(0., 1.) as f32)),
+        )
+}
+
+fn ocr_queue(pct: Option<f64>, line: String, t: &Tokens) -> impl IntoElement {
+    let body = match pct {
+        Some(pct) => div()
+            .id("ocr-progress")
+            .test_support()
+            .aria_label(line.clone())
+            .flex()
+            .items_center()
+            .gap(px(14.))
+            .child(progress_bar(pct, t))
+            .child(
+                div()
+                    .flex_none()
+                    .size_sm()
+                    .tabular()
+                    .child(baseline::text(line)),
+            ),
+        None => div()
+            .id("ocr-waiting")
+            .test_support()
+            .aria_label(line.clone())
+            .size_sm()
+            .text_color(t.muted)
+            .child(baseline::text(line)),
+    };
+    div()
+        .id("ocr-queue")
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .pt(px(4.))
+        .child(div().size_sm().semibold().child(exact_text("OCR queue")))
+        .child(body)
 }
 
 #[derive(Default)]
@@ -273,8 +379,8 @@ pub fn index_panel(
         })
         .when_some(
             match progress {
-                Progress::Running(p) => Some(p.clone()),
-                Progress::Idle { .. } => None,
+                Progress::Running(p) if !is_ocr(p) => Some(p.clone()),
+                _ => None,
             },
             |panel, p| {
                 let line = progress_line(&p);
@@ -287,21 +393,7 @@ pub fn index_panel(
                         .items_center()
                         .gap(px(14.))
                         .pt(px(4.))
-                        .child(
-                            div()
-                                .flex_grow(1.)
-                                .h(px(8.))
-                                .bg(t.sunken)
-                                .rounded(px(4.))
-                                .overflow_hidden()
-                                .child(
-                                    div()
-                                        .h_full()
-                                        .bg(t.accent)
-                                        .rounded(px(4.))
-                                        .w(relative((p.pct / 100.).clamp(0., 1.) as f32)),
-                                ),
-                        )
+                        .child(progress_bar(p.pct, t))
                         .child(
                             div()
                                 .flex_none()
@@ -311,6 +403,10 @@ pub fn index_panel(
                         ),
                 )
             },
+        )
+        .when_some(
+            ocr_queue_line(progress, stats.ocr_pending.len()),
+            |panel, (pct, line)| panel.child(ocr_queue(pct, line, t)),
         )
         .when_some(state.note.clone(), |panel, note| {
             panel.child(

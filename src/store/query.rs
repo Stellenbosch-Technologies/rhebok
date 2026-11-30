@@ -130,6 +130,7 @@ pub struct StatusSnapshot {
     pub chunks: i64,
     pub model: Option<String>,
     pub skipped: Vec<crate::skip::Skip>,
+    pub ocr_pending: Vec<String>,
     /// Chunks with no stored embedding — the backlog `backfill_vectors`
     /// drains. A half-embedded index that presents as complete is worse than
     /// the slow synchronous index this exists to replace, so this is always
@@ -471,6 +472,12 @@ impl Store {
                 .ok()
                 .flatten()
                 .map(|j| crate::skip::decode(&j))
+                .unwrap_or_default(),
+            ocr_pending: self
+                .get_meta("ocr_pending")
+                .ok()
+                .flatten()
+                .and_then(|j| serde_json::from_str(&j).ok())
                 .unwrap_or_default(),
             vectors_pending: self.count_chunks_without_vectors().unwrap_or(0),
         }

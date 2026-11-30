@@ -104,9 +104,14 @@ impl Health {
         self.stats = shell.stats().cloned();
         self.stats_error = shell.stats_error().map(str::to_string);
         if let Some(stats) = &self.stats {
-            let (skipped, hidden) = (stats.skipped.clone(), stats.skipped_ignored);
-            self.skipped
-                .update(cx, |panel, cx| panel.set_skipped(skipped, hidden, cx));
+            let (skipped, hidden, pending) = (
+                stats.skipped.clone(),
+                stats.skipped_ignored,
+                stats.ocr_pending.len(),
+            );
+            self.skipped.update(cx, |panel, cx| {
+                panel.set_skipped(skipped, hidden, pending, cx)
+            });
         }
         self.sync_cards(cx);
         cx.notify();

@@ -45,6 +45,38 @@ function slicesOf(stats: Stats): Slice[] {
   return slices.sort((a, b) => b.count - a.count);
 }
 
+function minutesLeft(prog: Progress) {
+  return `about ${Math.max(1, Math.round((prog.eta_s ?? 0) / 60))} min left`;
+}
+
+function ocrLine(prog: Progress) {
+  if (prog.phase === "ocr_index") return `Indexing the recognized text, ${prog.docs_done}/${prog.docs_total} documents, ${minutesLeft(prog)}`;
+  if (!prog.docs_done) return `Recognizing ${prog.docs_total} scanned PDFs, starting`;
+  return `Recognized ${prog.docs_done} of ${prog.docs_total} scanned PDFs, ${minutesLeft(prog)}`;
+}
+
+function OcrQueue({ prog, waiting }: { prog: Progress; waiting: number }) {
+  const running = !prog.idle && (prog.phase === "ocr_recognize" || prog.phase === "ocr_index");
+  if (!running && waiting === 0) return null;
+  return (
+    <div className="flex flex-col gap-1.5 pt-1" data-testid="ocr-queue">
+      <span className="text-sm font-semibold">OCR queue</span>
+      {running ? (
+        <div className="flex items-center gap-3.5" data-testid="ocr-progress">
+          <div className="grow h-2 bg-sunken rounded overflow-hidden">
+            <div className="h-full bg-accent rounded transition-[width] duration-500" style={{ width: `${prog.pct ?? 0}%` }} />
+          </div>
+          <span className="text-sm tabular-nums shrink-0">{ocrLine(prog)}</span>
+        </div>
+      ) : (
+        <span className="text-sm text-muted">
+          {waiting === 1 ? "1 scanned PDF is waiting for OCR. The next index run reads it." : `${waiting} scanned PDFs are waiting for OCR. The next index run reads them.`}
+        </span>
+      )}
+    </div>
+  );
+}
+
 function IndexPanel({ stats, prog, onIndexStarted }: { stats: Stats; prog: Progress; onIndexStarted: () => void }) {
   const slices = slicesOf(stats);
   const total = slices.reduce((a, s) => a + s.count, 0);
@@ -108,16 +140,17 @@ function IndexPanel({ stats, prog, onIndexStarted }: { stats: Stats; prog: Progr
           </div>
         </div>
       )}
-      {indexing && (
+      {indexing && prog.phase !== "ocr_recognize" && prog.phase !== "ocr_index" && (
         <div className="flex items-center gap-3.5 pt-1" data-testid="index-progress">
           <div className="grow h-2 bg-sunken rounded overflow-hidden">
             <div className="h-full bg-accent rounded transition-[width] duration-500" style={{ width: `${prog.pct ?? 0}%` }} />
           </div>
           <span className="text-sm tabular-nums shrink-0">
-            {(prog.pct ?? 0).toFixed(1)}%, {prog.docs_done}/{prog.docs_total} documents, about {Math.max(1, Math.round((prog.eta_s ?? 0) / 60))} min left
+            {(prog.pct ?? 0).toFixed(1)}%, {prog.docs_done}/{prog.docs_total} documents, {minutesLeft(prog)}
           </span>
         </div>
       )}
+      <OcrQueue prog={prog} waiting={stats.ocr_pending?.length ?? 0} />
       {note && <span className="text-sm text-warn">{note}</span>}
     </Panel>
   );
@@ -332,7 +365,7 @@ export default function HealthTab({
         <MemoryPanel stats={stats} onOpenMemories={onOpenMemories} />
       </div>
       <RetrievalPanel stats={stats} onOpenSetting={onOpenSetting} />
-      <SkippedPanel skipped={stats.skipped} hidden={stats.skipped_ignored ?? 0} onChanged={onStatsChanged} onOpenSetting={onOpenSetting} />
+      <SkippedPanel skipped={stats.skipped} hidden={stats.skipped_ignored ?? 0} ocrPending={stats.ocr_pending ?? []} onChanged={onStatsChanged} onOpenSetting={onOpenSetting} />
     </div>
   );
 }

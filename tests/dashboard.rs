@@ -174,6 +174,27 @@ fn stats_says_what_the_last_bench_measured_and_which_tier_each_surface_runs() {
 }
 
 #[test]
+fn stats_list_the_pdfs_waiting_for_the_ocr_pass_apart_from_skipped_files() {
+    let addr = server_over_temp_corpus();
+    let _guard = ENV_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+    let cfg = rhebok::config::Config::load();
+    let db = rhebok::config::Config::db_path();
+    let set = |v: &str| {
+        rhebok::store::Store::open(&db, cfg.embed.dimensions)
+            .unwrap()
+            .set_meta("ocr_pending", v)
+            .unwrap()
+    };
+    set(r#"["/h/scans/receipt.pdf"]"#);
+    let (_, stats) = get(addr, "/api/stats");
+    set("[]");
+
+    let stats: serde_json::Value = serde_json::from_str(&stats).unwrap();
+    assert_eq!(stats["ocr_pending"][0], "/h/scans/receipt.pdf");
+    assert_eq!(stats["skipped"].as_array().map(Vec::len), Some(0));
+}
+
+#[test]
 fn skipped_files_carry_their_kind_and_the_ignore_preview_counts_them() {
     let addr = server_over_temp_corpus();
     let _guard = ENV_GUARD.lock().unwrap_or_else(|e| e.into_inner());

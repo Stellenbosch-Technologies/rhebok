@@ -23,6 +23,129 @@ pub struct IndexStats {
     pub chunks_pruned: usize,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IndexPhase {
+    #[default]
+    Index,
+    OcrRecognize,
+    OcrIndex,
+}
+
+impl IndexPhase {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            IndexPhase::Index => "index",
+            IndexPhase::OcrRecognize => "ocr_recognize",
+            IndexPhase::OcrIndex => "ocr_index",
+        }
+    }
+}
+
+struct ProgressLine {
+    phase: IndexPhase,
+    pct: f64,
+    docs_done: usize,
+    docs_total: usize,
+    chunks: usize,
+    bytes_done: u64,
+    bytes_total: u64,
+    elapsed_s: f64,
+    eta_s: f64,
+}
+
+impl ProgressLine {
+    fn json(&self) -> String {
+        format!(
+            r#"{{"phase":"{}","pct":{:.1},"docs_done":{},"docs_total":{},"chunks":{},"bytes_done":{},"bytes_total":{},"elapsed_s":{:.0},"eta_s":{:.0},"pid":{}}}"#,
+            self.phase.as_str(),
+            self.pct,
+            self.docs_done,
+            self.docs_total,
+            self.chunks,
+            self.bytes_done,
+            self.bytes_total,
+            self.elapsed_s,
+            self.eta_s,
+            std::process::id()
+        )
+    }
+}
+
+pub struct RecognitionProgress {
+    path: std::path::PathBuf,
+    total: usize,
+    done: std::sync::atomic::AtomicUsize,
+    started: std::time::Instant,
+    writing: std::sync::Mutex<()>,
+}
+
+impl RecognitionProgress {
+    pub fn start(path: std::path::PathBuf, total: usize) -> RecognitionProgress {
+        let progress = RecognitionProgress {
+            path,
+            total,
+            done: std::sync::atomic::AtomicUsize::new(0),
+            started: std::time::Instant::now(),
+            writing: std::sync::Mutex::new(()),
+        };
+        progress.publish(0);
+        progress
+    }
+
+    pub fn recognized_one(&self) {
+        let done = self
+            .done
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            .saturating_add(1)
+            .min(self.total);
+        self.publish(done);
+    }
+
+    fn publish(&self, done: usize) {
+        let elapsed_s = self.started.elapsed().as_secs_f64();
+        let eta_s = if done > 0 && done < self.total {
+            (self.total - done) as f64 * elapsed_s / done as f64
+        } else {
+            0.0
+        };
+        let pct = if self.total == 0 {
+            100.0
+        } else {
+            done as f64 / self.total as f64 * 100.0
+        };
+        let json = ProgressLine {
+            phase: IndexPhase::OcrRecognize,
+            pct,
+            docs_done: done,
+            docs_total: self.total,
+            chunks: 0,
+            bytes_done: 0,
+            bytes_total: 0,
+            elapsed_s,
+            eta_s,
+        }
+        .json();
+        let _held = self.writing.lock();
+        let staged = self.path.with_extension("progress.staged");
+        if std::fs::write(&staged, json).is_ok() {
+            let _ = std::fs::rename(&staged, &self.path);
+        }
+    }
+}
+
+fn clear_own_progress(path: &std::path::Path) {
+    let own = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| {
+            serde_json::from_str::<crate::dashboard::core::stats::RunningProgress>(&raw).ok()
+        })
+        .is_some_and(|p| p.pid == std::process::id());
+    if own {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 /// Live ingestion progress.
 ///
 /// Counting DOCUMENTS is close to useless here: a transcript can be three
@@ -51,6 +174,7 @@ struct Progress {
     /// a background index has got.
     state_path: Option<std::path::PathBuf>,
     quiet: bool,
+    phase: IndexPhase,
 }
 
 impl Progress {
@@ -72,6 +196,7 @@ impl Progress {
             tty: std::io::stderr().is_terminal(),
             state_path,
             quiet,
+            phase: IndexPhase::Index,
         }
     }
 
@@ -94,18 +219,18 @@ impl Progress {
         } else {
             self.done_bytes as f64 / self.total_bytes as f64 * 100.0
         };
-        let json = format!(
-            r#"{{"pct":{:.1},"docs_done":{},"docs_total":{},"chunks":{},"bytes_done":{},"bytes_total":{},"elapsed_s":{:.0},"eta_s":{:.0},"pid":{}}}"#,
+        let json = ProgressLine {
+            phase: self.phase,
             pct,
-            self.done_docs,
-            self.total_docs,
-            self.chunks,
-            self.done_bytes,
-            self.total_bytes,
-            elapsed,
-            eta,
-            std::process::id()
-        );
+            docs_done: self.done_docs,
+            docs_total: self.total_docs,
+            chunks: self.chunks,
+            bytes_done: self.done_bytes,
+            bytes_total: self.total_bytes,
+            elapsed_s: elapsed,
+            eta_s: eta,
+        }
+        .json();
         let _ = std::fs::write(path, json);
     }
 
@@ -192,6 +317,7 @@ impl Progress {
 pub struct Indexer {
     /// Where a long run publishes progress for `rhebok status` to read.
     progress_path: Option<std::path::PathBuf>,
+    progress_phase: IndexPhase,
     store: Store,
     embedder: Box<dyn Embedder>,
     config: Config,
@@ -203,6 +329,7 @@ impl Indexer {
     pub fn new(store: Store, embedder: Box<dyn Embedder>, config: Config) -> Self {
         Self {
             progress_path: None,
+            progress_phase: IndexPhase::Index,
             store,
             embedder,
             config,
@@ -215,6 +342,11 @@ impl Indexer {
     /// is the only path long enough for anyone to want to watch it.
     pub fn with_progress(mut self, path: std::path::PathBuf) -> Self {
         self.progress_path = Some(path);
+        self
+    }
+
+    pub fn in_phase(mut self, phase: IndexPhase) -> Self {
+        self.progress_phase = phase;
         self
     }
 
@@ -315,6 +447,7 @@ impl Indexer {
         // heartbeat counted documents, which says nothing when one document can
         // be a thousand times larger than another.
         let mut progress = Progress::new_at(docs, self.progress_path.clone(), self.quiet);
+        progress.phase = self.progress_phase;
 
         // Chunking and embedding run on a pool; writes stay on this thread.
         //
@@ -1337,6 +1470,7 @@ fn consider_into(
     pass: OcrPass,
     path: &std::path::Path,
     kind: Kind,
+    recognition: Option<&RecognitionProgress>,
 ) {
     use crate::loaders::{markdown::MarkdownLoader, pdf::PdfLoader, transcript::TranscriptLoader};
 
@@ -1456,6 +1590,9 @@ fn consider_into(
         }),
         Kind::Pdf => PdfLoader::load_file_reporting(path, &pdf_config_for(pass, &cfg.pdf)),
     };
+    if let (Kind::Pdf, Some(recognition)) = (kind, recognition) {
+        recognition.recognized_one();
+    }
     // Whether the USER wants recognition at all, which is a different question
     // from whether THIS pass performs it (`pass`).
     //
@@ -1531,10 +1668,12 @@ fn consider_into(
                     (None, _) => false,
                 };
             if requeue {
+                eprintln!("rhebok: queued for the OCR pass: {}", path.display());
                 mine.found.ocr_pending.push(uri.clone());
                 if let Some(prev) = stamps.get(&uri) {
-                    mine.fresh.insert(uri.clone(), prev.clone());
+                    mine.fresh.insert(uri, prev.clone());
                 }
+                return;
             } else if scanned == Some(true) && pass == OcrPass::Run {
                 // THE ANTI-RETRY RULE, and the one place this
                 // deliberately departs from the old behaviour — but
@@ -1625,6 +1764,17 @@ pub fn discover_stat_first_at(
     defer: Deferral,
     pass: OcrPass,
     sessions: &crate::loaders::transcript::SessionRoots,
+) -> Result<(Discovered, std::collections::HashMap<String, String>)> {
+    discover_counting(cfg, stamps, defer, pass, sessions, None)
+}
+
+pub fn discover_counting(
+    cfg: &Config,
+    stamps: &std::collections::HashMap<String, String>,
+    defer: Deferral,
+    pass: OcrPass,
+    sessions: &crate::loaders::transcript::SessionRoots,
+    recognition: Option<&RecognitionProgress>,
 ) -> Result<(Discovered, std::collections::HashMap<String, String>)> {
     // Validate roots BEFORE walking. An unreadable root is a broken config or an
     // unmounted drive; walking it yields zero documents, and `prune_missing`
@@ -1752,6 +1902,7 @@ pub fn discover_stat_first_at(
                             pass,
                             path,
                             *kind,
+                            recognition,
                         );
                     }
                     mine
@@ -2032,7 +2183,7 @@ pub fn reindex_swap(cfg: &Config) -> Result<IndexStats> {
 /// ignored for `RebuildMode::Compact`, which never touches the embedder at
 /// all regardless — there is nothing for it to skip.
 pub fn reindex_swap_with(cfg: &Config, mode: RebuildMode, embed: bool) -> Result<IndexStats> {
-    reindex_swap_inner(cfg, mode, embed, OcrPass::Skip)
+    reindex_swap_inner(cfg, mode, embed, OcrPass::Skip, 0)
 }
 
 /// Body of `reindex_swap_with`, with the OCR pass made explicit so phase 2
@@ -2045,6 +2196,7 @@ fn reindex_swap_inner(
     mode: RebuildMode,
     embed: bool,
     pass: OcrPass,
+    ocr_queue: usize,
 ) -> Result<IndexStats> {
     let live = Config::db_path();
 
@@ -2101,7 +2253,16 @@ fn reindex_swap_inner(
     } else {
         Deferral::Allowed
     };
-    let (probe, probe_stamps) = discover_stat_first_with(cfg, &stamps, defer, pass)?;
+    let recognition = (pass == OcrPass::Run)
+        .then(|| RecognitionProgress::start(live.with_extension("progress"), ocr_queue));
+    let (probe, probe_stamps) = discover_counting(
+        cfg,
+        &stamps,
+        defer,
+        pass,
+        &crate::loaders::transcript::SessionRoots::from_env(),
+        recognition.as_ref(),
+    )?;
     // Kept across the publish below: the second pass runs only if this one
     // left work, and only after the index this run built is already live.
     let ocr_backlog = probe.ocr_pending.len();
@@ -2196,7 +2357,11 @@ fn reindex_swap_inner(
     let stats = {
         let store = Store::open(&shadow, cfg.embed.dimensions)?;
         let idx = Indexer::new(store, embedder, cfg.clone())
-            .with_progress(live.with_extension("progress"));
+            .with_progress(live.with_extension("progress"))
+            .in_phase(match pass {
+                OcrPass::Skip => IndexPhase::Index,
+                OcrPass::Run => IndexPhase::OcrIndex,
+            });
         // Reuse the probe: discovery already ran above and re-running it would
         // parse every changed file a second time.
         let found = probe;
@@ -2220,6 +2385,15 @@ fn reindex_swap_inner(
         let _ = idx.store().set_meta(
             "skipped",
             &serde_json::to_string(&skipped).unwrap_or_default(),
+        );
+        let ocr_pending: Vec<&str> = found
+            .ocr_pending
+            .iter()
+            .map(|uri| uri.strip_prefix("file://").unwrap_or(uri))
+            .collect();
+        let _ = idx.store().set_meta(
+            "ocr_pending",
+            &serde_json::to_string(&ocr_pending).unwrap_or_default(),
         );
 
         // Build the pack INTO the shadow directory, so the rename below
@@ -2294,7 +2468,9 @@ fn reindex_swap_inner(
     // `pass == OcrPass::Skip` is what stops phase 2 from starting a phase 3.
     if pass == OcrPass::Skip && ocr_backlog > 0 && cfg.pdf.ocr != crate::config::OcrMode::Off {
         eprintln!("rhebok: {ocr_backlog} PDF(s) still need recognition; running the OCR pass");
-        match ocr_pass(cfg, embed) {
+        let finished = ocr_pass(cfg, embed, ocr_backlog);
+        clear_own_progress(&live.with_extension("progress"));
+        match finished {
             // Phase 2's counts are NOT folded into `stats`, and must not be:
             // `stats` describes the generation this call published, and phase
             // 2 published a different one after it. But the caller prints
@@ -2334,8 +2510,8 @@ fn reindex_swap_inner(
 /// Runs with `IndexLock` free. If a second `rhebok index` has taken it, this
 /// returns that error, the caller logs it, and the backlog survives untouched
 /// in the stamp gap for the next run.
-fn ocr_pass(cfg: &Config, embed: bool) -> Result<IndexStats> {
-    reindex_swap_inner(cfg, RebuildMode::Incremental, embed, OcrPass::Run)
+fn ocr_pass(cfg: &Config, embed: bool, queued: usize) -> Result<IndexStats> {
+    reindex_swap_inner(cfg, RebuildMode::Incremental, embed, OcrPass::Run, queued)
 }
 
 /// What one `backfill_vectors` call did.
@@ -2736,6 +2912,7 @@ mod tests {
         progress.total_docs = 9;
         progress.done_docs = 3;
         progress.chunks = 17;
+        progress.phase = IndexPhase::OcrIndex;
         progress.started = std::time::Instant::now() - std::time::Duration::from_secs(7);
         progress.publish(false);
 
@@ -2752,6 +2929,62 @@ mod tests {
         assert_eq!(running.elapsed_s, 7);
         assert_eq!(running.eta_s, 21);
         assert_eq!(running.pid, std::process::id());
+        assert_eq!(running.phase, IndexPhase::OcrIndex);
+    }
+
+    #[test]
+    fn the_ocr_pass_publishes_how_many_queued_pdfs_it_has_recognized() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db.progress");
+        let recognition = RecognitionProgress::start(path.clone(), 4);
+        recognition.recognized_one();
+        recognition.recognized_one();
+
+        let read = crate::dashboard::core::stats::progress_at(&path);
+        let crate::dashboard::core::stats::Progress::Running(running) = read else {
+            panic!("the OCR pass must read as running: {read:?}");
+        };
+        assert_eq!(running.phase, IndexPhase::OcrRecognize);
+        assert_eq!(running.docs_done, 2);
+        assert_eq!(running.docs_total, 4);
+        assert_eq!(running.pct, 50.0);
+        assert!(!dir.path().join("db.progress.staged").exists());
+    }
+
+    #[test]
+    fn recognition_never_counts_past_the_queue() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db.progress");
+        let recognition = RecognitionProgress::start(path.clone(), 1);
+        recognition.recognized_one();
+        recognition.recognized_one();
+        let crate::dashboard::core::stats::Progress::Running(running) =
+            crate::dashboard::core::stats::progress_at(&path)
+        else {
+            panic!("the OCR pass must read as running");
+        };
+        assert_eq!((running.docs_done, running.docs_total), (1, 1));
+    }
+
+    #[test]
+    fn the_ocr_pass_clears_only_its_own_progress_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db.progress");
+        RecognitionProgress::start(path.clone(), 2);
+        clear_own_progress(&path);
+        assert!(!path.exists(), "its own file must go");
+
+        let another = r#"{"phase":"index","pct":1.0,"docs_done":1,"docs_total":9,"chunks":0,"bytes_done":0,"bytes_total":0,"elapsed_s":0,"eta_s":0,"pid":1}"#;
+        std::fs::write(&path, another).unwrap();
+        clear_own_progress(&path);
+        assert!(path.exists(), "another run's progress must stay");
+    }
+
+    #[test]
+    fn a_progress_file_written_before_phases_reads_as_an_ordinary_index() {
+        let raw = r#"{"pct":1.0,"docs_done":1,"docs_total":9,"chunks":0,"bytes_done":0,"bytes_total":0,"elapsed_s":0,"eta_s":0,"pid":1}"#;
+        let p: crate::dashboard::core::stats::RunningProgress = serde_json::from_str(raw).unwrap();
+        assert_eq!(p.phase, IndexPhase::Index);
     }
 
     /// `Partial::merge` is the ONLY route a worker's findings take to the
@@ -2884,6 +3117,7 @@ mod tests {
             OcrPass::Skip,
             &missing,
             Kind::Markdown,
+            None,
         );
 
         assert_eq!(
