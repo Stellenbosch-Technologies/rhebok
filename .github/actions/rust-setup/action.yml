@@ -17,12 +17,25 @@ inputs:
     required: false
     default: "."
   free-disk:
-    description: Remove the runner's preinstalled toolchains this repository never builds against
+    description: Start removing the runner's preinstalled toolchains this repository never builds against, in the background; the job must run scripts/free-runner-disk.sh wait before it needs the space
     required: false
     default: "false"
 runs:
   using: composite
   steps:
+    # The runner also ships ~25 GB of toolchains this repo never builds
+    # against (Android alone is about 9 GB). Removing them buys far more
+    # headroom than any codegen flag can. The removal takes one to two and a
+    # half minutes, so it starts here, before anything else, in the
+    # background, and the job runs `scripts/free-runner-disk.sh wait` just
+    # before it needs the space; a failed removal fails that wait. The
+    # `df -h /` before the removal, and before and after the wait, is
+    # deliberate: the next person to hit this needs the number, not an
+    # assurance.
+    - name: Start removing the runner's unused toolchains in the background
+      if: inputs.free-disk == 'true'
+      shell: bash
+      run: '"$GITHUB_WORKSPACE/scripts/free-runner-disk.sh" start'
     - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master on 2026-10-16
       with:
         toolchain: ${{ inputs.toolchain }}
@@ -36,20 +49,6 @@ runs:
       run: |
         cargo clean -p lbug
         "$GITHUB_WORKSPACE/scripts/fetch-lbug.sh"
-    # The runner also ships ~25 GB of toolchains this repo never builds
-    # against (Android alone is about 9 GB). Removing them buys far more
-    # headroom than any codegen flag can, and it costs seconds. The `df -h /`
-    # on either side is deliberate: the next person to hit this needs the
-    # number, not an assurance.
-    - name: Free the runner's unused toolchains
-      if: inputs.free-disk == 'true'
-      shell: bash
-      run: |
-        df -h / | tail -1
-        sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
-                    /usr/local/share/boost /usr/share/swift \
-                    /opt/hostedtoolcache/CodeQL
-        df -h / | tail -1
     - name: Install OpenSSL dev headers
       if: runner.os == 'Linux'
       shell: bash

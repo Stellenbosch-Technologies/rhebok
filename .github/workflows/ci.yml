@@ -76,6 +76,8 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo clippy --all-targets --no-default-features -- -D warnings
+      - name: Wait for the toolchain removal to finish
+        run: scripts/free-runner-disk.sh wait
       # Debug info off, and the reason is disk rather than speed: the runner
       # has ~14 GB for every test binary plus every rlib, and a full disk
       # shows up as `collect2: fatal error: ld terminated with signal 7 [Bus
@@ -108,7 +110,6 @@ jobs:
       - uses: ./.github/actions/rust-setup
         with:
           toolchain: stable
-          free-disk: true
       - name: Check out the merge base and whether it can be compared
         id: base
         run: |
