@@ -418,6 +418,14 @@ impl Pack {
         self.vecs.as_ref().map(|v| v.vector(row)).transpose()
     }
 
+    pub fn term_df(&self, term: &str) -> usize {
+        self.fts.df(term)
+    }
+
+    pub fn rows_with_term(&self, term: &str) -> Vec<usize> {
+        self.fts.rows_with(term)
+    }
+
     pub fn row_of(&self, chunk_id: &str) -> Option<usize> {
         self.recs.find_by_chunk_id(chunk_id).ok().flatten()
     }

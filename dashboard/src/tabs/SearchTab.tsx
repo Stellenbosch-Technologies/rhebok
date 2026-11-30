@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { search, describeError, Explain, HitSummary, PALETTE } from "../api";
+import { search, describeError, Explain, HitSummary, RareBoost, PALETTE } from "../api";
 import { Divider, ErrorBanner } from "../components";
 import { DocumentFacts } from "../DocumentFacts";
 
@@ -74,7 +74,7 @@ function NativeScore({ column, score }: { column: string; score: number }) {
   );
 }
 
-function Card({ h, column, dim, injected, threshold, gate }: { h: HitSummary; column: string; dim?: boolean; injected?: boolean; threshold?: number; gate: Gate }) {
+function Card({ h, column, dim, injected, threshold, gate, boost }: { h: HitSummary; column: string; dim?: boolean; injected?: boolean; threshold?: number; gate: Gate; boost?: RareBoost }) {
   const [open, setOpen] = useState(false);
   const dot = h.source_type === "transcript" ? PALETTE.session : PALETTE.accent;
   const subtitle = subtitleOf(h);
@@ -93,6 +93,11 @@ function Card({ h, column, dim, injected, threshold, gate }: { h: HitSummary; co
       </button>
       {subtitle && <div className="text-[11px] text-muted truncate -mt-1 pl-[13px]">{subtitle}</div>}
       {gate === "unmeasured" ? <NativeScore column={column} score={h.score} /> : <RelevanceBar relevance={h.relevance} />}
+      {boost && (
+        <div className="text-[11px] text-accent" data-testid="boost-note">
+          lifted by rare words: raw {boost.unboosted.toFixed(3)} → {boost.boosted.toFixed(3)}, before source weighting · matches {Math.round(boost.share * 100)}% of the rare-word weight
+        </div>
+      )}
       {open && (
         <div className="flex flex-col gap-2 pt-1 border-t border-sunken">
           <div className="text-[11px] leading-relaxed whitespace-pre-wrap text-muted max-h-56 overflow-auto">
@@ -121,9 +126,20 @@ function Card({ h, column, dim, injected, threshold, gate }: { h: HitSummary; co
   );
 }
 
-function Column({ name, count, children }: { name: string; count: number; children: React.ReactNode }) {
+function RareTerms({ terms }: { terms: [string, number][] }) {
   return (
-    <div className="flex-1 min-w-0 flex flex-col gap-2">
+    <div className="rounded-md px-3 py-2 text-xs bg-sunken flex flex-wrap items-center gap-x-3 gap-y-1" data-testid="rare-terms">
+      <span className="font-semibold uppercase tracking-wider text-[11px] text-muted">rare words</span>
+      {terms.map(([term, weight]) => (
+        <span key={term} className="font-mono text-[11px]">{term} <span className="text-muted">weight {weight.toFixed(2)}</span></span>
+      ))}
+    </div>
+  );
+}
+
+function Column({ name, count, children, testId }: { name: string; count: number; children: React.ReactNode; testId?: string }) {
+  return (
+    <div data-testid={testId} className="flex-1 min-w-0 flex flex-col gap-2">
       <div className="flex items-baseline gap-1.5 px-0.5">
         <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">{name}</span>
         <span className="font-mono text-[11px] text-muted">{count}</span>
@@ -199,6 +215,7 @@ export default function SearchTab({ onHits, suggestion }: { onHits: (docIds: str
   const fusedPool = stage("fused");
   const above = fusedPool.filter((h) => h.relevance >= threshold);
   const below = fusedPool.filter((h) => h.relevance < threshold);
+  const boostOf = (id: string) => ex?.boosts?.find((b) => b.chunk_id === id);
   const admitted = (ex?.fused ?? []).filter((h) => injectedSet.has(h.chunk_id));
   const overBudget = (ex?.fused ?? []).filter((h) => !injectedSet.has(h.chunk_id));
   return (
@@ -231,6 +248,7 @@ export default function SearchTab({ onHits, suggestion }: { onHits: (docIds: str
           {ex.error === "embedding unavailable" ? "Ollama is not reachable — search needs the embedding model. Graph and Health still work." : ex.error}
         </ErrorBanner>
       )}
+      {!err && ex && !ex.error && !!ex.rare_terms?.length && <RareTerms terms={ex.rare_terms} />}
       {!err && ex && !ex.error && (
         <div className="flex gap-2.5 grow min-h-0 overflow-auto">
           {PLAIN_STAGES.map((name) => (
@@ -243,17 +261,17 @@ export default function SearchTab({ onHits, suggestion }: { onHits: (docIds: str
               {capped(stage(name), (h) => <Card key={h.chunk_id} h={h} column={name} threshold={threshold} gate={name === "vector" ? "pre-weight" : "unmeasured"} />)}
             </Column>
           ))}
-          <Column name="fused · weighted" count={fusedPool.length}>
-            {capped(above, (h) => <Card key={h.chunk_id} h={h} column="fused" injected={injectedSet.has(h.chunk_id)} threshold={threshold} gate="real" />)}
+          <Column name="fused · weighted" count={fusedPool.length} testId="fused-column">
+            {capped(above, (h) => <Card key={h.chunk_id} h={h} column="fused" injected={injectedSet.has(h.chunk_id)} threshold={threshold} gate="real" boost={boostOf(h.chunk_id)} />)}
             <Divider label={`gate ${ex.threshold.toFixed(2)}`} />
-            {capped(below, (h) => <Card key={h.chunk_id} h={h} column="fused" dim threshold={threshold} gate="real" />)}
+            {capped(below, (h) => <Card key={h.chunk_id} h={h} column="fused" dim threshold={threshold} gate="real" boost={boostOf(h.chunk_id)} />)}
           </Column>
           <Column name="injected" count={admitted.length}>
-            {capped(admitted, (h) => <Card key={h.chunk_id} h={h} column="injected" injected threshold={threshold} gate="real" />)}
+            {capped(admitted, (h) => <Card key={h.chunk_id} h={h} column="injected" injected threshold={threshold} gate="real" boost={boostOf(h.chunk_id)} />)}
             {overBudget.length > 0 && (
               <>
                 <Divider label="token budget" />
-                {capped(overBudget, (h) => <Card key={h.chunk_id} h={h} column="injected" dim threshold={threshold} gate="real" />)}
+                {capped(overBudget, (h) => <Card key={h.chunk_id} h={h} column="injected" dim threshold={threshold} gate="real" boost={boostOf(h.chunk_id)} />)}
               </>
             )}
           </Column>

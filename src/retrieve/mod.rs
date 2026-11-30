@@ -1,10 +1,14 @@
 pub mod fusion;
+pub mod rare;
 pub mod rerank;
 
 use crate::config::Profile;
 use crate::embed::Embedder;
+use crate::pack::Pack;
 use crate::store::{Hit, Store};
 use anyhow::Result;
+use rare::{boosted, RareTerms};
+use std::collections::HashMap;
 use std::time::Instant;
 
 /// How much a graph neighbour counts against a direct match in fusion.
@@ -34,6 +38,16 @@ pub struct StageReport {
     /// tell the two apart.
     pub vectors_unavailable: Option<String>,
     pub memory_unavailable: Option<String>,
+    pub rare_terms: Vec<(String, f32)>,
+    pub boosts: Vec<Boost>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Boost {
+    pub chunk_id: String,
+    pub unboosted: f32,
+    pub boosted: f32,
+    pub share: f32,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -80,6 +94,8 @@ pub struct Explain {
     /// See `StageReport::vectors_unavailable`.
     pub vectors_unavailable: Option<String>,
     pub memory_unavailable: Option<String>,
+    pub rare_terms: Vec<(String, f32)>,
+    pub boosts: Vec<Boost>,
     pub elapsed_ms: u128,
 }
 
@@ -491,7 +507,8 @@ impl Retriever {
     /// site records as fixed, reachable again whenever tier 1 overran its
     /// budget. It also handed the dashboard an unweighted pool to draw a
     /// weighted gate line across.
-    fn weight_and_order(&self, hits: &mut [Hit]) {
+    fn weight_and_order(&self, hits: &mut [Hit], rare: &RareTerms) -> Vec<Boost> {
+        let boosts = self.boost_rare_words(hits, rare);
         for h in hits.iter_mut() {
             h.relevance *= self.rank_weight(h);
         }
@@ -506,6 +523,63 @@ impl Retriever {
                 })
                 .then_with(|| a.chunk_id.cmp(&b.chunk_id))
         });
+        boosts
+    }
+
+    fn boost_rare_words(&self, hits: &mut [Hit], rare: &RareTerms) -> Vec<Boost> {
+        let strength = self.weights.rare_word;
+        if rare.is_empty() || strength <= 0.0 {
+            return Vec::new();
+        }
+        let mut containment: Vec<(&Pack, HashMap<&str, Vec<usize>>)> = Vec::new();
+        let mut boosts = Vec::new();
+        for h in hits.iter_mut().filter(|h| h.relevance > 0.0) {
+            let Some(pack) = self.pack_holding(h) else {
+                continue;
+            };
+            let Some(row) = pack.row_of(&h.chunk_id) else {
+                continue;
+            };
+            let at = match containment.iter().position(|(p, _)| std::ptr::eq(*p, pack)) {
+                Some(at) => at,
+                None => {
+                    let rows = rare
+                        .terms()
+                        .iter()
+                        .map(|(t, _)| (t.as_str(), pack.rows_with_term(t)))
+                        .collect();
+                    containment.push((pack, rows));
+                    containment.len() - 1
+                }
+            };
+            let rows = &containment[at].1;
+            let share = rare.share(|t| rows.get(t).is_some_and(|r| r.binary_search(&row).is_ok()));
+            if share > 0.0 {
+                let unboosted = h.relevance;
+                h.relevance = boosted(unboosted, strength, share);
+                boosts.push(Boost {
+                    chunk_id: h.chunk_id.clone(),
+                    unboosted,
+                    boosted: h.relevance,
+                    share,
+                });
+            }
+        }
+        boosts
+    }
+
+    fn pack_holding(&self, hit: &Hit) -> Option<&Pack> {
+        if hit.memory.is_some() {
+            return self.memory.as_deref();
+        }
+        match &hit.mount {
+            Some(name) => self
+                .mounts
+                .iter()
+                .find(|(mounted, _)| mounted == name)
+                .map(|(_, pack)| pack.as_ref()),
+            None => self.pack.as_deref(),
+        }
     }
 
     /// Weight, record the pre-gate pool, then gate — the three steps every
@@ -521,10 +595,11 @@ impl Retriever {
     fn weight_trace_and_gate(
         &self,
         hits: &mut Vec<Hit>,
+        rare: &RareTerms,
         min_relevance: f32,
         trace: Option<&mut Vec<StageTrace>>,
-    ) {
-        self.weight_and_order(hits);
+    ) -> Vec<Boost> {
+        let boosts = self.weight_and_order(hits, rare);
         if let Some(t) = trace {
             t.push(StageTrace {
                 name: "fused",
@@ -532,6 +607,7 @@ impl Retriever {
             });
         }
         hits.retain(|h| h.relevance >= min_relevance);
+        boosts
     }
 
     pub fn search(&self, query: &str, p: &Profile) -> Result<Vec<Hit>> {
@@ -621,6 +697,8 @@ impl Retriever {
             bm25_unavailable: report.bm25_unavailable,
             vectors_unavailable: report.vectors_unavailable,
             memory_unavailable: report.memory_unavailable,
+            rare_terms: report.rare_terms,
+            boosts: report.boosts,
             elapsed_ms: t0.elapsed().as_millis(),
         })
     }
@@ -653,6 +731,12 @@ impl Retriever {
             ))
             .into());
         };
+        let rare = if self.weights.rare_word > 0.0 {
+            RareTerms::from_query(pk, query)
+        } else {
+            RareTerms::none()
+        };
+        report.rare_terms = rare.terms().to_vec();
 
         // Stage 1 — vector. Always runs; without it there are no results at all.
         // Tagged: this is the ONE call in the pipeline that talks to Ollama,
@@ -739,7 +823,8 @@ impl Retriever {
         let wants_more = p.bm25 || p.graph.is_some() || p.rerank.is_some();
         if !wants_more || deadline(&mut report) {
             let mut hits = all_vector_hits;
-            self.weight_trace_and_gate(&mut hits, min_relevance, trace.as_deref_mut());
+            report.boosts =
+                self.weight_trace_and_gate(&mut hits, &rare, min_relevance, trace.as_deref_mut());
             return Ok((truncate(hits), finish(report, t0)));
         }
 
@@ -870,7 +955,8 @@ impl Retriever {
         // honest fallback: they are the only list that always exists.
         if deadline(&mut report) {
             let mut hits = all_vector_hits;
-            self.weight_trace_and_gate(&mut hits, min_relevance, trace.as_deref_mut());
+            report.boosts =
+                self.weight_trace_and_gate(&mut hits, &rare, min_relevance, trace.as_deref_mut());
             return Ok((truncate(hits), finish(report, t0)));
         }
         let mut fused = fusion::rrf_weighted(lists, 60.0);
@@ -974,7 +1060,7 @@ impl Retriever {
         // spends its budget or its slots on hits the caller has already decided
         // it will not use. Last use of `trace` in this function: a plain move
         // is fine, no reborrow needed.
-        self.weight_trace_and_gate(&mut fused, min_relevance, trace);
+        report.boosts = self.weight_trace_and_gate(&mut fused, &rare, min_relevance, trace);
 
         // Stage 5 — rerank.
         if let Some(rr) = &p.rerank {
@@ -1174,7 +1260,7 @@ mod tests {
         recent.last_used = Some(r.now_secs - 3 * 86_400);
 
         let mut hits = vec![stale, recent];
-        r.weight_and_order(&mut hits);
+        r.weight_and_order(&mut hits, &RareTerms::none());
 
         assert_eq!(hits[0].chunk_id, "zz_recent:0");
         let undecayed = 0.80 * r.weights.for_source("transcript");
@@ -1277,7 +1363,7 @@ mod tests {
             scored("mm_middle", 0.0, 0.020),
             scored("zz_strongest", 0.0, 0.030),
         ];
-        r.weight_and_order(&mut hits);
+        r.weight_and_order(&mut hits, &RareTerms::none());
         let order: Vec<&str> = hits.iter().map(|h| h.chunk_id.as_str()).collect();
         assert_eq!(order, vec!["zz_strongest", "mm_middle", "aa_weakest"]);
     }
@@ -1289,7 +1375,7 @@ mod tests {
             scored("bb_keyword_star", 0.70, 0.049),
             scored("aa_measured", 0.80, 0.001),
         ];
-        r.weight_and_order(&mut hits);
+        r.weight_and_order(&mut hits, &RareTerms::none());
         let order: Vec<&str> = hits.iter().map(|h| h.chunk_id.as_str()).collect();
         assert_eq!(order, vec!["aa_measured", "bb_keyword_star"]);
     }
@@ -1333,7 +1419,7 @@ mod tests {
         );
 
         let mut hits = build();
-        r.weight_and_order(&mut hits);
+        r.weight_and_order(&mut hits, &RareTerms::none());
 
         let order: Vec<&str> = hits.iter().map(|h| h.chunk_id.as_str()).collect();
         assert_eq!(
@@ -1369,7 +1455,7 @@ mod tests {
         let owned: Vec<String> = order.iter().map(|s| (*s).to_string()).collect();
         for _ in 0..50 {
             let mut again = build();
-            r.weight_and_order(&mut again);
+            r.weight_and_order(&mut again, &RareTerms::none());
             let ids: Vec<String> = again.into_iter().map(|h| h.chunk_id).collect();
             assert_eq!(ids, owned, "ordering must not vary between identical calls");
         }
@@ -1392,7 +1478,7 @@ mod tests {
         // `aa_dead` sorts FIRST on chunk_id, so if the weighting did nothing the
         // tie-break alone would leave it in front. It must not be in front.
         let mut hits = vec![dead, live];
-        r.weight_and_order(&mut hits);
+        r.weight_and_order(&mut hits, &RareTerms::none());
 
         // transcript 0.45 x superseded 0.5 x 0.80 = 0.18
         let d = hits.iter().find(|h| h.chunk_id == "aa_dead").unwrap();
@@ -1426,7 +1512,7 @@ mod tests {
         let mut h = hit("dead", 0.70);
         h.lifecycle = crate::pack::status::Lifecycle::Superseded;
         let mut hits = vec![h];
-        r.weight_and_order(&mut hits);
+        r.weight_and_order(&mut hits, &RareTerms::none());
 
         assert!(
             hits[0].relevance < 0.66,
@@ -1447,5 +1533,276 @@ mod tests {
         assert!(!n(Some(false), None));
         assert!(!n(Some(false), Some(false)));
         assert!(n(Some(false), Some(true)));
+    }
+
+    fn rare_record(chunk_id: &str, text: &str) -> crate::pack::records::Record {
+        crate::pack::records::Record {
+            chunk_id: chunk_id.into(),
+            doc_id: format!("doc-of-{chunk_id}"),
+            text: text.into(),
+            heading_path: String::new(),
+            uri: format!("file:///{chunk_id}.md"),
+            title: chunk_id.into(),
+            page_no: None,
+            source_type: "markdown".into(),
+            inbound: 0,
+            lifecycle: Default::default(),
+            last_used: None,
+            memory: None,
+        }
+    }
+
+    fn pack_of(
+        mut records: Vec<crate::pack::records::Record>,
+    ) -> (tempfile::TempDir, std::sync::Arc<crate::pack::Pack>) {
+        records.sort_by(|a, b| a.chunk_id.cmp(&b.chunk_id));
+        let dir = tempfile::tempdir().unwrap();
+        let rows: Vec<(crate::pack::records::Record, Vec<f32>)> = records
+            .into_iter()
+            .enumerate()
+            .map(|(i, r)| {
+                let mut v = vec![0.0; 8];
+                v[i % 8] = 1.0;
+                (r, v)
+            })
+            .collect();
+        crate::pack::Pack::build(
+            dir.path(),
+            "test-model",
+            8,
+            rows,
+            &Default::default(),
+            &Default::default(),
+        )
+        .unwrap();
+        let pack = crate::pack::Pack::open(dir.path(), "test-model", 8).unwrap();
+        (dir, std::sync::Arc::new(pack))
+    }
+
+    fn main_pack() -> (tempfile::TempDir, std::sync::Arc<crate::pack::Pack>) {
+        let mut records: Vec<crate::pack::records::Record> = (0..400)
+            .map(|i| rare_record(&format!("filler{i:04}:0"), "plain filler words"))
+            .collect();
+        records.push(rare_record(
+            "zz_name:0",
+            "Nelishia Pillay wrote on hyper-heuristics",
+        ));
+        records.push(rare_record(
+            "aa_lookalike:0",
+            "the seminar timetable for the department",
+        ));
+        pack_of(records)
+    }
+
+    fn rare_retriever(pack: std::sync::Arc<crate::pack::Pack>) -> Retriever {
+        let mut r = weighting_retriever();
+        r.pack = Some(pack);
+        r.weights.rare_word = 0.5;
+        r
+    }
+
+    fn note(chunk_id: &str, relevance: f32) -> Hit {
+        Hit {
+            source_type: "markdown".into(),
+            ..hit(chunk_id, relevance)
+        }
+    }
+
+    #[test]
+    fn a_name_match_outranks_vector_lookalikes_and_clears_the_gate() {
+        let (_d, pack) = main_pack();
+        let rare = RareTerms::from_query(&pack, "Pillay");
+        assert!(!rare.is_empty(), "the fixture must make pillay rare");
+        let r = rare_retriever(pack);
+        assert_eq!(r.weights.for_source("markdown"), 1.0);
+
+        let mut hits = vec![note("aa_lookalike:0", 0.835), note("zz_name:0", 0.80)];
+        let boosts = r.weight_trace_and_gate(&mut hits, &rare, 0.82, None);
+
+        assert_eq!(hits[0].chunk_id, "zz_name:0");
+        assert!(
+            (hits[0].relevance - 0.90).abs() < 1e-6,
+            "0.80 + 0.20 x 0.5 x 1.0 = 0.90, got {}",
+            hits[0].relevance
+        );
+        assert_eq!(hits.len(), 2, "both clear 0.82");
+        assert_eq!(boosts.len(), 1);
+        assert_eq!(boosts[0].chunk_id, "zz_name:0");
+        assert!((boosts[0].unboosted - 0.80).abs() < 1e-6);
+        assert!((boosts[0].boosted - 0.90).abs() < 1e-6);
+        assert_eq!(boosts[0].share, 1.0);
+    }
+
+    #[test]
+    fn a_query_without_rare_terms_changes_nothing() {
+        let (_d, pack) = main_pack();
+        let common = RareTerms::from_query(&pack, "plain filler words");
+        assert!(common.is_empty(), "no word of this query is rare");
+        let build = || {
+            vec![
+                note("aa_lookalike:0", 0.835),
+                note("zz_name:0", 0.80),
+                hit("filler0001:0", 0.70),
+            ]
+        };
+
+        let mut strength_zero = rare_retriever(pack.clone());
+        strength_zero.weights.rare_word = 0.0;
+        let mut expected = build();
+        strength_zero.weight_and_order(&mut expected, &RareTerms::from_query(&pack, "Pillay"));
+
+        let r = rare_retriever(pack);
+        for rare in [RareTerms::none(), common] {
+            let mut hits = build();
+            let boosts = r.weight_and_order(&mut hits, &rare);
+            assert!(boosts.is_empty());
+            let got: Vec<(String, u32)> = hits
+                .iter()
+                .map(|h| (h.chunk_id.clone(), h.relevance.to_bits()))
+                .collect();
+            let want: Vec<(String, u32)> = expected
+                .iter()
+                .map(|h| (h.chunk_id.clone(), h.relevance.to_bits()))
+                .collect();
+            assert_eq!(got, want);
+        }
+    }
+
+    #[test]
+    fn a_hit_without_a_pack_row_is_unchanged() {
+        let (_d, pack) = main_pack();
+        let rare = RareTerms::from_query(&pack, "Pillay");
+
+        let r = rare_retriever(pack.clone());
+        let mut hits = vec![note("not_in_the_pack:0", 0.80)];
+        let boosts = r.weight_and_order(&mut hits, &rare);
+        assert_eq!(hits[0].relevance.to_bits(), 0.80f32.to_bits());
+        assert!(boosts.is_empty());
+
+        let mut packless = rare_retriever(pack);
+        packless.pack = None;
+        let mut hits = vec![note("zz_name:0", 0.80)];
+        let boosts = packless.weight_and_order(&mut hits, &rare);
+        assert_eq!(hits[0].relevance.to_bits(), 0.80f32.to_bits());
+        assert!(boosts.is_empty());
+    }
+
+    #[test]
+    fn an_unmeasured_hit_is_never_boosted() {
+        let (_d, pack) = main_pack();
+        let rare = RareTerms::from_query(&pack, "Pillay");
+        let r = rare_retriever(pack);
+        let mut hits = vec![note("zz_name:0", 0.0)];
+        let boosts = r.weight_and_order(&mut hits, &rare);
+        assert_eq!(hits[0].relevance, 0.0);
+        assert!(boosts.is_empty());
+    }
+
+    #[test]
+    fn the_boost_runs_before_the_source_weight() {
+        let (_d, pack) = main_pack();
+        let rare = RareTerms::from_query(&pack, "Pillay");
+        let r = rare_retriever(pack);
+        let transcript = r.weights.for_source("transcript");
+        assert_ne!(transcript, 1.0, "a 1.0 weight cannot tell the order apart");
+
+        let mut hits = vec![hit("zz_name:0", 0.80)];
+        r.weight_and_order(&mut hits, &rare);
+        let expected = 0.90 * transcript;
+        assert!(
+            (hits[0].relevance - expected).abs() < 1e-6,
+            "boost then weight is 0.90 x {transcript} = {expected}, got {}",
+            hits[0].relevance
+        );
+    }
+
+    #[test]
+    fn no_gated_out_hit_is_ordered_above_a_kept_one() {
+        let (_d, pack) = main_pack();
+        let rare = RareTerms::from_query(&pack, "Pillay");
+        let r = rare_retriever(pack);
+        let gate = 0.82;
+
+        let mut hits = vec![
+            note("aa_lookalike:0", 0.81),
+            note("zz_name:0", 0.80),
+            note("filler0002:0", 0.60),
+        ];
+        r.weight_and_order(&mut hits, &rare);
+
+        let kept: Vec<bool> = hits.iter().map(|h| h.relevance >= gate).collect();
+        assert_eq!(
+            kept.iter().filter(|k| **k).count(),
+            1,
+            "only the boosted hit clears"
+        );
+        let first_cut = kept.iter().position(|k| !k).unwrap();
+        assert!(
+            kept[first_cut..].iter().all(|k| !k),
+            "a hit below the gate is ordered above one that clears it: {:?}",
+            hits.iter()
+                .map(|h| (h.chunk_id.as_str(), h.relevance))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(hits[0].chunk_id, "zz_name:0");
+    }
+
+    fn memory_hit(chunk_id: &str, relevance: f32) -> Hit {
+        Hit {
+            source_type: "memory".into(),
+            memory: Some(crate::memory::MemoryFacts {
+                kind: crate::memory::MemoryKind::Fact,
+                created: 1_700_000_000,
+                project: None,
+                origin: crate::memory::Origin::User,
+                confidence: 100,
+                session: None,
+                source_hash: None,
+                source_stamp: None,
+            }),
+            ..hit(chunk_id, relevance)
+        }
+    }
+
+    #[test]
+    fn a_memory_hit_is_boosted_by_main_pack_rarity() {
+        let (_d, main) = main_pack();
+        let (_m, memory) = pack_of(vec![rare_record("mem1:0", "Pillay prefers tabs")]);
+        let rare = RareTerms::from_query(&main, "Pillay");
+        assert!(!rare.is_empty());
+        let mut r = rare_retriever(main.clone());
+        r.memory = Some(memory);
+        assert!(
+            main.row_of("mem1:0").is_none(),
+            "only the memory pack holds it"
+        );
+
+        let h = memory_hit("mem1:0", 0.80);
+        let weight = r.rank_weight(&h);
+        let mut hits = vec![h];
+        let boosts = r.weight_and_order(&mut hits, &rare);
+
+        assert_eq!(boosts.len(), 1, "the memory hit must be boosted");
+        assert_eq!(boosts[0].share, 1.0);
+        assert!((hits[0].relevance - 0.90 * weight).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_mounted_hit_reads_containment_from_its_own_pack() {
+        let (_d, main) = main_pack();
+        let (_t, team) = pack_of(vec![rare_record("team1:0", "Pillay reviewed the draft")]);
+        let rare = RareTerms::from_query(&main, "Pillay");
+        let mut r = rare_retriever(main);
+        r.mounts = vec![("team".to_string(), team)];
+
+        let mounted = Hit {
+            mount: Some("team".into()),
+            ..note("team1:0", 0.80)
+        };
+        let mut hits = vec![mounted];
+        let boosts = r.weight_and_order(&mut hits, &rare);
+
+        assert_eq!(boosts.len(), 1, "the mounted hit must be boosted");
+        assert!((hits[0].relevance - 0.90).abs() < 1e-6);
     }
 }

@@ -729,6 +729,7 @@ fn deadline_corpus() -> (tempfile::TempDir, rhebok::retrieve::Retriever, String)
         transcript: 0.45,
         memory: 1.0,
         authority: 0.0,
+        rare_word: 0.0,
         current: 1.0,
         investigating: 1.0,
         proposed: 1.0,

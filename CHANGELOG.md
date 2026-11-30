@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Search
+
+- **A new setting, `rare_word`, lifts results that contain a query's rare
+  words.** A word in at most 1% of your index's chunks, or in only one chunk
+  however small the index, such as a person's name, is rare. A result whose chunk contains the query's rare words gets
+  `r + (1 - r) × rare_word × share` as its relevance before the source
+  weights apply, where `share` is how much of the rare-word weight the chunk
+  contains. It is off by default (`0.0`). On one index, `rare_word = 0.05`
+  raised recall@5 by 0.01-0.05 and let no more unanswerable questions
+  through a 0.82 gate; higher values did. See
+  [Ranking weights](docs/configuration.md#ranking-weights).
+
+### Dashboard
+
+- **The Search tab shows which rare words lifted a result.** When
+  `rare_word` is above 0, a row above the results lists the query's rare
+  words and their weights, and each lifted result shows its relevance before
+  and after the boost, before source weighting, and how much of the
+  rare-word weight its chunk matches.
+
 ### Indexing
 
 - **A scanned PDF waiting for OCR is no longer listed as skipped.** The

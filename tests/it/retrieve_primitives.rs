@@ -726,3 +726,116 @@ fn setting_superseded_leaves_the_other_three_alone() {
     assert_eq!(w.lifecycle_weight(Lifecycle::Proposed), 1.0);
     assert_eq!(w.lifecycle_weight(Lifecycle::Investigating), 1.0);
 }
+
+fn at_cosine(q: &[f32], cos: f32) -> Vec<f32> {
+    let axis = (0..q.len())
+        .min_by(|a, b| q[*a].abs().total_cmp(&q[*b].abs()))
+        .unwrap();
+    let mut u: Vec<f32> = q.iter().map(|x| -q[axis] * x).collect();
+    u[axis] += 1.0;
+    let u = rhebok::embed::normalize(u);
+    let sin = (1.0 - cos * cos).sqrt();
+    q.iter().zip(&u).map(|(a, b)| cos * a + sin * b).collect()
+}
+
+fn name_record(chunk_id: &str, text: &str) -> rhebok::pack::records::Record {
+    rhebok::pack::records::Record {
+        chunk_id: chunk_id.into(),
+        doc_id: format!("doc-of-{chunk_id}"),
+        text: text.into(),
+        heading_path: String::new(),
+        uri: format!("file:///{chunk_id}.md"),
+        title: chunk_id.into(),
+        page_no: None,
+        source_type: "markdown".into(),
+        inbound: 0,
+        lifecycle: Default::default(),
+        last_used: None,
+        memory: None,
+    }
+}
+
+#[test]
+fn a_name_query_finds_the_chunk_that_names_it() {
+    let query = "Nelishia Pillay";
+    let q = common::hash_vec(query);
+    let mut rows: Vec<(rhebok::pack::records::Record, Vec<f32>)> = (0..8)
+        .map(|i| {
+            (
+                name_record(&format!("filler{i:04}:0"), "plain filler words"),
+                at_cosine(&q, -0.5 - 0.03 * i as f32),
+            )
+        })
+        .collect();
+    for i in 0..3 {
+        rows.push((
+            name_record(
+                &format!("lookalike{i}:0"),
+                "the seminar timetable for the computer science department",
+            ),
+            at_cosine(&q, 0.67 - 0.005 * i as f32),
+        ));
+    }
+    rows.push((
+        name_record(
+            "naming:0",
+            "Nelishia Pillay wrote on hyper-heuristics and Sudoku",
+        ),
+        at_cosine(&q, 0.60),
+    ));
+    rows.sort_by(|a, b| a.0.chunk_id.cmp(&b.0.chunk_id));
+    let dir = tempfile::tempdir().unwrap();
+    rhebok::pack::Pack::build(
+        dir.path(),
+        "fake@4",
+        4,
+        rows,
+        &Default::default(),
+        &Default::default(),
+    )
+    .unwrap();
+
+    let retriever = |rare_word: f32| {
+        let pack = rhebok::pack::Pack::open(dir.path(), "fake@4", 4).unwrap();
+        rhebok::retrieve::Retriever::packed(
+            pack,
+            Box::new(common::FakeEmbedder::default()),
+            "http://127.0.0.1:1".into(),
+        )
+        .with_weights(rhebok::config::Weights {
+            rare_word,
+            ..rhebok::config::Config::default().weights
+        })
+    };
+    let tier1 = rhebok::config::Profile::tier(1);
+    let gate = 0.82;
+
+    let off = retriever(0.0);
+    let hits = off.search(query, &tier1).unwrap();
+    assert_ne!(
+        hits[0].chunk_id, "naming:0",
+        "the fixture must let the look-alikes outrank the naming chunk without the boost"
+    );
+    let naming = hits.iter().find(|h| h.chunk_id == "naming:0").unwrap();
+    assert!(naming.relevance < gate, "unboosted it sits below the gate");
+    let gated = off.search_gated(query, &tier1, gate).unwrap();
+    assert!(gated.iter().all(|h| h.chunk_id != "naming:0"));
+
+    let on = retriever(0.5);
+    let hits = on.search(query, &tier1).unwrap();
+    assert_eq!(hits[0].chunk_id, "naming:0");
+    let gated = on.search_gated(query, &tier1, gate).unwrap();
+    assert_eq!(gated[0].chunk_id, "naming:0", "boosted it clears the gate");
+
+    let explained = on.search_explained(query, &tier1, gate, 100_000).unwrap();
+    assert_eq!(explained.rare_terms.len(), 2, "nelishia and pillay");
+    let boost = explained
+        .boosts
+        .iter()
+        .find(|b| b.chunk_id == "naming:0")
+        .expect("the dashboard must see the boost");
+    assert_eq!(boost.share, 1.0);
+    assert!(boost.unboosted < gate);
+    assert!(boost.boosted >= gate);
+    assert!(boost.boosted > boost.unboosted);
+}

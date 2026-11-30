@@ -440,6 +440,9 @@ impl Ranges<'_> {
                 self.at_least(&join(prefix, key), value.into(), 0.0);
             }
         }
+        if let Some(value) = overrides.rare_word {
+            self.between(&join(prefix, "rare_word"), value.into(), 0.0, 1.0);
+        }
     }
 
     fn weights(&mut self, weights: &Weights) {
@@ -458,6 +461,7 @@ impl Ranges<'_> {
         for (key, value) in named {
             self.at_least(&join("weights", key), value.into(), 0.0);
         }
+        self.between("weights.rare_word", weights.rare_word.into(), 0.0, 1.0);
         let decay = &weights.decay;
         self.at_least("weights.decay.grace_days", decay.grace_days.into(), 0.0);
         self.above(
