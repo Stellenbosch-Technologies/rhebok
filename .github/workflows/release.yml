@@ -494,3 +494,69 @@ jobs:
           set -eu
           ./mcp-publisher login github-oidc
           ./mcp-publisher publish
+
+  homebrew-test:
+    needs: [version, publish]
+    if: github.ref == 'refs/heads/main' && needs.version.outputs.publish == 'true' && (github.event_name == 'push' || inputs.dry_run == false)
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Write the formula for the published release
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: scripts/homebrew-formula.sh "$VERSION" > rhebok.rb
+      - name: Homebrew installs the release on Linux
+        run: scripts/homebrew-linux-test.sh --formula rhebok.rb
+
+  homebrew-tap:
+    needs: [version, homebrew-test]
+    if: github.ref == 'refs/heads/main' && needs.version.outputs.publish == 'true' && (github.event_name == 'push' || inputs.dry_run == false)
+    environment: homebrew-tap
+    runs-on: ubuntu-24.04
+    steps:
+      - name: The tap app is set up
+        env:
+          CLIENT_ID: ${{ vars.HOMEBREW_TAP_APP_CLIENT_ID }}
+          KEY: ${{ secrets.HOMEBREW_TAP_APP_KEY }}
+        run: |
+          if [ -z "$CLIENT_ID" ] || [ -z "$KEY" ]; then
+            echo "::error::the homebrew-tap environment needs the variable HOMEBREW_TAP_APP_CLIENT_ID and the secret HOMEBREW_TAP_APP_KEY; see docs/releasing.md#homebrew"
+            exit 1
+          fi
+      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        id: tap-token
+        with:
+          client-id: ${{ vars.HOMEBREW_TAP_APP_CLIENT_ID }}
+          private-key: ${{ secrets.HOMEBREW_TAP_APP_KEY }}
+          owner: Stellenbosch-Technologies
+          repositories: homebrew-tap
+          permission-contents: write
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Stellenbosch-Technologies/homebrew-tap
+          token: ${{ steps.tap-token.outputs.token }}
+          path: tap
+      - name: The tap installs the published release
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -eu
+          scripts/homebrew-formula.sh "$VERSION" > rhebok.rb
+          mv rhebok.rb tap/Formula/rhebok.rb
+          cd tap
+          if git diff --quiet; then
+            echo "::notice::the tap already installs rhebok $VERSION"
+            exit 0
+          fi
+          git config user.name "Stellenbosch Technologies"
+          git config user.email "10028893+Jagma@users.noreply.github.com"
+          git commit -am "The tap installs rhebok $VERSION"
+          git push origin HEAD:main

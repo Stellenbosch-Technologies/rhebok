@@ -11,7 +11,8 @@ version from that file) and in `info.version` of `fern/openapi/dashboard.yml`
 `CHANGELOG.md`, and merge to `main`. The `release` workflow builds every
 target, runs `scripts/release-smoke.sh` against each packaged tarball, and
 publishes `v<version>` with all of them, `install.sh` and the MCP bundle at
-once. Then update the Homebrew formula, as [Homebrew](#homebrew) describes.
+once. Then it tests the Homebrew formula for that release and pushes it to
+the tap, as [Homebrew](#homebrew) describes.
 A push to `main` whose version is already released does nothing. The first
 release needs manual steps; see
 [When the repository goes public](#when-the-repository-goes-public).
@@ -161,11 +162,12 @@ this order:
    `gh workflow run release.yml --ref main -f dry_run=false`. It publishes
    only from `main`, and only if `v<version>` is not released yet. Confirm
    that the release has all eleven assets.
-6. Update the Homebrew formula, as [Homebrew](#homebrew) below describes.
+6. Check that the Homebrew tap now installs that version, as
+   [Homebrew](#homebrew) below describes.
 
 From then on, a version bump merged to `main` publishes the release with no
-manual step. Only the Homebrew formula still needs updating by hand, as
-[Homebrew](#homebrew) describes.
+manual step, and updates the Homebrew tap too, as [Homebrew](#homebrew)
+describes.
 
 Apply these settings once, in the repository and organization settings.
 Nothing in the tree can apply them.
@@ -186,8 +188,56 @@ Nothing in the tree can apply them.
 The tap is
 [`Stellenbosch-Technologies/homebrew-tap`](https://github.com/Stellenbosch-Technologies/homebrew-tap),
 and users install from it with
-`brew install stellenbosch-technologies/tap/rhebok`. Update its formula after
-every release. Work in the copy of the tap that Homebrew itself uses, because
+`brew install stellenbosch-technologies/tap/rhebok`.
+
+The release workflow updates the tap after every release. When `publish`
+has published `v<version>`, two jobs run:
+
+1. `homebrew-test` writes the formula with `scripts/homebrew-formula.sh
+   <version>` and runs `scripts/homebrew-linux-test.sh --formula` with it on
+   `ubuntu-24.04` and `ubuntu-24.04-arm`.
+2. When both pass, `homebrew-tap` writes the same formula into the tap and
+   pushes the commit "The tap installs rhebok <version>". If the tap already
+   has that formula, it pushes nothing.
+
+`homebrew-tap` pushes as the `rhebok release` GitHub App, which is installed
+on the tap repository only, with read and write access to its contents. Each
+run asks for a token that expires within an hour. The job runs in the
+`homebrew-tap` environment, which only `main` can use, and reads the app's
+client ID from the environment variable `HOMEBREW_TAP_APP_CLIENT_ID` and its
+private key from the environment secret `HOMEBREW_TAP_APP_KEY`. Without them,
+the job fails with a message that names both, and the release itself is not
+affected.
+
+To set the app up:
+
+1. In the organization's settings, open Developer settings, GitHub Apps, and
+   create a new app. Name it `rhebok release` and give it the repository's
+   URL as its homepage. Turn the webhook off. Under Repository permissions,
+   set Contents to Read and write; leave everything else at No access. Allow
+   it on this account only.
+2. Copy the app's Client ID, then generate a private key, which downloads a
+   `.pem` file.
+3. Install the app on the organization, on the `homebrew-tap` repository
+   only.
+4. Store both, then delete the `.pem` file:
+
+```bash
+gh variable set HOMEBREW_TAP_APP_CLIENT_ID --repo Stellenbosch-Technologies/rhebok --env homebrew-tap --body <client-id>
+gh secret set HOMEBREW_TAP_APP_KEY --repo Stellenbosch-Technologies/rhebok --env homebrew-tap < <the downloaded .pem file>
+```
+
+To replace the key, generate a new one on the app's page, store it the same
+way, and delete the old key there.
+
+The workflow does not test the formula on macOS, because GitHub often has no
+macOS arm64 runner free. The macOS part of the formula changes only its URL
+and checksum, which the script reads from the release.
+
+### Updating the tap by hand
+
+When `homebrew-tap` fails, or to test a formula on macOS, update the tap from
+a Mac. Work in the copy of the tap that Homebrew itself uses, because
 `brew audit` and `brew test` take a formula name, not a file path. From the
 root of this repository:
 
@@ -205,6 +255,10 @@ git -C "$tap" commit -am "The tap installs rhebok <version>"
 git -C "$tap" push
 ```
 
+`brew test` refuses a formula that is not linked. On a Mac where rhebok is
+installed another way and the keg is unlinked, run `brew link rhebok` before
+it and `brew unlink rhebok` after it.
+
 `scripts/homebrew-linux-test.sh` tests the Linux half of the formula in a new
 `ubuntu:24.04` container, as ADR-0008 requires for install tests. It installs
 Homebrew, installs rhebok from the tap with the formula you pass, runs
@@ -215,9 +269,8 @@ rejects the x86_64 CPU and then hangs. With no `--formula` it tests the
 published formula, which is what `make brew-linux` does. Set `DOCKER` to use a
 `docker` that is not on your PATH.
 
-After the tap is pushed, run the `homebrew` workflow
-(`gh workflow run homebrew.yml`). It runs the same script on GitHub's x86_64
-and arm64 Linux runners, so both Linux builds are tested natively.
+The `homebrew` workflow (`gh workflow run homebrew.yml`) runs the same script
+against the published formula on GitHub's x86_64 and arm64 Linux runners.
 
 `HOMEBREW_NO_AUTO_UPDATE` stops `brew upgrade` from pulling the tap over the
 uncommitted formula. Use `brew install` instead of `brew upgrade` if rhebok is
@@ -237,7 +290,7 @@ Keep it there. Inside `on_macos`, `brew audit --strict` rejects a `url`.
 Inside `on_arm`, an Intel Mac has no URL at all, and Homebrew cannot load the
 formula there.
 
-Do not skip this step. `rhebok update` on a Homebrew install runs
+The tap must follow every release. `rhebok update` on a Homebrew install runs
 `brew upgrade rhebok` and then checks the version it got. Until the tap
 carries the new version, it fails with "its rhebok formula has not caught up
 with the release yet".
