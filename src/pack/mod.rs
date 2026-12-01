@@ -166,7 +166,7 @@ impl Pack {
         // row would lose the first term after each line break.
         let mut postings = postings::Builder::default();
         for r in &recs {
-            postings.add_row(&analyze::analyze(&r.text.replace(['\n', '\r'], " ")));
+            postings.add_row(&analyze::analyze_pack_text(&r.text));
         }
         postings.write(dir)?;
         // One count per row, in row-ordinal order, from the document each row

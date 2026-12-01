@@ -915,6 +915,46 @@ fn an_analyzer_mismatch_is_refused() {
 }
 
 #[test]
+fn multiline_bm25_queries_preserve_the_single_line_ranking() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = "qwen3-embedding:0.6b@512+qwen3";
+    let rows = ["connection pooler", "connection"]
+        .into_iter()
+        .enumerate()
+        .map(|(i, text)| {
+            let mut record = rec(i);
+            record.text = text.into();
+            (record, basis(8, i))
+        })
+        .collect::<Vec<_>>();
+    Pack::build(
+        dir.path(),
+        model,
+        8,
+        rows,
+        &Default::default(),
+        &Default::default(),
+    )
+    .unwrap();
+    let pack = Pack::open(dir.path(), model, 8).unwrap();
+    let ids = |query: &str| {
+        pack.bm25(query, 2)
+            .unwrap()
+            .into_iter()
+            .map(|(row, _)| row.chunk_id)
+            .collect::<Vec<_>>()
+    };
+    let expected = ids("how do we tune the connection pooler");
+    assert_eq!(expected, ["doc0:0", "doc1:0"]);
+    for separator in ["\n", "\r", "\r\n"] {
+        assert_eq!(
+            ids(&format!("how do we tune the{separator}connection pooler")),
+            expected
+        );
+    }
+}
+
+#[test]
 fn a_built_pack_answers_bm25_from_its_own_postings() {
     let d = tempfile::tempdir().unwrap();
     build_pack(d.path(), 8);

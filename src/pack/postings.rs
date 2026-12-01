@@ -24,7 +24,7 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
 
-use super::analyze::analyze;
+use super::analyze::analyze_pack_text;
 
 pub const FTS_FILE: &str = "pack.fts";
 
@@ -302,7 +302,7 @@ impl Reader {
             return Vec::new();
         }
         let mut acc: HashMap<u32, f32> = HashMap::new();
-        for term in analyze(query) {
+        for term in analyze_pack_text(query) {
             if let Some(run) = self.lookup(&term) {
                 for i in 0..run.len() / 8 {
                     let (row, impact) = posting(run, i);
