@@ -1493,3 +1493,37 @@ fn an_embedder_failure_during_an_edit_leaves_the_original_intact() {
     assert_eq!(all[0].id, id);
     assert!(all[0].text.contains("unless asked"));
 }
+
+#[test]
+fn an_outdated_memory_pack_is_republished_from_the_store_without_embedding() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("memory");
+    let c = no_dedup_cfg();
+    remember_at(
+        &root,
+        &c,
+        fake(),
+        lesson("Never comment code unless asked."),
+    )
+    .unwrap();
+    let dims = c.embed.dimensions;
+    assert!(!rhebok::memory::republish_an_outdated_pack_at(&root, dims).unwrap());
+
+    let pack = rhebok::memory::pack_dir(&root);
+    let manifest = pack.join("pack.manifest");
+    let mut written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
+    let model_id = written["model_id"].as_str().unwrap().to_string();
+    written["analyzer"] = serde_json::json!("porter+simple+default-stop/2");
+    std::fs::write(&manifest, written.to_string()).unwrap();
+    assert!(rhebok::pack::open_pack_beside(&pack, &model_id, dims).is_err());
+
+    assert!(rhebok::memory::republish_an_outdated_pack_at(&root, dims).unwrap());
+    assert!(rhebok::pack::open_pack_beside(&pack, &model_id, dims)
+        .unwrap()
+        .is_some());
+    let all = list_at(&root, &Filter::default()).unwrap();
+    assert_eq!(all.len(), 1);
+    assert!(all[0].text.contains("unless asked"));
+    assert!(!rhebok::memory::republish_an_outdated_pack_at(&root, dims).unwrap());
+}

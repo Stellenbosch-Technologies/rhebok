@@ -1728,6 +1728,11 @@ fn run_index(
     backfill: bool,
 ) -> Result<()> {
     rhebok::index::lower_priority();
+    match rhebok::memory::republish_an_outdated_pack(cfg) {
+        Ok(true) => eprintln!("rhebok: rebuilt the memory pack, which an older version wrote"),
+        Ok(false) => {}
+        Err(e) => eprintln!("rhebok: the memory pack is outdated and was not rebuilt — {e:#}"),
+    }
     if backfill {
         // Phase 2: drain whatever `--no-embed` (or a previous,
         // interrupted `--backfill`) left behind. Runs to completion —

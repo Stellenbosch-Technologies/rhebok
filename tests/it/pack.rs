@@ -676,6 +676,11 @@ fn changing_the_analyzer_changes_its_published_identity() {
         "the identity must change when tokenization changes, or an old pack \
          loads silently against a new analyzer"
     );
+    assert_ne!(
+        analyze::ANALYZER,
+        "porter+simple+default-stop/2",
+        "splitting on every whitespace character changed tokenization"
+    );
 }
 
 use rhebok::pack::postings;
@@ -915,7 +920,7 @@ fn an_analyzer_mismatch_is_refused() {
 }
 
 #[test]
-fn multiline_bm25_queries_preserve_the_single_line_ranking() {
+fn whitespace_between_query_terms_preserves_the_single_line_ranking() {
     let dir = tempfile::tempdir().unwrap();
     let model = "qwen3-embedding:0.6b@512+qwen3";
     let rows = ["connection pooler", "connection"]
@@ -946,11 +951,51 @@ fn multiline_bm25_queries_preserve_the_single_line_ranking() {
     };
     let expected = ids("how do we tune the connection pooler");
     assert_eq!(expected, ["doc0:0", "doc1:0"]);
-    for separator in ["\n", "\r", "\r\n"] {
+    for separator in [
+        "\n", "\r", "\r\n", "\t", "\u{b}", "\u{c}", "\u{85}", "\u{a0}", "\u{2028}",
+    ] {
         assert_eq!(
             ids(&format!("how do we tune the{separator}connection pooler")),
-            expected
+            expected,
+            "separator {separator:?}"
         );
+    }
+}
+
+#[test]
+fn a_row_split_by_any_whitespace_is_found_by_each_of_its_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = "qwen3-embedding:0.6b@512+qwen3";
+    let rows = [
+        "tune\tconnection\u{2028}pooler\u{b}settings\r\nnightly",
+        "sourdough ferment",
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, text)| {
+        let mut record = rec(i);
+        record.text = text.into();
+        (record, basis(8, i))
+    })
+    .collect::<Vec<_>>();
+    Pack::build(
+        dir.path(),
+        model,
+        8,
+        rows,
+        &Default::default(),
+        &Default::default(),
+    )
+    .unwrap();
+    let pack = Pack::open(dir.path(), model, 8).unwrap();
+    for word in ["tune", "connection", "pooler", "settings", "nightly"] {
+        let ids = pack
+            .bm25(word, 2)
+            .unwrap()
+            .into_iter()
+            .map(|(row, _)| row.chunk_id)
+            .collect::<Vec<_>>();
+        assert_eq!(ids, ["doc0:0"], "query {word:?}");
     }
 }
 

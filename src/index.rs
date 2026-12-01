@@ -2327,6 +2327,12 @@ fn reindex_swap_inner(
     // only phase 2 below can clear it, so a nonzero backlog must always reach
     // that block.
     if !from_scratch && unchanged_corpus && pack_present && ocr_backlog == 0 {
+        if crate::pack::manifest::Manifest::was_written_by_an_older_pack_builder(&live) {
+            eprintln!(
+                "rhebok: the pack was built by an older version; rebuilding it from the stored rows"
+            );
+            return compact_swap(cfg, &live);
+        }
         if let Err(e) = rescope_if_stale(cfg, &live) {
             eprintln!(
                 "rhebok: project scopes were not refreshed ({e:#}); run `rhebok project rescope`"

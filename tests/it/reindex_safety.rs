@@ -760,3 +760,107 @@ fn a_reader_can_still_read_status_while_a_compaction_runs() {
          this test's polling"
     );
 }
+
+#[test]
+fn an_index_with_nothing_to_do_rebuilds_a_pack_an_older_version_wrote() {
+    for (field, outdated) in [
+        (
+            "analyzer",
+            serde_json::json!("porter+simple+default-stop/2"),
+        ),
+        (
+            "format",
+            serde_json::json!(rhebok::pack::manifest::FORMAT - 1),
+        ),
+    ] {
+        let t = tempfile::tempdir().unwrap();
+        let db = t.path().join("db");
+        let cfg = corpus(t.path(), 4);
+        rhebok(&db, &cfg).arg("index").assert().success();
+
+        let manifest = db.join(rhebok::pack::manifest::MANIFEST_FILE);
+        let mut written: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
+        written[field] = outdated;
+        std::fs::write(&manifest, written.to_string()).unwrap();
+        rhebok(&db, &cfg)
+            .args(["search", "--quality", "1", "PgBouncer"])
+            .assert()
+            .stderr(predicates::str::contains(field));
+
+        let out = rhebok(&db, &cfg)
+            .arg("index")
+            .assert()
+            .success()
+            .get_output()
+            .clone();
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("built by an older version"),
+            "{field}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let rebuilt = rhebok::pack::manifest::Manifest::read(&db).unwrap();
+        assert_eq!(rebuilt.analyzer, rhebok::pack::analyze::ANALYZER, "{field}");
+        assert_eq!(rebuilt.format, rhebok::pack::manifest::FORMAT, "{field}");
+        let found = rhebok(&db, &cfg)
+            .args(["search", "--quality", "1", "PgBouncer"])
+            .assert()
+            .success()
+            .get_output()
+            .clone();
+        assert!(
+            !String::from_utf8_lossy(&found.stdout).trim().is_empty(),
+            "{field}: the rebuilt pack must answer"
+        );
+
+        let again = rhebok(&db, &cfg)
+            .arg("index")
+            .assert()
+            .success()
+            .get_output()
+            .clone();
+        assert!(
+            !String::from_utf8_lossy(&again.stderr).contains("built by an older version"),
+            "{field}: a current pack must take the no-op path"
+        );
+    }
+}
+
+#[test]
+fn an_index_run_rebuilds_a_memory_pack_an_older_version_wrote() {
+    let t = tempfile::tempdir().unwrap();
+    let db = t.path().join("db");
+    let cfg = corpus(t.path(), 2);
+    rhebok(&db, &cfg).arg("index").assert().success();
+    rhebok(&db, &cfg)
+        .args([
+            "memory", "add", "--global", "Never", "comment", "code", "unless", "asked.",
+        ])
+        .assert()
+        .success();
+
+    let pack = t.path().join("memory").join("pack");
+    let manifest = pack.join(rhebok::pack::manifest::MANIFEST_FILE);
+    let mut written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
+    written["analyzer"] = serde_json::json!("porter+simple+default-stop/2");
+    std::fs::write(&manifest, written.to_string()).unwrap();
+
+    let out = rhebok(&db, &cfg)
+        .arg("index")
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("rebuilt the memory pack"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        rhebok::pack::manifest::Manifest::read(&pack)
+            .unwrap()
+            .analyzer,
+        rhebok::pack::analyze::ANALYZER
+    );
+}

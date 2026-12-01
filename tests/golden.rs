@@ -1200,3 +1200,22 @@ fn init_writes_beside_the_config_and_never_over_the_repo_fixture() {
     assert_eq!(write_to, dir.path().join("golden.toml"));
     assert_ne!(write_to, read_from);
 }
+
+#[test]
+fn a_line_break_or_tab_in_a_query_does_not_hide_a_title_echo() {
+    let title = "Repotting a monstera";
+    let one_line = "how do I repot my monstera";
+    for separator in ["\n", "\r\n", "\t"] {
+        let query = one_line.replace(" my ", &format!("{separator}my{separator}"));
+        assert_eq!(
+            title_overlap(&query, title),
+            title_overlap(one_line, title),
+            "separator {separator:?}"
+        );
+        assert_eq!(
+            verbatim_run(&query, title),
+            verbatim_run(one_line, title),
+            "separator {separator:?}"
+        );
+    }
+}
