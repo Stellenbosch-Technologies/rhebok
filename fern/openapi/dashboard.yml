@@ -2,7 +2,7 @@ openapi: 3.1.0
 x-fern-explorer: false
 info:
   title: rhebok dashboard API
-  version: 0.2.4
+  version: 0.3.0
   summary: The local HTTP API behind `rhebok dashboard`.
   description: |
     `rhebok dashboard` serves a single-page app and the JSON API it calls. The

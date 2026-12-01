@@ -1,6 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 — 2026-12-01
+
+### Upgrading
+
+- **The first index after the upgrade rebuilds the pack once, by itself.**
+  This version changes how keyword search splits words (see Search), so the
+  pack an older version wrote is refused. `rhebok index`, which the session
+  start runs, now sees that and rebuilds the pack from the rows already in
+  the database, with no Ollama calls. Until that rebuild finishes, the
+  prompt hook reports the refusal on stderr and injects nothing. Nobody has
+  to run anything. On a large index the rebuild takes some minutes. The same
+  repair covers every later pack format or analyzer change, and every index
+  run also rebuilds an outdated memory pack.
 
 ### Entities
 
@@ -13,8 +25,9 @@
   named in the question, using at most the four rarest.
   An entity links chunks only when it is in at least 2 eligible documents and
   at most 5% of them, so linking needs at least 40 eligible documents.
-  Transcripts and memories are left out. `rhebok status` reports the
-  extractor and the linkable entities.
+  Transcripts and memories are left out, and so are documents with no
+  chunks. `rhebok status` reports the extractor and the linkable entities,
+  and says so when it cannot count the documents linking can use.
   With `rare_word = 0.0`, `match` adds candidates but cannot lift them. See
   [Entities](docs/configuration.md#entities).
 - **Downgrading.** Every pack this version writes carries the new
@@ -39,6 +52,23 @@
   raised recall@5 by 0.01-0.05 and let no more unanswerable questions
   through a 0.82 gate; higher values did. See
   [Ranking weights](docs/configuration.md#ranking-weights).
+- **Keyword search splits words on every kind of whitespace.** It used to
+  split on the space character only, so a tab, a no-break space, a line
+  break or a Unicode line separator joined the words on each side into one
+  token that nothing could match. Indexing and queries now split the same
+  way. The pack analyzer is now `porter+simple+default-stop/3`, which is why
+  the first index after the upgrade rebuilds the pack.
+
+### MCP
+
+- **The search tool says when retrieval degraded.** When the time budget ran
+  out, or vectors, keyword search or the memory store were unavailable,
+  `rhebok_search_knowledge` answered exactly as it does for a real no-match.
+  It now adds one note per lost stage, so an agent can tell "nothing
+  matched" from "retrieval was degraded". An embedding outage gets its own
+  message. On an index that has no vectors yet, the note says that keyword
+  matches from the main index were withheld and names
+  `rhebok_update_index` with mode `"backfill"`.
 
 ### Dashboard
 
@@ -47,6 +77,15 @@
   words and their weights, and each lifted result shows its relevance before
   and after the boost, before source weighting, and how much of the
   rare-word weight its chunk matches.
+- **The Memories list lines its columns up.** The kind chip had no width of
+  its own, so the date, scope and text started at a different place on
+  `FACT`, `LESSON` and `EPISODE` rows.
+- **The "Updated" banner goes away once the new version runs.** After an
+  update and a restart, the Health tab still said "Updated to … Restart this
+  app" until the next release. A process that already runs the version the
+  update installed no longer shows it.
+- **Rhebok.app's Retrieval settings show the time budget for each tier**, as
+  the web dashboard has since 0.2.4.
 
 ### Indexing
 
@@ -66,6 +105,11 @@
   the indexing of their text, and, when no index is running, how many PDFs
   still wait for OCR. `rhebok status` names the OCR pass on its `indexing:`
   line, and `/api/progress` carries a `phase`.
+- **`rhebok index --compact` works on an index that still has an embedding
+  backlog.** After `rhebok index --no-embed` it stopped with "chunk row
+  missing a required field". It now publishes a pack that answers by
+  keywords, keeps every stored vector, and says on stderr how many chunks
+  still have no vector and to run `rhebok index --backfill`.
 
 ## 0.2.4 — 2026-11-30
 
