@@ -21,6 +21,18 @@ impl SourceType {
             SourceType::Memory => "memory",
         }
     }
+
+    pub fn parse(name: &str) -> Option<SourceType> {
+        [
+            SourceType::Markdown,
+            SourceType::Pdf,
+            SourceType::Web,
+            SourceType::Transcript,
+            SourceType::Memory,
+        ]
+        .into_iter()
+        .find(|source| source.as_str() == name)
+    }
 }
 
 /// A loaded source, always normalized to Markdown in `text`.

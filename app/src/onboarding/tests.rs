@@ -398,6 +398,8 @@ fn the_graphs_setup_button_reopens_onboarding_at_the_first_step(cx: &mut TestApp
     backend.graph.set(Ok(Graph {
         nodes: Vec::new(),
         entities: Vec::new(),
+        entities_total: 0,
+        entities_shown: 0,
         tags: Vec::new(),
         edges: Vec::new(),
     }));
@@ -436,6 +438,8 @@ fn graph() -> Graph {
             node("small", "Small", "pdf", 5),
         ],
         entities: Vec::new(),
+        entities_total: 0,
+        entities_shown: 0,
         tags: Vec::new(),
         edges: Vec::new(),
     }

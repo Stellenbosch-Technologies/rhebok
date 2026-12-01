@@ -45,6 +45,31 @@ impl std::fmt::Display for FieldError {
 
 const MAX_TYPE_ERRORS: usize = 64;
 
+pub fn entity_switch_conflicts(cfg: &Config) -> Vec<FieldError> {
+    let entities = &cfg.entities;
+    let mut conflicts = Vec::new();
+    if entities.link && !entities.enabled {
+        conflicts.push(FieldError::new(
+            "entities.link",
+            "is on but entities.enabled is off, so no entities exist to link",
+        ));
+    }
+    if entities.match_query && !entities.enabled {
+        conflicts.push(FieldError::new(
+            "entities.match",
+            "is on but entities.enabled is off, so no entities exist to match",
+        ));
+    }
+    conflicts
+}
+
+pub fn tolerated_conflicts(text: &str) -> Vec<FieldError> {
+    strict_parse(text)
+        .0
+        .map(|cfg| entity_switch_conflicts(&cfg))
+        .unwrap_or_default()
+}
+
 pub fn check(text: &str) -> Vec<FieldError> {
     let doc = match Document::parse(text.to_string()) {
         Ok(doc) => doc,
@@ -504,6 +529,10 @@ impl Ranges<'_> {
         self.above("pdf.ocr_timeout_secs", cfg.pdf.ocr_timeout_secs as f64, 0.0);
     }
 
+    fn entities(&mut self, cfg: &Config) {
+        self.errors.extend(entity_switch_conflicts(cfg));
+    }
+
     fn memory(&mut self, cfg: &Config) {
         let memory = &cfg.memory;
         self.at_least(
@@ -636,6 +665,7 @@ fn range_errors(cfg: &Config, unreadable: &[String]) -> Vec<FieldError> {
     ranges.embed(cfg);
     ranges.pdf(cfg);
     ranges.memory(cfg);
+    ranges.entities(cfg);
     ranges.backup(cfg);
     ranges.sources(cfg);
     ranges.ignore(cfg);

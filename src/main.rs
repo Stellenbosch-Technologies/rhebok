@@ -681,11 +681,10 @@ fn run_disconnect(ids: Vec<String>) -> Result<()> {
 
 pub fn build_indexer(cfg: &Config) -> Result<Indexer> {
     let store = Store::open(&Config::db_path(), cfg.embed.dimensions)?;
-    Ok(Indexer::new(
-        store,
-        rhebok::embed::for_config(&cfg.embed)?,
-        cfg.clone(),
-    ))
+    Ok(
+        Indexer::new(store, rhebok::embed::for_config(&cfg.embed)?, cfg.clone())
+            .writing_the_live_store(Config::db_path()),
+    )
 }
 
 /// `rhebok search` is ungated, so weights only reorder here and the global
@@ -768,7 +767,9 @@ pub fn build_retriever(cfg: &Config, profile: &Profile) -> Result<Retriever> {
     let memory = rhebok::memory::open_pack(cfg, &model_id);
     Ok(retriever
         .with_memory(memory, cfg.memory.clone())
-        .with_weights(cfg.weights.clone()))
+        .with_weights(cfg.weights.clone())
+        .with_entity_links(cfg.entities.follows_links())
+        .with_entity_matches(cfg.entities.matches_query()))
 }
 
 /// One summary line naming titles/filename stems shared by more than one

@@ -345,3 +345,550 @@ fn expand_footprint_probe() {
     );
     println!("expand peak growth: {grown}");
 }
+
+fn row_chunk(doc: usize, ord: usize) -> String {
+    format!("doc{doc:03}:{ord}")
+}
+
+fn row(doc: usize, ord: usize) -> u32 {
+    (doc * 2 + ord) as u32
+}
+
+fn entity_graph_source(
+    docs: usize,
+    links: &[(usize, usize)],
+    mentions: &[(usize, usize, &str)],
+) -> (Vec<String>, rhebok::pack::graph::Source) {
+    let ids: Vec<String> = (0..docs)
+        .flat_map(|d| [row_chunk(d, 0), row_chunk(d, 1)])
+        .collect();
+    let documents: Vec<String> = (0..docs).map(|d| format!("doc{d:03}")).collect();
+    let source = rhebok::pack::graph::Source {
+        chunks: (0..docs)
+            .flat_map(|d| (0..2).map(move |o| (row_chunk(d, o), format!("doc{d:03}"), o as i64)))
+            .collect(),
+        documents: documents.clone(),
+        next_chunk: (0..docs)
+            .map(|d| (row_chunk(d, 0), row_chunk(d, 1)))
+            .collect(),
+        links: links
+            .iter()
+            .map(|(from, to)| {
+                (
+                    format!("doc{from:03}"),
+                    format!("doc{to:03}"),
+                    "wikilink".to_string(),
+                )
+            })
+            .collect(),
+        mentions: mentions
+            .iter()
+            .map(|(d, o, name)| (row_chunk(*d, *o), name.to_string(), "person".to_string()))
+            .collect(),
+        eligible_documents: documents,
+    };
+    (ids, source)
+}
+
+fn entity_graph(
+    docs: usize,
+    links: &[(usize, usize)],
+    mentions: &[(usize, usize, &str)],
+) -> (tempfile::TempDir, rhebok::pack::graph::Reader) {
+    let dir = tempfile::tempdir().unwrap();
+    let (ids, source) = entity_graph_source(docs, links, mentions);
+    rhebok::pack::graph::write(dir.path(), &ids, &source).unwrap();
+    let reader = rhebok::pack::graph::Reader::open(dir.path(), ids.len())
+        .unwrap()
+        .unwrap();
+    (dir, reader)
+}
+
+#[test]
+fn the_rarer_entity_is_followed_first() {
+    let (_dir, graph) = entity_graph(
+        40,
+        &[],
+        &[
+            (0, 0, "Aaron Common"),
+            (1, 0, "Aaron Common"),
+            (1, 1, "Aaron Common"),
+            (0, 0, "Zed Rare"),
+            (2, 0, "Zed Rare"),
+        ],
+    );
+    assert_eq!(
+        graph.expand(&[row(0, 0)], 1, 3, true).unwrap(),
+        vec![row(0, 1), row(2, 0), row(1, 0)],
+        "Zed Rare has 2 rows and Aaron Common 3, so Zed Rare's row comes first \
+         although Aaron Common has the lower ordinal and both span 2 documents"
+    );
+
+    let (_tied, tied) = entity_graph(
+        40,
+        &[],
+        &[
+            (0, 0, "Bob Tie"),
+            (4, 0, "Bob Tie"),
+            (0, 0, "Yan Tie"),
+            (3, 0, "Yan Tie"),
+        ],
+    );
+    assert_eq!(
+        tied.expand(&[row(0, 0)], 1, 3, true).unwrap(),
+        vec![row(0, 1), row(4, 0), row(3, 0)],
+        "equal row counts fall back to the entity ordinal, not the row number"
+    );
+}
+
+#[test]
+fn the_cap_holds_across_three_arms() {
+    let (_dir, graph) = entity_graph(
+        100,
+        &[(0, 5), (0, 6), (0, 7)],
+        &[
+            (0, 0, "Graham Kendall"),
+            (10, 0, "Graham Kendall"),
+            (11, 0, "Graham Kendall"),
+            (12, 1, "Graham Kendall"),
+        ],
+    );
+    let every_arm = [
+        row(0, 1),
+        row(5, 0),
+        row(10, 0),
+        row(6, 0),
+        row(11, 0),
+        row(7, 0),
+        row(12, 1),
+    ];
+    for max in 0..=10 {
+        let got = graph.expand(&[row(0, 0)], 1, max, true).unwrap();
+        assert_eq!(
+            got,
+            every_arm[..max.min(every_arm.len())],
+            "adjacent, linked and entity rows take turns, and {max} caps all three together"
+        );
+    }
+}
+
+#[test]
+fn a_rare_entity_row_the_linked_arm_will_not_offer_still_comes_back() {
+    let links = [(0, 5), (0, 6), (0, 7), (0, 8)];
+    let (_past, past_the_cap) =
+        entity_graph(40, &links, &[(0, 0, "Rare Person"), (8, 0, "Rare Person")]);
+    assert_eq!(
+        past_the_cap.expand(&[row(0, 0)], 1, 3, true).unwrap(),
+        vec![row(0, 1), row(5, 0), row(8, 0)],
+        "doc 8 is the linked arm's fourth row, past a cap of 3, so only the entity arm can \
+         offer it"
+    );
+
+    let (_inside, inside_the_cap) =
+        entity_graph(40, &links, &[(0, 0, "Rare Person"), (7, 0, "Rare Person")]);
+    assert_eq!(
+        inside_the_cap.expand(&[row(0, 0)], 1, 3, true).unwrap(),
+        vec![row(0, 1), row(5, 0), row(7, 0)],
+        "doc 7 is the linked arm's third row, inside a cap of 3 but never reached by its \
+         turns, so the entity arm must still offer it"
+    );
+}
+
+#[test]
+fn the_entity_arm_is_one_hop_whatever_hops_is() {
+    let (_dir, graph) = entity_graph(
+        40,
+        &[],
+        &[
+            (0, 0, "Ada One"),
+            (1, 0, "Ada One"),
+            (1, 0, "Bea Two"),
+            (2, 0, "Bea Two"),
+        ],
+    );
+    for hops in [1u8, 2, 3] {
+        let got = graph.expand(&[row(0, 0)], hops, 12, true).unwrap();
+        assert!(
+            got.contains(&row(1, 0)),
+            "the seed's own entity must be followed at hops {hops}: {got:?}"
+        );
+        assert!(
+            !got.contains(&row(2, 0)),
+            "doc 2 shares an entity only with a row the entity arm reached, so reaching it \
+             walks entities transitively at hops {hops}: {got:?}"
+        );
+    }
+}
+
+struct EntityCorpus {
+    _dir: tempfile::TempDir,
+    idx: rhebok::index::Indexer,
+    pack_dir: tempfile::TempDir,
+    a: Document,
+    b: Document,
+}
+
+fn first_chunk_of(store: &rhebok::store::Store, doc: &Document) -> String {
+    store
+        .all_rows_for_pack()
+        .unwrap()
+        .into_iter()
+        .map(|(r, _)| r)
+        .find(|r| r.doc_id == doc.id)
+        .map(|r| r.chunk_id)
+        .unwrap()
+}
+
+fn entity_corpus() -> EntityCorpus {
+    let (dir, idx, _calls) = common::setup();
+    let mut docs: Vec<Document> = (0..40)
+        .map(|i| {
+            Document::new(
+                SourceType::Markdown,
+                &format!("file:///notes/n{i}.md"),
+                &format!("n{i}"),
+                &format!("plain lowercase filler about topic {i} with nothing named in it"),
+            )
+        })
+        .collect();
+    let mut long_body = String::from("# Long\n\n");
+    for i in 0..6 {
+        long_body.push_str(&format!(
+            "## S{i}\n\n{}\n\n",
+            "filler words here. ".repeat(90)
+        ));
+    }
+    let long = Document::new(SourceType::Markdown, "file:///long.md", "Long", &long_body);
+    let a = Document::new(
+        SourceType::Markdown,
+        "file:///a.md",
+        "a",
+        "Graham Kendall reviewed the pooling design.",
+    );
+    let b = Document::new(
+        SourceType::Markdown,
+        "file:///b.md",
+        "b",
+        "Graham Kendall signed off the rollout.",
+    );
+    docs.extend([long.clone(), a.clone(), b.clone()]);
+    idx.index_documents(&docs).unwrap();
+    let store = idx.store();
+    store
+        .link_documents(&docs[0].id, &long.id, "wikilink")
+        .unwrap();
+    for doc in [&a, &b] {
+        store
+            .mention_entity(&first_chunk_of(store, doc), "Graham Kendall", "person")
+            .unwrap();
+    }
+    let long_chunk = store
+        .all_rows_for_pack()
+        .unwrap()
+        .into_iter()
+        .map(|(r, _)| r)
+        .find(|r| r.doc_id == long.id && r.chunk_id != Chunk::id(&long.id, 0))
+        .unwrap()
+        .chunk_id;
+    for chunk in [first_chunk_of(store, &docs[3]), long_chunk] {
+        store.mention_entity(&chunk, "Acme-42", "id").unwrap();
+    }
+
+    let pack_dir = tempfile::tempdir().unwrap();
+    let rows = store.all_rows_for_pack().unwrap();
+    let ids: Vec<String> = rows.iter().map(|(r, _)| r.chunk_id.clone()).collect();
+    rhebok::pack::Pack::build(
+        pack_dir.path(),
+        "fake@4",
+        4,
+        rows,
+        &Default::default(),
+        &Default::default(),
+    )
+    .unwrap();
+    rhebok::pack::graph::write(pack_dir.path(), &ids, &store.graph_for_pack().unwrap()).unwrap();
+    EntityCorpus {
+        _dir: dir,
+        idx,
+        pack_dir,
+        a,
+        b,
+    }
+}
+
+fn pack_ids(
+    pack: &rhebok::pack::Pack,
+    seeds: &[String],
+    hops: u8,
+    max: usize,
+    follow: bool,
+) -> Vec<String> {
+    pack.expand(seeds, hops, max, follow)
+        .unwrap()
+        .into_iter()
+        .map(|r| r.chunk_id)
+        .collect()
+}
+
+#[test]
+fn following_an_entity_reaches_a_chunk_in_another_document() {
+    let c = entity_corpus();
+    let pack = rhebok::pack::Pack::open(c.pack_dir.path(), "fake@4", 4).unwrap();
+    let seed = first_chunk_of(c.idx.store(), &c.a);
+    let target = first_chunk_of(c.idx.store(), &c.b);
+
+    let followed = pack_ids(&pack, std::slice::from_ref(&seed), 1, 5, true);
+    assert!(
+        followed.contains(&target),
+        "a.md and b.md share only Graham Kendall, no wikilink; following it must reach b.md: \
+         {followed:?}"
+    );
+    let unfollowed = pack_ids(&pack, std::slice::from_ref(&seed), 1, 5, false);
+    assert!(
+        !unfollowed.contains(&target),
+        "with the switch off nothing reaches b.md: {unfollowed:?}"
+    );
+}
+
+#[test]
+fn link_off_expands_exactly_as_before() {
+    let c = entity_corpus();
+    let pack = rhebok::pack::Pack::open(c.pack_dir.path(), "fake@4", 4).unwrap();
+    let store = c.idx.store();
+    let chunks: Vec<String> = store
+        .all_rows_for_pack()
+        .unwrap()
+        .into_iter()
+        .map(|(r, _)| r.chunk_id)
+        .collect();
+    let mut seed_sets: Vec<Vec<String>> = chunks.iter().map(|id| vec![id.clone()]).collect();
+    for (i, a) in chunks.iter().enumerate() {
+        seed_sets.push(vec![
+            a.clone(),
+            chunks[(i * 7 + 3) % chunks.len()].clone(),
+            chunks[(i * 11 + 5) % chunks.len()].clone(),
+        ]);
+    }
+
+    let mut entity_differs = 0;
+    for seeds in &seed_sets {
+        for (hops, max) in [(1u8, 5usize), (1, 8), (2, 12), (2, 2), (1, 1)] {
+            let two_arm: Vec<String> = store
+                .expand(seeds, hops, max)
+                .unwrap()
+                .into_iter()
+                .map(|h| h.chunk_id)
+                .collect();
+            assert_eq!(
+                pack_ids(&pack, seeds, hops, max, false),
+                two_arm,
+                "seeds {seeds:?}, hops {hops}, up to {max}"
+            );
+            entity_differs += usize::from(pack_ids(&pack, seeds, hops, max, true) != two_arm);
+        }
+    }
+    assert!(
+        entity_differs > 0,
+        "the fixture must carry entities that change expansion when followed"
+    );
+}
+
+struct FixedQuery;
+
+impl rhebok::embed::Embedder for FixedQuery {
+    fn embed_documents(&self, texts: &[String]) -> anyhow::Result<Vec<Vec<f32>>> {
+        Ok(texts.iter().map(|_| vec![1.0, 0.0, 0.0, 0.0]).collect())
+    }
+    fn embed_query(&self, _text: &str) -> anyhow::Result<Vec<f32>> {
+        Ok(vec![1.0, 0.0, 0.0, 0.0])
+    }
+    fn warm(&self) -> anyhow::Result<()> {
+        Ok(())
+    }
+    fn model_id(&self) -> String {
+        "fake@4".into()
+    }
+    fn dimensions(&self) -> usize {
+        4
+    }
+}
+
+fn ranking_record(chunk_id: &str) -> rhebok::pack::records::Record {
+    let (doc, _) = chunk_id.split_once(':').unwrap();
+    rhebok::pack::records::Record {
+        chunk_id: chunk_id.to_string(),
+        doc_id: doc.to_string(),
+        text: format!("record body {chunk_id}"),
+        heading_path: String::new(),
+        uri: format!("file:///{doc}.md"),
+        title: doc.to_string(),
+        page_no: None,
+        source_type: "markdown".into(),
+        inbound: 0,
+        lifecycle: Default::default(),
+        last_used: None,
+        memory: None,
+    }
+}
+
+fn unit(v: [f32; 4]) -> Vec<f32> {
+    let n = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    v.iter().map(|x| x / n).collect()
+}
+
+const SEED_DOC: usize = 0;
+const HIGH_DOC: usize = 5;
+const LINKED_DOC: usize = 59;
+
+fn ranking_pack(dir: &std::path::Path) {
+    let (ids, source) = entity_graph_source(
+        60,
+        &[],
+        &[
+            (SEED_DOC, 0, "Graham Kendall"),
+            (LINKED_DOC, 0, "Graham Kendall"),
+        ],
+    );
+    let rows: Vec<(rhebok::pack::records::Record, Vec<f32>)> = ids
+        .iter()
+        .enumerate()
+        .map(|(i, id)| {
+            let vector = if *id == row_chunk(SEED_DOC, 0) {
+                unit([1.0, 0.0, 0.0, 0.0])
+            } else if *id == row_chunk(HIGH_DOC, 0) {
+                unit([0.95, 0.312, 0.0, 0.0])
+            } else if *id == row_chunk(LINKED_DOC, 0) {
+                unit([-0.6, 0.0, 0.8, 0.0])
+            } else {
+                let c = 0.8 - i as f32 * 0.005;
+                unit([c, (1.0 - c * c).sqrt(), 0.0, 0.0])
+            };
+            (ranking_record(id), vector)
+        })
+        .collect();
+    rhebok::pack::Pack::build(
+        dir,
+        "fake@4",
+        4,
+        rows,
+        &Default::default(),
+        &Default::default(),
+    )
+    .unwrap();
+    rhebok::pack::graph::write(dir, &ids, &source).unwrap();
+}
+
+#[test]
+fn an_entity_linked_hit_is_ranked_by_relevance_like_any_graph_hit() {
+    let dir = tempfile::tempdir().unwrap();
+    ranking_pack(dir.path());
+    let pack = std::sync::Arc::new(rhebok::pack::Pack::open(dir.path(), "fake@4", 4).unwrap());
+    let profile = rhebok::config::Profile::tier(4);
+    let linked = row_chunk(LINKED_DOC, 0);
+    let high = row_chunk(HIGH_DOC, 0);
+
+    let search = |follow: bool| {
+        rhebok::retrieve::Retriever::packed(pack.clone(), Box::new(FixedQuery), String::new())
+            .with_entity_links(follow)
+            .search_explained("pooling rollout", &profile, 0.0, 1_000_000)
+            .unwrap()
+    };
+    let graph_hits = |e: &rhebok::retrieve::Explain| -> Vec<String> {
+        e.stages
+            .iter()
+            .find(|s| s.name == "graph")
+            .expect("tier 4 runs the graph stage")
+            .hits
+            .iter()
+            .map(|h| h.chunk_id.clone())
+            .collect()
+    };
+
+    let off = search(false);
+    assert!(
+        !graph_hits(&off).contains(&linked) && !off.fused.iter().any(|h| h.chunk_id == linked),
+        "the linked chunk has the lowest cosine in the pack, so without the entity arm \
+         nothing reaches it"
+    );
+
+    let on = search(true);
+    assert!(
+        graph_hits(&on).contains(&linked),
+        "the entity arm must reach the linked chunk: {:?}",
+        graph_hits(&on)
+    );
+    let pool = &on
+        .stages
+        .iter()
+        .find(|s| s.name == "fused")
+        .expect("tier 4 records the weighted pool")
+        .hits;
+    let position = |id: &str| pool.iter().position(|h| h.chunk_id == id);
+    let linked_at = position(&linked).expect("the linked chunk enters the pool");
+    let high_at = position(&high).expect("the high-cosine chunk enters the pool");
+    assert!(
+        high_at < linked_at,
+        "a graph hit with a low cosine must not outrank a high-cosine hit: {:?}",
+        pool.iter()
+            .map(|h| (&h.chunk_id, h.relevance))
+            .collect::<Vec<_>>()
+    );
+    let relevance = pool[linked_at].relevance;
+    assert!(
+        (relevance - 0.2).abs() < 0.01,
+        "the linked chunk carries its measured relevance, (1 + -0.6) / 2, not a graph score: \
+         {relevance}"
+    );
+    let shown = |id: &str| on.fused.iter().position(|h| h.chunk_id == id);
+    let high_shown = shown(&high).expect("the high-cosine chunk is in the results");
+    assert!(
+        shown(&linked).is_none_or(|at| at > high_shown),
+        "the linked chunk must not be shown above the high-cosine chunk"
+    );
+}
+
+#[test]
+fn entity_links_are_followed_only_when_entities_and_link_are_both_on() {
+    let dir = tempfile::tempdir().unwrap();
+    ranking_pack(dir.path());
+    let pack = std::sync::Arc::new(rhebok::pack::Pack::open(dir.path(), "fake@4", 4).unwrap());
+    let profile = rhebok::config::Profile::tier(4);
+    let linked = row_chunk(LINKED_DOC, 0);
+
+    let reaches_linked = |enabled: bool, link: bool| {
+        let mut cfg = rhebok::config::Config::default();
+        cfg.entities.enabled = enabled;
+        cfg.entities.link = link;
+        let retriever = rhebok::retrieve_from_opened(
+            &cfg,
+            rhebok::config::Surface::Hook,
+            &profile,
+            Box::new(FixedQuery),
+            Some(pack.clone()),
+            Ok(None),
+        )
+        .unwrap();
+        assert!(retriever.store().is_none());
+        retriever
+            .search_explained("pooling rollout", &profile, 0.0, 1_000_000)
+            .unwrap()
+            .stages
+            .iter()
+            .find(|s| s.name == "graph")
+            .expect("tier 4 runs the graph stage")
+            .hits
+            .iter()
+            .any(|h| h.chunk_id == linked)
+    };
+
+    assert!(
+        reaches_linked(true, true),
+        "entities and link on follow the entity"
+    );
+    assert!(!reaches_linked(true, false), "link off follows nothing");
+    assert!(
+        !reaches_linked(false, true),
+        "link without entities is a warning in config check and does nothing"
+    );
+    assert!(!reaches_linked(false, false));
+}

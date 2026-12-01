@@ -23,6 +23,7 @@ pub struct StatusReport {
     pub memories_unavailable: Option<String>,
     pub usage: Option<Usage>,
     pub usage_unavailable: Option<String>,
+    pub entities: Entities,
     pub model: Option<String>,
     pub configured_model: String,
     pub embed: Embed,
@@ -91,6 +92,198 @@ impl serde::Serialize for IndexRun {
         fields.serialize_field("indexing", &self.in_progress())?;
         fields.serialize_field("indexing_progress", &self.progress())?;
         fields.end()
+    }
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct Entities {
+    pub enabled: bool,
+    pub link: bool,
+    pub matching: bool,
+    pub configured: String,
+    pub recorded: Option<String>,
+    pub graph: EntityGraph,
+    pub names: EntityNames,
+    pub eligible_documents: Option<i64>,
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum EntityNames {
+    NotRead,
+    Missing,
+    Refused { reason: String },
+    Usable { entities: usize },
+}
+
+impl EntityNames {
+    pub fn read(db: &Path) -> EntityNames {
+        let Ok(manifest) = crate::pack::manifest::Manifest::read(db) else {
+            return EntityNames::NotRead;
+        };
+        let graph = match crate::pack::graph::Reader::open(db, manifest.rows) {
+            Ok(Some(graph)) if graph.has_entity_arm() => graph,
+            _ => return EntityNames::NotRead,
+        };
+        match crate::pack::read_entities(db, manifest.rows, &graph) {
+            Ok(Some(names)) => EntityNames::Usable {
+                entities: names.len(),
+            },
+            Ok(None) => EntityNames::Missing,
+            Err(reason) => EntityNames::Refused { reason },
+        }
+    }
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum EntityGraph {
+    NoPack,
+    NoGraph,
+    NoEntityArm,
+    Unreadable {
+        error: String,
+    },
+    Built {
+        linkable: usize,
+        chunks_with_entity: usize,
+    },
+}
+
+impl EntityGraph {
+    fn read(db: &Path) -> EntityGraph {
+        let manifest = match crate::pack::manifest::Manifest::read(db) {
+            Ok(m) => m,
+            Err(_) if !db.join(crate::pack::manifest::MANIFEST_FILE).exists() => {
+                return EntityGraph::NoPack
+            }
+            Err(e) => {
+                return EntityGraph::Unreadable {
+                    error: format!("{e:#}"),
+                }
+            }
+        };
+        EntityGraph::of(crate::pack::graph::Reader::open(db, manifest.rows))
+    }
+
+    fn of(opened: anyhow::Result<Option<crate::pack::graph::Reader>>) -> EntityGraph {
+        match opened {
+            Ok(None) => EntityGraph::NoGraph,
+            Ok(Some(graph)) if !graph.has_entity_arm() => EntityGraph::NoEntityArm,
+            Ok(Some(graph)) => match graph.rows_with_entity() {
+                Ok(chunks_with_entity) => EntityGraph::Built {
+                    linkable: graph.entity_count(),
+                    chunks_with_entity,
+                },
+                Err(e) => EntityGraph::Unreadable {
+                    error: format!("{e:#}"),
+                },
+            },
+            Err(e) => EntityGraph::Unreadable {
+                error: format!("{e:#}"),
+            },
+        }
+    }
+}
+
+impl Entities {
+    fn gather(cfg: &Config, db: &Path, eligible_documents: Option<i64>) -> Entities {
+        let configured = crate::entities::Extractor::from_config(cfg).configured_id();
+        if !cfg.entities.enabled {
+            return Entities {
+                enabled: false,
+                link: cfg.entities.link,
+                matching: cfg.entities.match_query,
+                configured,
+                recorded: None,
+                graph: EntityGraph::NoPack,
+                names: EntityNames::NotRead,
+                eligible_documents: None,
+            };
+        }
+        let stamp = crate::index::load_extraction_stamp(db);
+        Entities {
+            enabled: true,
+            link: cfg.entities.link,
+            matching: cfg.entities.match_query,
+            configured,
+            recorded: stamp.as_ref().map(|s| s.extractor.clone()),
+            graph: EntityGraph::read(db),
+            names: if cfg.entities.match_query {
+                EntityNames::read(db)
+            } else {
+                EntityNames::NotRead
+            },
+            eligible_documents,
+        }
+    }
+
+    fn lines(&self) -> Vec<String> {
+        if !self.enabled {
+            return vec!["entities:   off".to_string()];
+        }
+        let extractor = self.recorded.as_deref().unwrap_or(&self.configured);
+        let counts = match &self.graph {
+            EntityGraph::Built {
+                linkable,
+                chunks_with_entity,
+            } => format!("{linkable} linkable, {chunks_with_entity} chunks with a linkable entity"),
+            EntityGraph::NoPack => "no index published yet".to_string(),
+            EntityGraph::NoGraph | EntityGraph::NoEntityArm => {
+                "no entity links in the pack".to_string()
+            }
+            EntityGraph::Unreadable { error } => format!("pack.graph unreadable ({error})"),
+        };
+        let mut lines = vec![format!("entities:   {extractor}, {counts}")];
+        let indent = "            ";
+        match &self.recorded {
+            None => lines.push(format!(
+                "{indent}no extraction is recorded for this index; run `rhebok index`"
+            )),
+            Some(recorded) if *recorded != self.configured => lines.push(format!(
+                "{indent}the settings now say {}; the next `rhebok index` re-extracts without re-embedding",
+                self.configured
+            )),
+            Some(_) => {}
+        }
+        if self.link {
+            match self.graph {
+                EntityGraph::NoGraph | EntityGraph::NoEntityArm => lines.push(format!(
+                    "{indent}link is on but pack.graph has no entity arm, so graph expansion \
+                     does not follow entities; run `rhebok index --compact`"
+                )),
+                _ => {}
+            }
+        }
+        if self.matching {
+            match &self.names {
+                EntityNames::Usable { entities } => lines.push(format!(
+                    "{indent}match is on: {entities} entities can be recognised in a question"
+                )),
+                EntityNames::Missing => lines.push(format!(
+                    "{indent}match is on but the pack has no pack.entities, so no entity is \
+                     matched; run `rhebok index --compact`"
+                )),
+                EntityNames::Refused { reason } => lines.push(format!(
+                    "{indent}match is on but pack.entities is refused, so no entity is \
+                     matched: {reason}"
+                )),
+                EntityNames::NotRead if matches!(self.graph, EntityGraph::NoPack) => {}
+                EntityNames::NotRead => lines.push(format!(
+                    "{indent}match is on but the pack has no entity links, so no entity is \
+                     matched; run `rhebok index --compact`"
+                )),
+            }
+        } else {
+            lines.push(format!("{indent}match is off"));
+        }
+        let minimum = crate::pack::graph::LINK_MIN_ELIGIBLE as i64;
+        if let Some(eligible) = self.eligible_documents.filter(|n| *n < minimum) {
+            lines.push(format!(
+                "{indent}{eligible} eligible documents, and linking needs {minimum}: nothing can be linkable yet"
+            ));
+        }
+        lines
     }
 }
 
@@ -165,6 +358,11 @@ pub fn gather(cfg: &Config) -> StatusReport {
             })
         }
     };
+    let eligible_documents = opened
+        .as_ref()
+        .ok()
+        .filter(|_| cfg.entities.enabled)
+        .and_then(|s| s.count_eligible_documents().ok());
     let snap = opened
         .map(|s| s.status_snapshot())
         .unwrap_or(crate::store::StatusSnapshot {
@@ -266,6 +464,7 @@ pub fn gather(cfg: &Config) -> StatusReport {
         memories_unavailable,
         usage,
         usage_unavailable,
+        entities: Entities::gather(cfg, &db, eligible_documents),
         model: snap.model,
         configured_model: cfg.embed.model.clone(),
         embed,
@@ -528,6 +727,9 @@ impl StatusReport {
             )?,
             (None, None) => {}
         }
+        for line in self.entities.lines() {
+            writeln!(out, "{line}")?;
+        }
         writeln!(
             out,
             "model:      {} (configured: {})",
@@ -653,7 +855,134 @@ impl StatusReport {
 
 #[cfg(test)]
 mod tests {
-    use super::read_progress;
+    use super::{read_progress, Entities, EntityGraph, EntityNames};
+    use crate::config::Config;
+    use crate::pack::graph::{self, Source};
+
+    fn built_graph(dir: &std::path::Path) -> EntityGraph {
+        let mut ids = Vec::new();
+        let mut chunks = Vec::new();
+        for d in 0..42 {
+            let id = format!("doc{d:02}:0");
+            ids.push(id.clone());
+            chunks.push((id, format!("doc{d:02}"), 0));
+        }
+        let documents: Vec<String> = chunks.iter().map(|(_, doc, _)| doc.clone()).collect();
+        let mentions = ["doc00:0", "doc01:0"]
+            .map(|id| {
+                (
+                    id.to_string(),
+                    "Grace Hopper".to_string(),
+                    "person".to_string(),
+                )
+            })
+            .to_vec();
+        let source = Source {
+            chunks,
+            documents: documents.clone(),
+            eligible_documents: documents,
+            mentions,
+            ..Default::default()
+        };
+        graph::write(dir, &ids, &source).unwrap();
+        EntityGraph::of(graph::Reader::open(dir, ids.len()))
+    }
+
+    fn enabled(graph: EntityGraph) -> Entities {
+        Entities {
+            enabled: true,
+            link: false,
+            matching: false,
+            configured: "patterns/1".to_string(),
+            recorded: Some("patterns/1".to_string()),
+            graph,
+            names: EntityNames::NotRead,
+            eligible_documents: Some(500),
+        }
+    }
+
+    #[test]
+    fn status_reports_entities() {
+        let dir = tempfile::tempdir().unwrap();
+        let off = Entities::gather(&Config::default(), &dir.path().join("db"), Some(500));
+        assert_eq!(off.lines(), vec!["entities:   off"]);
+
+        let db = dir.path().join("db");
+        std::fs::write(
+            crate::index::extraction_stamp_path(&db),
+            r#"{"extractor":"patterns/1"}"#,
+        )
+        .unwrap();
+        let mut cfg = Config::default();
+        cfg.entities.enabled = true;
+        let read = Entities::gather(&cfg, &db, Some(500));
+        assert_eq!(read.recorded.as_deref(), Some("patterns/1"));
+
+        let built = enabled(built_graph(dir.path()));
+        assert_eq!(
+            built.lines(),
+            vec![
+                "entities:   patterns/1, 1 linkable, 2 chunks with a linkable entity",
+                "            match is off"
+            ]
+        );
+
+        let mut matching = enabled(built_graph(dir.path()));
+        matching.matching = true;
+        matching.names = EntityNames::Usable { entities: 1 };
+        assert!(matching
+            .lines()
+            .join("\n")
+            .contains("match is on: 1 entities can be recognised"));
+        matching.names = EntityNames::Missing;
+        assert!(matching.lines().join("\n").contains("no pack.entities"));
+        assert!(matching
+            .lines()
+            .join("\n")
+            .contains("rhebok index --compact"));
+        matching.names = EntityNames::Refused {
+            reason: "different generations".to_string(),
+        };
+        assert!(matching
+            .lines()
+            .join("\n")
+            .contains("pack.entities is refused"));
+        matching.names = EntityNames::NotRead;
+        matching.graph = EntityGraph::NoEntityArm;
+        assert!(matching.lines().join("\n").contains("no entity links"));
+    }
+
+    #[test]
+    fn status_says_why_entities_are_not_linking() {
+        let mut v1 = enabled(EntityGraph::NoEntityArm);
+        v1.link = true;
+        assert!(v1.lines().join("\n").contains("rhebok index --compact"));
+
+        let mut quiet = enabled(EntityGraph::NoEntityArm);
+        quiet.link = false;
+        assert!(!quiet.lines().join("\n").contains("--compact"));
+
+        let mut small = enabled(EntityGraph::NoPack);
+        small.eligible_documents = Some(39);
+        assert!(small
+            .lines()
+            .join("\n")
+            .contains("nothing can be linkable yet"));
+        small.eligible_documents = Some(40);
+        assert!(!small
+            .lines()
+            .join("\n")
+            .contains("nothing can be linkable yet"));
+
+        let mut stale = enabled(EntityGraph::NoPack);
+        stale.recorded = None;
+        assert!(stale.lines().join("\n").contains("run `rhebok index`"));
+        stale.recorded = Some("patterns/0".to_string());
+        assert!(stale
+            .lines()
+            .join("\n")
+            .contains("re-extracts without re-embedding"));
+    }
 
     fn line(phase: &str) -> String {
         let dir = tempfile::tempdir().unwrap();

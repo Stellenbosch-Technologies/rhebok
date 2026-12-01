@@ -503,6 +503,8 @@ pub struct Config {
     #[serde(default)]
     pub memory: MemoryConfig,
     #[serde(default)]
+    pub entities: EntitiesConfig,
+    #[serde(default)]
     pub update: UpdateConfig,
     #[serde(default)]
     pub budget_ms: TierBudgets,
@@ -556,6 +558,26 @@ pub enum ModelDownloads {
     /// OCR degrades to text-layer extraction, which is what a machine with no
     /// model cache should do on a tool that promises to stay local.
     Offline,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EntitiesConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub link: bool,
+    #[serde(default, rename = "match")]
+    pub match_query: bool,
+}
+
+impl EntitiesConfig {
+    pub fn follows_links(&self) -> bool {
+        self.enabled && self.link
+    }
+
+    pub fn matches_query(&self) -> bool {
+        self.enabled && self.match_query
+    }
 }
 
 /// Scanned-PDF recognition.
@@ -1104,6 +1126,7 @@ impl Default for Config {
             weights: default_weights(),
             pdf: PdfConfig::default(),
             memory: MemoryConfig::default(),
+            entities: EntitiesConfig::default(),
             update: UpdateConfig::default(),
             budget_ms: TierBudgets::default(),
             backup: BackupConfig::default(),
@@ -1648,6 +1671,37 @@ mod tests {
                 1.0,
                 "{label}: investigating"
             );
+        }
+    }
+
+    #[test]
+    fn entities_ship_off() {
+        let empty: Config = toml::from_str("").unwrap();
+        for c in [Config::default(), empty] {
+            assert!(!c.entities.enabled);
+            assert!(!c.entities.link);
+            assert!(!c.entities.match_query);
+        }
+    }
+
+    #[test]
+    fn entities_parse_from_toml() {
+        let c: Config =
+            toml::from_str("[entities]\nenabled = true\nlink = true\nmatch = true\n").unwrap();
+        assert!(c.entities.enabled);
+        assert!(c.entities.link);
+        assert!(c.entities.match_query);
+    }
+
+    #[test]
+    fn config_check_flags_link_or_match_without_enabled() {
+        use crate::config::check::check;
+        for key in ["link", "match"] {
+            let text = format!("[entities]\nenabled = false\n{key} = true\n");
+            let path = format!("entities.{key}");
+            assert!(check(&text).iter().any(|e| e.path == path), "{key}");
+            let on = format!("[entities]\nenabled = true\n{key} = true\n");
+            assert!(!check(&on).iter().any(|e| e.path == path), "{key} enabled");
         }
     }
 

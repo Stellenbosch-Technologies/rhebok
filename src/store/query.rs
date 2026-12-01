@@ -1,4 +1,4 @@
-use super::{as_f32_vec, as_f64, as_i64, as_string, string_pairs, Store};
+use super::{as_f32_vec, as_f64, as_i64, as_string, first_i64, string_pairs, Store};
 use anyhow::Result;
 use std::collections::{HashMap, HashSet};
 
@@ -886,7 +886,8 @@ impl Store {
                     .cloned()
                     .collect()
             };
-            let chosen = interleave(&present(&adjacent), &present(&linked), max_neighbors);
+            let (adjacent, linked) = (present(&adjacent), present(&linked));
+            let chosen = interleave(&[&adjacent, &linked], max_neighbors);
             let wanted: Vec<String> = chosen
                 .iter()
                 .filter(|id| !fetched.contains_key(*id))
@@ -1231,12 +1232,78 @@ impl Store {
             .exec("MATCH (d:Document) RETURN d.id", vec![])?
             .filter_map(|row| row.first().and_then(as_string))
             .collect();
+        let eligible_documents = self.eligible_document_ids()?;
+        let mentions = self.linkable_mentions(&chunks, &eligible_documents)?;
         Ok(crate::pack::graph::Source {
             chunks,
             documents,
             next_chunk: self.all_next_chunk_edges()?,
             links: self.all_links_to_edges()?,
+            mentions,
+            eligible_documents,
         })
+    }
+
+    pub fn eligible_document_ids(&self) -> Result<Vec<String>> {
+        Ok(self
+            .exec(
+                "MATCH (d:Document) \
+                 WHERE d.source_type <> $transcript AND d.source_type <> $memory \
+                 RETURN d.id",
+                vec![
+                    (
+                        "transcript",
+                        Value::String(crate::model::SourceType::Transcript.as_str().to_string()),
+                    ),
+                    (
+                        "memory",
+                        Value::String(crate::model::SourceType::Memory.as_str().to_string()),
+                    ),
+                ],
+            )?
+            .filter_map(|row| row.first().and_then(as_string))
+            .collect())
+    }
+
+    pub fn count_eligible_documents(&self) -> Result<i64> {
+        Ok(first_i64(self.exec(
+            "MATCH (d:Document) \
+             WHERE d.source_type <> $transcript AND d.source_type <> $memory \
+             RETURN count(d)",
+            vec![
+                (
+                    "transcript",
+                    Value::String(crate::model::SourceType::Transcript.as_str().to_string()),
+                ),
+                (
+                    "memory",
+                    Value::String(crate::model::SourceType::Memory.as_str().to_string()),
+                ),
+            ],
+        )?)
+        .unwrap_or(0))
+    }
+
+    fn linkable_mentions(
+        &self,
+        chunks: &[(String, String, i64)],
+        eligible_documents: &[String],
+    ) -> Result<Vec<(String, String, String)>> {
+        let eligible: std::collections::HashSet<&str> =
+            eligible_documents.iter().map(String::as_str).collect();
+        let eligible_chunks: std::collections::HashSet<&str> = chunks
+            .iter()
+            .filter(|(_, doc, _)| eligible.contains(doc.as_str()))
+            .map(|(chunk, _, _)| chunk.as_str())
+            .collect();
+        Ok(self
+            .all_mentions_edges()?
+            .into_iter()
+            .filter(|(chunk, _, kind)| {
+                crate::entities::EXTRACTOR_KINDS.contains(&kind.as_str())
+                    && eligible_chunks.contains(chunk.as_str())
+            })
+            .collect())
     }
 
     /// `(from_doc_id, to_doc_id, kind)` for every `LINKS_TO` edge.
@@ -1260,6 +1327,32 @@ impl Store {
         let r = self.exec(
             "MATCH (c:Chunk)-[:MENTIONS]->(e:Entity) RETURN c.id, e.name, e.kind",
             vec![],
+        )?;
+        Ok(r.filter_map(|row| {
+            Some((
+                as_string(row.first()?)?,
+                as_string(row.get(1)?)?,
+                as_string(row.get(2)?)?,
+            ))
+        })
+        .collect())
+    }
+
+    pub fn chunk_texts_for_extraction(&self) -> Result<Vec<(String, String, String)>> {
+        let r = self.exec(
+            "MATCH (d:Document)-[:HAS_CHUNK]->(c:Chunk) \
+             WHERE d.source_type <> $transcript AND d.source_type <> $memory \
+             RETURN c.id, c.text, d.source_type",
+            vec![
+                (
+                    "transcript",
+                    Value::String(crate::model::SourceType::Transcript.as_str().to_string()),
+                ),
+                (
+                    "memory",
+                    Value::String(crate::model::SourceType::Memory.as_str().to_string()),
+                ),
+            ],
         )?;
         Ok(r.filter_map(|row| {
             Some((

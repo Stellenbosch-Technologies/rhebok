@@ -30,11 +30,11 @@ export type HitSummary = { chunk_id: string; doc_id: string; title: string; sour
 /// surface's token budget actually admits — what the prompt hook really
 /// sends. They are not the same list: see `Retriever::search_explained`.
 export type RareBoost = { chunk_id: string; unboosted: number; boosted: number; share: number };
-export type Explain = { stages: { name: string; hits: HitSummary[] }[]; fused: HitSummary[]; threshold: number; injected: string[]; degraded: boolean; elapsed_ms: number; error?: string; rare_terms?: [string, number][]; boosts?: RareBoost[] };
+export type Explain = { stages: { name: string; hits: HitSummary[] }[]; fused: HitSummary[]; threshold: number; injected: string[]; degraded: boolean; elapsed_ms: number; error?: string; rare_terms?: [string, number][]; boosts?: RareBoost[]; entities?: string[] };
 export type GraphNode = { id: string; title: string; source_type: string; chunks: number; inbound: number; memory_kind?: string; memory_id?: string; agent?: string };
 export const AGENT_NAME: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex" };
 export type GraphEdge = { from: string; to: string; kind: string };
-export type Graph = { nodes: GraphNode[]; entities: { id: string; name: string; kind: string }[]; tags: string[]; edges: GraphEdge[] };
+export type Graph = { nodes: GraphNode[]; entities: { id: string; name: string; kind: string; docs: number }[]; entities_total: number; entities_shown: number; tags: string[]; edges: GraphEdge[] };
 export type MemoryFacts = { kind: string; created: number; project?: string | null; origin: string; confidence: number; session?: string | null };
 export type Memory = { id: string; uri: string; doc_id: string; title: string; text: string; facts: MemoryFacts; project_name?: string | null };
 export type Memories = { memories: Memory[]; unavailable: string | null };
@@ -102,7 +102,7 @@ async function j<T>(path: string, attempts: number = 0): Promise<T> {
 }
 export const getStats = () => j<Stats>("/api/stats");
 export const getProgress = () => j<Progress>("/api/progress");
-export const getGraph = () => j<Graph>("/api/graph");
+export const getGraph = (minDocs?: number) => j<Graph>(`/api/graph${minDocs != null ? `?min_docs=${minDocs}` : ""}`);
 export const search = (q: string, tier?: number) =>
   j<Explain>(`/api/search?q=${encodeURIComponent(q)}${tier != null ? `&tier=${tier}` : ""}`);
 export const getDocument = (id: string) =>

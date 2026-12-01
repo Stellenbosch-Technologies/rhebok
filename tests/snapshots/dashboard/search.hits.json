@@ -4,6 +4,7 @@
     "boosts": [],
     "degraded": false,
     "elapsed_ms": "<n>",
+    "entities": [],
     "fused": [
       {
         "chunk_id": "8374a6197b806e58c5dce92aac456d06:0",

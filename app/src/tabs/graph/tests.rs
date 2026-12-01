@@ -9,12 +9,13 @@ use gpui_kit::{
     TestAppContext, WindowBounds, WindowHandle, WindowOptions,
 };
 use rhebok::dashboard::core::document::Document;
+use rhebok::dashboard::core::graph::EntityNode;
 use rhebok::dashboard::core::graph::{Graph, Node};
 use rhebok::dashboard::core::memories::{Memories as MemoryList, MemoryReach, MemoryView};
 use rhebok::dashboard::core::stats::{Stats, Tiers};
 use rhebok::dashboard::core::DashboardError;
 use rhebok::memory::{Memory, MemoryFacts, MemoryKind, Origin};
-use rhebok::store::query::{GraphEdge, GraphEntity};
+use rhebok::store::query::GraphEdge;
 
 use super::GraphTab;
 use crate::backend::{self, FixtureBackend};
@@ -78,10 +79,13 @@ fn small_graph() -> Graph {
             memory,
             node("project:/x", "/x", "project"),
         ],
-        entities: vec![GraphEntity {
+        entities_total: 1,
+        entities_shown: 1,
+        entities: vec![EntityNode {
             id: "e1".to_string(),
             name: "flour.md".to_string(),
             kind: "file".to_string(),
+            docs: 2,
         }],
         tags: vec!["bread".to_string()],
         edges: vec![
@@ -101,6 +105,8 @@ fn wide_graph(n: usize) -> Graph {
             .map(|i| node(&format!("n{i}"), &format!("Note number {i}"), "markdown"))
             .collect(),
         entities: Vec::new(),
+        entities_total: 0,
+        entities_shown: 0,
         tags: Vec::new(),
         edges: (1..n)
             .map(|i| edge(&format!("n{}", i / 2), &format!("n{i}"), "wikilink"))
@@ -601,10 +607,11 @@ fn the_tooltip_sits_on_chromes_helvetica_line() {
 #[gpui_kit::test]
 fn a_long_mention_chip_wraps_inside_the_panel(cx: &mut TestAppContext) {
     let mut graph = small_graph();
-    graph.entities.push(GraphEntity {
+    graph.entities.push(EntityNode {
         id: "e2".to_string(),
         name: "a mention whose name runs on well past the width of the node panel".to_string(),
         kind: "concept".to_string(),
+        docs: 2,
     });
     graph.edges.push(edge("a", "e2", "mentions"));
     let (window, _, view) = open(cx, fixture(graph));

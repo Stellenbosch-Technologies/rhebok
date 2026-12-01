@@ -1527,3 +1527,23 @@ fn an_outdated_memory_pack_is_republished_from_the_store_without_embedding() {
     assert!(all[0].text.contains("unless asked"));
     assert!(!rhebok::memory::republish_an_outdated_pack_at(&root, dims).unwrap());
 }
+
+#[test]
+fn a_memory_write_with_entities_on_leaves_the_memory_store_without_mentions_or_a_stamp() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("memory");
+    let mut cfg = cfg4();
+    cfg.entities.enabled = true;
+
+    remember_at(
+        &root,
+        &cfg,
+        fake(),
+        lesson("Graham Kendall owns the ABC-123 rollout."),
+    )
+    .unwrap();
+
+    let store = rhebok::store::Store::open_existing(&rhebok::memory::store_dir(&root), 4).unwrap();
+    assert_eq!(store.get_meta("entities_extractor").unwrap(), None);
+    assert_eq!(store.all_mentions_edges().unwrap(), vec![]);
+}

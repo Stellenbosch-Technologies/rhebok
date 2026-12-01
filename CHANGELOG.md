@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+### Entities
+
+- **rhebok can find the named things in your text, link the chunks that share
+  them, and recognise the ones a question names.** Three new switches under
+  `[entities]` (`enabled`, `link`, `match`) ship off. `enabled`
+  extracts people, organisations, places, IDs and similar at index time and
+  draws them on the dashboard graph. `link` makes graph expansion follow
+  shared entities, and `match` brings in the chunks that mention an entity
+  named in the question, using at most the four rarest.
+  An entity links chunks only when it is in at least 2 eligible documents and
+  at most 5% of them, so linking needs at least 40 eligible documents.
+  Transcripts and memories are left out. `rhebok status` reports the
+  extractor and the linkable entities.
+  With `rare_word = 0.0`, `match` adds candidates but cannot lift them. See
+  [Entities](docs/configuration.md#entities).
+- **Downgrading.** Every pack this version writes carries the new
+  `pack.graph` layout (`BRNGRPH2`), whether or not `[entities]` is on, and the
+  pack analyzer `porter+simple+default-stop/3`. A 0.2.x binary expects `/2`,
+  so it refuses the whole pack when it opens it, before it reads
+  `pack.graph`, and tells you to run `rhebok index --compact`. That
+  compaction, run with the older binary, rewrites the pack with the `/2`
+  analyzer and the old graph layout (`BRNGRPH1`), which this version still
+  reads, with no entity arm. Only a build of main made after the analyzer
+  moved to `/3` and before this version warns that `pack.graph` is not a
+  pack.graph file.
+
 ### Search
 
 - **A new setting, `rare_word`, lifts results that contain a query's rare

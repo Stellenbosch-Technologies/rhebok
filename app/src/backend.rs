@@ -102,7 +102,7 @@ impl Backend for CoreBackend {
     }
 
     fn graph(&self) -> Answer<Graph> {
-        core::graph::graph(&self.config())
+        core::graph::graph(&self.config(), core::graph::DEFAULT_MIN_DOCS)
     }
 
     fn document(&self, id: String) -> Answer<Document> {

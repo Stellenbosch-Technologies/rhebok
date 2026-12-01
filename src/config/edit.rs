@@ -223,6 +223,8 @@ pub fn new_errors(before: &[FieldError], after: Vec<FieldError>) -> Vec<FieldErr
         .collect()
 }
 
+const ENTITIES_ENABLED: &str = "entities.enabled";
+
 pub fn update(path: &Path, expected_etag: Option<&str>, patch: &Patch) -> Result<Outcome> {
     let current = read_document(path)?;
     let etag = etag_of(current.as_deref());
@@ -234,7 +236,17 @@ pub fn update(path: &Path, expected_etag: Option<&str>, patch: &Patch) -> Result
         Err(errors) => return Ok(Outcome::Invalid(errors)),
     };
     let before = current.as_deref().map(check).unwrap_or_default();
-    let introduced = new_errors(&before, check(&next));
+    let switches_enabled = patch.set.iter().any(|(key, _)| key == ENTITIES_ENABLED)
+        || patch.unset.iter().any(|key| key == ENTITIES_ENABLED);
+    let tolerated = if switches_enabled {
+        super::check::tolerated_conflicts(&next)
+    } else {
+        Vec::new()
+    };
+    let introduced: Vec<FieldError> = new_errors(&before, check(&next))
+        .into_iter()
+        .filter(|e| !tolerated.iter().any(|t| t.same_problem(e)))
+        .collect();
     if !introduced.is_empty() {
         return Ok(Outcome::Invalid(introduced));
     }

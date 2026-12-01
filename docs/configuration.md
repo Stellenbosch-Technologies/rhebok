@@ -433,6 +433,65 @@ in two is not. From 100 chunks up, the 1% rule alone decides. Rarity is counted 
 the main index only, so a word that occurs only in your memories or in a
 mounted pack is never rare.
 
+### Entities
+
+Entities are the named things in your text: people, organisations, places,
+IDs such as `ADR-0004`, acronyms, file paths, URL domains and `@handles`.
+rhebok can find them at index time, link the chunks that share one, and
+recognise the ones a question names. All three switches ship off:
+
+```toml
+[entities]
+enabled = false   # extract entities at index time; the dashboard graph draws them
+link    = false   # graph expansion also follows shared entities (tiers 2-4)
+match   = false   # an entity named in the question brings in the chunks that mention it
+```
+
+`enabled` alone extracts entities and shows them on the dashboard graph. It
+does not change what search returns. The first `rhebok index` after you turn
+it on has no extraction stamp, so it clears and re-extracts every prose chunk;
+it does not embed anything again. `link` and `match` do nothing without
+`enabled`, and `rhebok config check` says so. Turning `enabled` off stops
+search from using entities and the dashboard from drawing them at once; the
+stored mentions stay until the next full index.
+
+Session transcripts and memories are left out: they are not extracted, not
+linked, and not counted in the totals below. Transcripts are most of what the
+hook injects, and including them is not measured yet.
+
+An entity can link chunks only when it is in at least 2 eligible documents
+and in at most 5% of them. An entity in every document connects everything
+to everything, and an entity in one document connects nothing. Because of the
+5% limit, linking needs at least 40 eligible documents. An index with fewer
+cannot link anything, and `rhebok status` says so. The `link` switch makes
+graph expansion follow these entities from each seed result, rarest entity
+first, inside the same cap on neighbours that adjacent chunks and wikilinks
+share. Expanded chunks are candidates only: their order and the injection
+gate still come from relevance and the `rare_word` boost. On the author's
+index, `link` changed the candidate pools but did not change recall@5.
+
+`match` finds the linkable entities whose name occurs in the question as a
+whole phrase, longest first, and uses at most the four rarest of them (the
+fewest chunks each); the words of any other entity count as ordinary words.
+The chunks that mention them become candidates at
+every tier, tier 1 included. For the `rare_word` boost, an entity's term
+replaces the words it is made of. A replaced word is dropped from the rare
+terms wherever it occurs in the question, not only inside the entity's name.
+The entity's weight is `ln(rows / entity_rows)`. A chunk contains the entity
+term when it mentions the entity or contains every one of its words, and its
+share is never lower than the share its words alone would have given it (the
+`max` in `RareTerms::share_with`), so a chunk the extractor missed, or a word
+the entity replaced, still counts on its words. With
+`[weights] rare_word = 0.0`, `match` adds candidates but gives them no lift,
+because the lift is the rare-word boost. On the author's index, `match` raised
+recall@5 by about +0.005 to +0.010 at tiers 1-4 and cost +1 to +3 ms.
+
+`rhebok status` shows the extractor, how many entities are linkable and how
+many chunks have one. A pack written before entity links, or by an older
+binary, has no entity arm in its graph. `link` then changes nothing until
+`rhebok index --compact` rebuilds the graph from the database, with no
+embedding.
+
 ### Superseded decision records are demoted — ON by default
 
 If a note's frontmatter says `status: superseded`, its chunks are multiplied by

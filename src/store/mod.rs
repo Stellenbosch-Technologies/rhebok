@@ -148,11 +148,12 @@ impl Drop for Store {
 }
 
 /// What a re-index actually wrote, so callers can report it and tests can pin it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ChunkDelta {
     pub inserted: usize,
     pub deleted: usize,
     pub kept: usize,
+    pub inserted_ids: Vec<String>,
 }
 
 impl Store {
@@ -686,6 +687,7 @@ impl Store {
             }
             self.insert_chunks(doc_id, std::slice::from_ref(c), std::slice::from_ref(v))?;
             delta.inserted += 1;
+            delta.inserted_ids.push(c.id.clone());
         }
 
         // NEXT_CHUNK adjacency depends on neighbours that may not have
@@ -1025,6 +1027,31 @@ impl Store {
                 ("cid", Value::String(chunk_id.to_string())),
                 ("eid", Value::String(eid)),
             ],
+        )?;
+        Ok(())
+    }
+
+    pub fn clear_extracted_mentions(&self) -> Result<usize> {
+        let mut cleared = 0;
+        for kind in crate::entities::EXTRACTOR_KINDS {
+            let kind = Value::String(kind.to_string());
+            let edges = self.exec(
+                "MATCH (:Chunk)-[r:MENTIONS]->(e:Entity {kind: $kind}) RETURN count(r)",
+                vec![("kind", kind.clone())],
+            )?;
+            cleared += first_i64(edges).unwrap_or(0) as usize;
+            self.exec(
+                "MATCH (e:Entity {kind: $kind}) DETACH DELETE e",
+                vec![("kind", kind)],
+            )?;
+        }
+        Ok(cleared)
+    }
+
+    pub fn delete_meta(&self, k: &str) -> Result<()> {
+        self.exec(
+            "MATCH (m:IndexMeta {key: $k}) DELETE m",
+            vec![("k", Value::String(k.to_string()))],
         )?;
         Ok(())
     }

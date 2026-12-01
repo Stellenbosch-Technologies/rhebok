@@ -408,3 +408,36 @@ fn a_tier_budget_is_whole_milliseconds_under_a_tier_name_and_zero_is_allowed() {
     );
     assert!(check("[budget_ms]\nexhaustive = 0\nfast = 4000\n").is_empty());
 }
+
+#[test]
+fn entities_can_be_switched_off_while_match_is_on_and_check_still_reports_it() {
+    let t = tempfile::tempdir().unwrap();
+    let path = t.path().join("config.toml");
+    std::fs::write(&path, "[entities]\nenabled = true\nmatch = true\n").unwrap();
+    let outcome = edit::update(
+        &path,
+        None,
+        &set("entities.enabled", serde_json::json!(false)),
+    )
+    .unwrap();
+    assert!(matches!(outcome, Outcome::Written { .. }), "{outcome:?}");
+    let written = std::fs::read_to_string(&path).unwrap();
+    assert!(written.contains("enabled = false"), "{written}");
+    assert_eq!(
+        paths(&rhebok::config::check::check(&written)),
+        ["entities.match"]
+    );
+}
+
+#[test]
+fn turning_match_on_while_entities_are_off_is_still_refused() {
+    let t = tempfile::tempdir().unwrap();
+    let path = t.path().join("config.toml");
+    std::fs::write(&path, "[entities]\nenabled = false\n").unwrap();
+    let outcome =
+        edit::update(&path, None, &set("entities.match", serde_json::json!(true))).unwrap();
+    let Outcome::Invalid(errors) = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(paths(&errors), ["entities.match"]);
+}

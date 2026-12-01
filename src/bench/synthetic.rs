@@ -298,7 +298,9 @@ pub fn hook_retriever(
     Ok(
         Retriever::packed(pack, Box::new(embedder), cfg.embed.ollama_url.clone())
             .with_memory(Ok(None::<crate::pack::Pack>), cfg.memory.clone())
-            .with_weights(cfg.weights_for(Surface::Hook)),
+            .with_weights(cfg.weights_for(Surface::Hook))
+            .with_entity_links(cfg.entities.follows_links())
+            .with_entity_matches(cfg.entities.matches_query()),
     )
 }
 

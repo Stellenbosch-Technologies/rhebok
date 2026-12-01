@@ -12,6 +12,7 @@ const COLOR: Record<string, string> = {
 const NODE_REL_SIZE = 4;
 const LABEL_ZOOM = 1.5;
 const LABEL_CHARS = 32;
+const MIN_DOCS_CHOICES = [1, 2, 3, 5, 10];
 const NOT_DOCUMENTS = new Set(["memory", "project"]);
 
 const nodeValue = (n: any) => 4 + 2 * Math.sqrt(n.inbound ?? 0);
@@ -135,6 +136,8 @@ export default function GraphTab({
   const [graph, setGraph] = useState<Graph | null>(null);
   const [memories, setMemories] = useState<Memories | null>(null);
   const [showSessions, setShowSessions] = useState(false);
+  const [showEntities, setShowEntities] = useState(true);
+  const [minDocs, setMinDocs] = useState(2);
   const [selected, setSelected] = useState<GraphNode | null>(null);
   const selectedRef = useRef<GraphNode | null>(null);
   selectedRef.current = selected;
@@ -142,7 +145,9 @@ export default function GraphTab({
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     setErr(null);
-    getGraph().then(setGraph).catch((e) => setErr(describeError(e)));
+    getGraph(minDocs).then(setGraph).catch((e) => setErr(describeError(e)));
+  }, [attempt, reloads, minDocs]);
+  useEffect(() => {
     getMemories().then(setMemories).catch((e) => setMemories({ memories: [], unavailable: describeError(e) }));
   }, [attempt, reloads]);
 
@@ -204,7 +209,7 @@ export default function GraphTab({
     const ids = new Set(docs.map((n) => n.id));
     const nodes = [
       ...docs.map((n) => ({ ...n, kind: n.source_type })),
-      ...graph.entities.map((e) => ({ id: e.id, title: e.name, kind: "entity", chunks: 0, inbound: 0, source_type: "entity" })),
+      ...(showEntities ? graph.entities : []).map((e) => ({ id: e.id, title: e.name, entity_kind: e.kind, kind: "entity", chunks: 0, inbound: 0, source_type: "entity" })),
       ...graph.tags.map((t) => ({ id: `tag:${t}`, title: `#${t}`, kind: "tag", chunks: 0, inbound: 0, source_type: "tag" })),
     ];
     const nodeIds = new Set(nodes.map((n) => n.id));
@@ -213,7 +218,7 @@ export default function GraphTab({
       .filter((l) => nodeIds.has(l.source) && nodeIds.has(l.target));
     void ids;
     return { nodes, links };
-  }, [graph, showSessions]);
+  }, [graph, showSessions, showEntities]);
 
   const documentCount = graph ? graph.nodes.filter((n) => !NOT_DOCUMENTS.has(n.source_type)).length : 0;
   const hidden = graph ? graph.nodes.filter((n) => n.source_type === "transcript").length : 0;
@@ -282,12 +287,36 @@ export default function GraphTab({
           className="absolute z-10 top-3 left-3 text-xs text-viewport-muted bg-viewport-raised/90 border border-viewport-line rounded-md px-2.5 py-1.5">
           Sessions {showSessions ? "shown" : `(${hidden} hidden)`}
         </button>
+        <div className="absolute z-10 top-3 left-[150px] flex items-center gap-3 text-xs text-viewport-muted bg-viewport-raised/90 border border-viewport-line rounded-md px-2.5 py-1.5" data-testid="entity-controls">
+          <button data-testid="toggle-entities" onClick={() => setShowEntities(!showEntities)}>
+            {showEntities ? "Hide" : "Show"} entities ({graph?.entities.length ?? 0})
+          </button>
+          {showEntities && graph && graph.entities_total > graph.entities_shown && (
+            <span data-testid="entities-capped">showing {graph.entities_shown} of {graph.entities_total} entities</span>
+          )}
+          {showEntities && (
+            <label className="flex items-center gap-1.5">
+              in at least
+              <select
+                data-testid="min-docs"
+                value={minDocs}
+                onChange={(e) => setMinDocs(Number(e.target.value))}
+                className="bg-transparent border border-viewport-line rounded px-1 py-0.5"
+              >
+                {MIN_DOCS_CHOICES.map((n) => (
+                  <option key={n} value={n}>{n}</option>
+                ))}
+              </select>
+              documents
+            </label>
+          )}
+        </div>
         <ForceGraph2D
           width={size.width}
           height={size.height}
           graphData={data}
           backgroundColor="rgba(0,0,0,0)"
-          nodeLabel={(n: any) => n.title}
+          nodeLabel={(n: any) => (n.entity_kind ? `${n.title} (${n.entity_kind})` : n.title)}
           nodeRelSize={NODE_REL_SIZE}
           nodeVal={nodeValue}
           nodeColor={(n: any) => (n.memory_kind ? MEMORY_SHADE[n.memory_kind] ?? PALETTE.memory : COLOR[n.kind] ?? PALETTE.note)}
@@ -307,7 +336,7 @@ export default function GraphTab({
             ctx.textAlign = "center";
             ctx.textBaseline = "top";
             ctx.fillStyle = PALETTE.viewportText;
-            ctx.fillText(shortTitle(n.title ?? ""), n.x, n.y + r + 3 / globalScale);
+            ctx.fillText(shortTitle(n.entity_kind ? `${n.title} (${n.entity_kind})` : n.title ?? ""), n.x, n.y + r + 3 / globalScale);
           }}
           onNodeClick={(n: any) => setSelected(graph?.nodes.find((g) => g.id === n.id) ?? null)}
         />
