@@ -68,6 +68,15 @@ impl Manifest {
         std::fs::write(&p, json).with_context(|| format!("write {}", p.display()))
     }
 
+    pub fn was_written_by_an_older_pack_builder(dir: &Path) -> bool {
+        if !dir.join(MANIFEST_FILE).exists() {
+            return false;
+        }
+        Manifest::read(dir).map_or(true, |m| {
+            m.format != FORMAT || m.analyzer != analyze::ANALYZER
+        })
+    }
+
     pub fn read(dir: &Path) -> Result<Manifest> {
         let p = dir.join(MANIFEST_FILE);
         let s = std::fs::read_to_string(&p)

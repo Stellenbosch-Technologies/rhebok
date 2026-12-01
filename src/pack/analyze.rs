@@ -14,7 +14,7 @@ use std::sync::LazyLock;
 /// Stamped into the manifest. Any change to `STRIP`, the stopword list, or
 /// `stem` MUST bump this, because a pack built by one analyzer and queried by
 /// another returns wrong postings with no error.
-pub const ANALYZER: &str = "porter+simple+default-stop/2";
+pub const ANALYZER: &str = "porter+simple+default-stop/3";
 
 /// The character class lbug's FTS extension replaces with a space before
 /// tokenizing. Recovered from the extension binary
@@ -33,12 +33,10 @@ pub const ANALYZER: &str = "porter+simple+default-stop/2";
 /// search exists to find rare literal identifiers; it could not see one.
 const STRIP: &str = "!@#$%^&*()_+={}[]:;<>,.?~/|'\"`-";
 
-/// lbug's `simple` tokenizer splits on the SPACE character only — not on
-/// generic whitespace. Verified directly:
-///     tokenize("a b\tc\nd  e",'simple','') -> ["a", "b\tc\nd", "e"]
-/// This is the root cause of the `fts_body` workaround recorded in
-/// `src/store/schema.rs`: a literal '\n' welds its two neighbours into one
-/// unsearchable token. Runs of spaces produce no empty tokens.
+/// Splits on every Unicode whitespace character, not on the space alone as
+/// lbug's `simple` tokenizer did: a tab or line break between two words used
+/// to weld them into one unsearchable token. Runs of whitespace produce no
+/// empty tokens.
 /// Public so the analyzer can be checked against lbug's own `stem()` over the
 /// real corpus — see the stage 1b plan's Task 7 Step 2. That check is the only
 /// one that can catch a divergence, because the postings file and any reference
@@ -47,7 +45,7 @@ pub fn tokenize(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     for ch in text.chars() {
-        if ch == ' ' || (ch.is_ascii() && STRIP.contains(ch)) {
+        if ch.is_whitespace() || (ch.is_ascii() && STRIP.contains(ch)) {
             if !cur.is_empty() {
                 out.push(std::mem::take(&mut cur));
             }
@@ -89,15 +87,6 @@ pub fn analyze(text: &str) -> Vec<String> {
     }
     out.retain(|s| !s.is_empty());
     out
-}
-
-/// Pack builders and queries collapse line endings before tokenization.
-pub(super) fn analyze_pack_text(text: &str) -> Vec<String> {
-    if text.contains(['\n', '\r']) {
-        analyze(&text.replace(['\n', '\r'], " "))
-    } else {
-        analyze(text)
-    }
 }
 
 // ---------------------------------------------------------------------------

@@ -425,6 +425,23 @@ pub fn publish_pack(store: &Store, root: &Path, dims: usize) -> Result<()> {
     crate::index::publish_shadow(&live, &shadow)
 }
 
+pub fn republish_an_outdated_pack(cfg: &Config) -> Result<bool> {
+    if !cfg.memory.enabled {
+        return Ok(false);
+    }
+    republish_an_outdated_pack_at(&default_root(), cfg.embed.dimensions)
+}
+
+pub fn republish_an_outdated_pack_at(root: &Path, dims: usize) -> Result<bool> {
+    if !crate::pack::manifest::Manifest::was_written_by_an_older_pack_builder(&pack_dir(root)) {
+        return Ok(false);
+    }
+    let _lock = acquire_lock(root)?;
+    let store = Store::open(&store_dir(root), dims)?;
+    publish_pack(&store, root, dims)?;
+    Ok(true)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemoryNotFound(pub String);
 
