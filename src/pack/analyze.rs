@@ -91,6 +91,15 @@ pub fn analyze(text: &str) -> Vec<String> {
     out
 }
 
+/// Pack builders and queries collapse line endings before tokenization.
+pub(super) fn analyze_pack_text(text: &str) -> Vec<String> {
+    if text.contains(['\n', '\r']) {
+        analyze(&text.replace(['\n', '\r'], " "))
+    } else {
+        analyze(text)
+    }
+}
+
 // ---------------------------------------------------------------------------
 // The ORIGINAL Porter stemmer (Porter 1980) — what `stemmer := 'porter'`
 // selects in lbug's FTS extension.
