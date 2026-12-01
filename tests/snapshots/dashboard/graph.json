@@ -2,6 +2,8 @@
   "body": {
     "edges": [],
     "entities": [],
+    "entities_shown": 0,
+    "entities_total": 0,
     "nodes": [
       {
         "chunks": 1,

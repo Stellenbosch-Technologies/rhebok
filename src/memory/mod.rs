@@ -307,6 +307,7 @@ pub fn remember_at(
     quiet_cfg.embed.contextual = false;
     quiet_cfg.embed.chunk_tokens = Config::default().embed.chunk_tokens;
     quiet_cfg.embed.dimensions = dims;
+    quiet_cfg.entities.enabled = false;
 
     let _lock = acquire_lock(root)?;
     let store = Store::open(&store_dir(root), dims)?;
@@ -593,6 +594,7 @@ pub fn edit_at(
     quiet_cfg.embed.contextual = false;
     quiet_cfg.embed.chunk_tokens = Config::default().embed.chunk_tokens;
     quiet_cfg.embed.dimensions = dims;
+    quiet_cfg.entities.enabled = false;
 
     let _lock = acquire_lock(root)?;
     let store = Store::open(&store_dir(root), dims)?;
@@ -1013,6 +1015,7 @@ fn remember_many_at(
     quiet_cfg.embed.contextual = false;
     quiet_cfg.embed.chunk_tokens = Config::default().embed.chunk_tokens;
     quiet_cfg.embed.dimensions = dims;
+    quiet_cfg.entities.enabled = false;
 
     let existing = list_at(root, &Filter::default())?;
     let mut seen: std::collections::HashSet<(String, String)> =

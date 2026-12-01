@@ -99,7 +99,7 @@ fn publish(store: &Store, dir: &Path) -> Vec<String> {
 }
 
 fn ids_from_pack(pack: &Pack, seeds: &[String], hops: u8, max: usize) -> Vec<String> {
-    pack.expand(seeds, hops, max)
+    pack.expand(seeds, hops, max, false)
         .unwrap()
         .into_iter()
         .map(|r| r.chunk_id)
@@ -217,7 +217,7 @@ fn a_pack_without_a_graph_refuses_to_expand_rather_than_returning_nothing() {
     std::fs::remove_file(dir.path().join(graph::GRAPH_FILE)).unwrap();
     let pack = Arc::new(Pack::open(dir.path(), "fake@4", 4).unwrap());
     assert!(!pack.has_graph());
-    assert!(pack.expand(&[c.chunks[0].clone()], 1, 5).is_err());
+    assert!(pack.expand(&[c.chunks[0].clone()], 1, 5, false).is_err());
 
     let retriever = rhebok::retrieve::Retriever::packed(
         pack,
@@ -272,14 +272,14 @@ fn a_corrupt_edge_fails_the_expansion_loudly() {
         |i: usize| u32::from_le_bytes(bytes[8 + 4 * i..12 + 4 * i].try_into().unwrap()) as usize;
     let (rows, docs, adjacent) = (header(0), header(1), header(2));
     assert!(adjacent > 0, "the fixture must have adjacency to corrupt");
-    let first_adjacent = 24 + 4 * (3 * rows + docs + rows + 1);
+    let first_adjacent = 40 + 4 * (3 * rows + docs + rows + 1);
     bytes[first_adjacent..first_adjacent + 4].copy_from_slice(&u32::MAX.to_le_bytes());
     std::fs::write(&path, &bytes).unwrap();
 
     let pack = Pack::open(dir.path(), "fake@4", 4).unwrap();
     let every_chunk: Vec<String> = c.chunks.clone();
     assert!(
-        pack.expand(&every_chunk, 2, 1000).is_err(),
+        pack.expand(&every_chunk, 2, 1000, false).is_err(),
         "an edge pointing past the end must be an error, never a wrong neighbour"
     );
 }

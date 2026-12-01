@@ -98,6 +98,7 @@ fn explain(
         elapsed_ms: 87,
         rare_terms: Vec::new(),
         boosts: Vec::new(),
+        entities: Vec::new(),
     }
 }
 

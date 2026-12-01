@@ -152,6 +152,10 @@ fi
     printf 'OpenSSL 3 is Copyright The OpenSSL Project Authors and is licensed under the Apache License 2.0,\n'
     printf 'reproduced in full in the Rust crates section above.\n\n'
 
+    printf '## English word list\n\n'
+    printf 'rhebok embeds a word list derived from SCOWL (src/entities/common_words.txt).\n\n'
+    fenced src/entities/common_words.NOTICE.txt
+
     if $app; then
         printf '## Lucide icons\n\n'
         printf 'The app embeds Lucide icons through the gpui-kit-assets crate.\n\n'

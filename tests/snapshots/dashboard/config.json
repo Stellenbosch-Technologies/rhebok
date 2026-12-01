@@ -31,6 +31,11 @@
         "ollama_url": "http://localhost:11434",
         "prefix_scheme": null
       },
+      "entities": {
+        "enabled": false,
+        "link": false,
+        "match": false
+      },
       "hook": {
         "max_tokens": 1500,
         "quality": null,
@@ -158,6 +163,11 @@
         "model": "qwen3-embedding:0.6b",
         "ollama_url": "http://127.0.0.1:<port>",
         "prefix_scheme": null
+      },
+      "entities": {
+        "enabled": false,
+        "link": false,
+        "match": false
       },
       "hook": {
         "max_tokens": 1500,

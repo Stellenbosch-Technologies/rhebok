@@ -589,6 +589,154 @@ through `rhebok context`: 26 changed (9 only reordered, 17 swapped a document),
 graded 1 better, 1 worse, the rest neutral. The shipped default stays 0.0, and
 the user sets 0.05 in their own config.
 
+**Entities are candidates, and they rank through the one number that already
+orders and gates.** `[entities]` (`enabled`, `link`, `match`, all
+shipped off, `src/config/mod.rs`) extracts the named things in every prose
+chunk at index time, stores them as `MENTIONS`, and publishes the linkable ones
+in the pack. Neither search half writes `relevance`. Graph expansion's entity
+arm (`link`) and the rows an entity named in the query brings in (`match`)
+only add CANDIDATES; their order and the injection gate come from measured
+relevance plus the rare-word boost, exactly as for any other hit, so gate and
+ordering still cannot disagree about a hit's worth. `match` adds no ranking
+number of its own: its entity term is one more rare term.
+
+An entity term REPLACES the words it is made of, and the replacement is not
+scoped to the entity's own occurrence. `RareTerms::from_query_with_entities`
+(`src/retrieve/rare.rs`) drops a replaced word from the rare terms wherever it
+occurs in the query, so with "Grace Hopper" matched, the query "Grace Hopper and
+Admiral Hopper" also loses `hopper` as a word term for the second name. It keeps
+the denominator from growing: a name does not count once as an entity and again
+as its words. A chunk contains the entity term when it MENTIONS the entity OR
+contains every one of its words. What keeps a chunk's share from falling below
+the words-only share it had before is `by_words.max(...)` in
+`RareTerms::share_with`: the share is the larger of the words-only fraction and
+the entity-replaced fraction, so a replaced word still counts in the
+words-only share. A chunk the extractor missed, a memory hit and a
+mounted-pack hit carry no entity data and match on words exactly as they did.
+`a_chunk_the_extractor_missed_matches_an_entity_made_of_common_words` and
+`no_chunk_falls_below_its_rare_word_share` pin it. With `[weights] rare_word =
+0.0` the entity term lifts nothing, so `match` adds candidates and gives them
+no rank.
+
+An entity is linkable when it is in at least 2 eligible documents AND in at
+most `LINK_MAX_PERCENT` (5) percent of them, tested in integers
+(`m.docs.len() * 100 <= LINK_MAX_PERCENT * eligible_total`,
+`src/pack/graph.rs`). Two documents at 5% is 40 eligible documents, so an index
+with fewer links nothing; `LINK_MIN_ELIGIBLE` is that number and `rhebok status`
+says so. Only linkable entities enter the pack, so `graph::Reader::entity_count`
+is the linkable count and `pack.entities` holds nothing else.
+
+TRANSCRIPTS AND MEMORIES ARE NOT EXTRACTED, NOT LINKED, AND NOT COUNTED in the
+eligible total (`is_prose` in `src/entities/extractor.rs`,
+`eligible_document_ids`). Transcripts are 97.5% of what the hook injects and
+the source that contaminates the `expect_none` negatives (see below), and no
+index available when this was written contained any, so nothing could measure
+what linking them does. Counting them in the total would also move the 5%
+window with the size of a session history. Including them is a follow-up that
+needs an index with transcripts to measure on.
+
+`pack.graph` is `BRNGRPH2`: the v1 layout plus an entity arm (per row, its
+linkable entities; per entity, its rows) and a digest of the entity keys that
+`pack.entities` must agree with; on a mismatch `Pack::open` ignores
+`pack.entities` with a warning, so `match` matches nothing. `graph::Reader::open`
+still reads `BRNGRPH1`, with no entity arm, and expansion then walks adjacent
+chunks and wikilinks as before. `link` against such a pack does nothing,
+silently, which is why `rhebok status` names it and points at `rhebok index
+--compact` (it rebuilds the graph from the stored `MENTIONS`, no embedding).
+Every pack this version writes is `BRNGRPH2`, entities on or off, with the
+`/3` analyzer. A 0.2.x binary never reaches `pack.graph`: `Manifest::validate`
+refuses the whole pack on the analyzer (`/2` there) and points at `rhebok index
+--compact`, and that compaction rewrites a `/2` pack with a `BRNGRPH1` graph.
+The `pack.graph` "not a pack.graph file" warning shows only on a build of main
+made after the analyzer moved to `/3` and before this version.
+
+Extraction is versioned by a stamp (`entities_extractor`, always the
+CONFIGURED id, for example `patterns/1`) and `db.entities` beside the database
+mirrors it so the indexer's no-op fast path can skip opening the store. The
+indexer removes `db.entities` BEFORE `publish_shadow` and writes it after, so a
+crash between the two leaves it absent, which is safe: the fast path falls back
+to the slow path. `rhebok config set entities.enabled false` is accepted while
+`link` or `match` is on (`config::edit::update` tolerates exactly the conflicts
+`check::entity_switch_conflicts` reports, and only for a patch that touches
+`entities.enabled`), and `rhebok config check` still reports them. With
+`enabled` off the dashboard graph drops extractor-kind entities
+(`from_snapshot_for`); the stored mentions stay until the next full index.
+A GLiNER extractor was built and measured, and taken out: on a 21,612-chunk
+index a full pass ran 10h49m without finishing (about 0.43 s a chunk on a
+sample of vault notes), so its quality was never measured.
+
+`match` uses at most `MAX_QUERY_ENTITIES` (4, `src/entities/mod.rs`) entities
+per query, the rarest first: fewest rows, ties by entity ordinal, the same rule
+as `Pack::rows_mentioning`. `match_entities` applies the cap right after
+`match_names`, so everything downstream (`rows_mentioning`,
+`RareTerms::from_query_with_entities`, `Explain::entities`) sees at most four.
+A prompt naming 15 entities cost +32 ms at tier 4 against +3.9 ms on a normal
+prompt. `match_names` does a few binary searches per query word, so the
+per-entity work is in the consumers: each matched entity materialised its whole
+row list, once in the rare-term step and again in `rows_mentioning`. That is
+the reading of the code; the split was not timed stage by stage. An entity past the cap contributes nothing
+as an entity and its words stay ordinary words. The rare-term step also reads
+`Pack::entity_row_count` before it loads a row list, so an entity that is not
+rare is never loaded.
+
+Known extractor limits: mixed-case names (McKinsey, O'Brien, OpenAI) break
+pattern runs. GLiNER was the planned remedy and it is gone.
+
+> Measured first on binary f4d5bc5 (pack analyzer `porter+simple+default-stop/2`) and rerun on the merged binary 6a778f1 (analyzer `/3`, after #130): off, match and link recall@5, the name set, the 0.82 gate row and the bare-name probe came back identical to the digit. Latency on 6a778f1 for match: tier 1 −3.3 ms, tier 4 +0.6 ms, 15-name prompt −11.5 ms (noise).
+
+**Entity links, measured (Task 10, 2026-11-30 to 2026-12-01).** Every number
+below ran on a COPY of the live index, never the index itself: 598 documents,
+21,612 chunks, no transcripts (the config ignores `*.jsonl`), embeddinggemma-2
+270m-bf16. Golden set: a 228-case copy, sha256 prefix `6a3cb0e7b5fe` (242 cases
+minus 14 pointing at unindexed `claude-session://` transcripts): 196 answer, 26
+`expect_none`; plus a 37-case names subset. Baseline `rare_word = 0.05`,
+entities off. One binary and one pack for every arm; arms differ only in their
+`[entities]` switches.
+
+    recall@5, tiers 0-4        full 228                                names 37
+    off                        .7871 .8168 .8168 .8168 .8168           .8919 .8649 x4
+    link                       identical to off                        identical
+    match                      .7871 .8218 .8267 .8267 .8267           identical
+    link+match                 same as match                           identical
+    match, rare_word 0.0       identical to off at 0.0 (.7772 x3 .7723 .7673)
+
+`link` changes pools but NOT recall: it alters the tier-4 fused pool on 168 of
+228 queries (305 documents added) and the top-5 documents on 5, and recall@5
+does not move at any tier. At the 0.82 gate, tier 4, every arm reads the same:
+19 of 26 negatives injected, 10 of 196 answers lost. The bare-name limit
+stands: 15 names probed at tier 4 read 4/15 in every arm, because `match` does
+find the chunks naming the person but the 0.05 boost lifts them only about 0.01
+(0.787 to 0.798) while unrelated OCR chunks score 0.83 on a bare-name query.
+
+Extraction: first full pass 126.8 s, no re-embedding (~5.9 ms a chunk), a no-op
+rerun 0.07 s. 2,774 linkable entities (acronym 1,167, name 1,296, domain 120,
+path 105, id 49, handle 37); 11,478 chunks carry one. Precision, 100 random
+linkable entities graded by hand: 46 clear, 27 borderline, 27 junk (heading
+fragments, date-like ids such as `JAN-97`, split words, runs of capitals).
+Graph `entities_total`: 14,824 at min_docs 1, 2,801 at 2 (default), 1,027 at 3,
+462 at 5; the graph draws 400, its cap.
+
+`LINK_MAX_PERCENT`: 2% gives 2,678 linkable and results identical to 5%; 10%
+gives 2,798 and `match` reads .7871 .8168 .8267 .8218 .8168, worse than 5% at
+tiers 1, 3 and 4. 5% stays.
+
+Latency, 10 interleaved pairs, medians over 10 queries, same binary:
+
+    match, before the 4-entity cap   tier 4 +3.9 ms; a 15-entity prompt +32.4 ms (slower in 10/10)
+    match, after the cap             tier 1 +2.0 ms, tier 4 +1.3 ms; 15-entity prompt +3.1 ms (146.7 to 149.8)
+    link                             tier 1 -3.9 ms, tier 4 +1.3 ms: noise
+
+The cap changes neither recall nor the gate. 100 real prompts from Claude Code
+transcripts, hook surface: 98 inject something in every arm; `match` changes 3
+injections (one changes the document set, swapping one document);
+`link+match` changes 6 (4 set changes, all near-neutral).
+
+DECISION: `match` passes the no-loss rule (recall@5 >= off at every tier, gate
+answers >=, `expect_none` <=) and gains +0.005 to +0.010 at tiers 1-4. `link`
+passes only by equality and buys nothing measurable on this corpus. Both ship
+`false`; the author's install sets `enabled = true`, `match = true` and leaves
+`link` off.
+
 **A model with no preset gets gates estimated from its own scores.**
 `embed::calibrate::measure` embeds the 24 built-in `PAIRS` with the real
 embedder, so prefixes and width match indexing. It then places the hook gate

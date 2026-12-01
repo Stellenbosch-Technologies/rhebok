@@ -2,7 +2,8 @@ use crate::chunk::Chunker;
 use crate::config::Config;
 use crate::embed::Embedder;
 use crate::enrich::Enricher;
-use crate::model::Document;
+use crate::entities::{Extractor, Mention};
+use crate::model::{Chunk, Document, SourceType};
 use crate::store::Store;
 use anyhow::{bail, Context, Result};
 
@@ -21,6 +22,7 @@ pub struct IndexStats {
     pub chunks_reused: usize,
     /// Chunks deleted because their text changed or they no longer exist.
     pub chunks_pruned: usize,
+    pub chunks_extracted: usize,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -175,6 +177,32 @@ struct Progress {
     state_path: Option<std::path::PathBuf>,
     quiet: bool,
     phase: IndexPhase,
+    extraction: Option<ExtractionProgress>,
+}
+
+struct ExtractionProgress {
+    done: usize,
+    total: usize,
+    started: std::time::Instant,
+}
+
+impl ExtractionProgress {
+    fn pct(&self) -> f64 {
+        if self.total == 0 {
+            100.0
+        } else {
+            self.done as f64 / self.total as f64 * 100.0
+        }
+    }
+
+    fn eta_s(&self) -> f64 {
+        if self.done > 0 && self.done < self.total {
+            (self.total - self.done) as f64 * self.started.elapsed().as_secs_f64()
+                / self.done as f64
+        } else {
+            0.0
+        }
+    }
 }
 
 impl Progress {
@@ -197,6 +225,34 @@ impl Progress {
             state_path,
             quiet,
             phase: IndexPhase::Index,
+            extraction: None,
+        }
+    }
+
+    fn begin_extraction(&mut self, total: usize) {
+        self.extraction = Some(ExtractionProgress {
+            done: 0,
+            total,
+            started: std::time::Instant::now(),
+        });
+        self.last = std::time::Instant::now() - std::time::Duration::from_secs(10);
+        self.published = self.last;
+        self.advance_extraction(0);
+    }
+
+    fn advance_extraction(&mut self, chunks: usize) {
+        let Some(extraction) = &mut self.extraction else {
+            return;
+        };
+        extraction.done += chunks;
+        let interval = if self.tty { 200 } else { 2000 };
+        if self.last.elapsed().as_millis() >= interval {
+            self.emit(false);
+            if self.published.elapsed().as_millis() >= 2000 {
+                self.publish(false);
+                self.published = std::time::Instant::now();
+            }
+            self.last = std::time::Instant::now();
         }
     }
 
@@ -219,12 +275,16 @@ impl Progress {
         } else {
             self.done_bytes as f64 / self.total_bytes as f64 * 100.0
         };
+        let (pct, eta, chunks) = match &self.extraction {
+            Some(extraction) => (extraction.pct(), extraction.eta_s(), extraction.done),
+            None => (pct, eta, self.chunks),
+        };
         let json = ProgressLine {
             phase: self.phase,
             pct,
             docs_done: self.done_docs,
             docs_total: self.total_docs,
-            chunks: self.chunks,
+            chunks,
             bytes_done: self.done_bytes,
             bytes_total: self.total_bytes,
             elapsed_s: elapsed,
@@ -259,10 +319,14 @@ impl Progress {
         }
         // On a log the timer may already have printed this exact state; a
         // terminal redraws in place, so repeating there is free.
-        if !self.tty && self.emitted_at == self.done_docs {
+        let position = self
+            .extraction
+            .as_ref()
+            .map_or(self.done_docs, |e| self.total_docs + e.done);
+        if !self.tty && self.emitted_at == position {
             return;
         }
-        self.emitted_at = self.done_docs;
+        self.emitted_at = position;
         use std::io::Write;
         let elapsed = self.started.elapsed().as_secs_f64();
         let pct = if self.total_bytes == 0 {
@@ -291,14 +355,33 @@ impl Progress {
             format!("{}{}", "█".repeat(filled), "·".repeat(24 - filled.min(24)))
         };
 
-        let line = format!(
-            "{bar} {pct:5.1}%  {}/{} docs  {} chunks  {:.1}/{:.1} MB  {rate:.0} ch/s  {eta}",
-            self.done_docs,
-            self.total_docs,
-            self.chunks,
-            mb(self.done_bytes),
-            mb(self.total_bytes),
-        );
+        let line = match &self.extraction {
+            Some(extraction) => {
+                let left = extraction.eta_s();
+                let left = if left > 0.0 {
+                    format!("{}m{:02}s left", (left as u64) / 60, (left as u64) % 60)
+                } else {
+                    "—".into()
+                };
+                let pct = extraction.pct();
+                let filled = ((pct / 100.0) * 24.0).round() as usize;
+                format!(
+                    "{}{} {pct:5.1}%  entity extraction  {}/{} chunks  {left}",
+                    "█".repeat(filled),
+                    "·".repeat(24 - filled.min(24)),
+                    extraction.done,
+                    extraction.total,
+                )
+            }
+            None => format!(
+                "{bar} {pct:5.1}%  {}/{} docs  {} chunks  {:.1}/{:.1} MB  {rate:.0} ch/s  {eta}",
+                self.done_docs,
+                self.total_docs,
+                self.chunks,
+                mb(self.done_bytes),
+                mb(self.total_bytes),
+            ),
+        };
 
         let mut err = std::io::stderr();
         if self.tty {
@@ -323,10 +406,32 @@ pub struct Indexer {
     config: Config,
     quiet: bool,
     yields_to_queries: bool,
+    entities: Option<Extractor>,
+    live_db: Option<std::path::PathBuf>,
+}
+
+pub const EXTRACTOR_STAMP: &str = "entities_extractor";
+const EXTRACTION_BATCH: usize = 256;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Extraction {
+    Off,
+    NewChunks,
+    Deferred,
+    Everything,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ExtractionStamp {
+    pub extractor: String,
 }
 
 impl Indexer {
     pub fn new(store: Store, embedder: Box<dyn Embedder>, config: Config) -> Self {
+        let entities = config
+            .entities
+            .enabled
+            .then(|| Extractor::from_config(&config));
         Self {
             progress_path: None,
             progress_phase: IndexPhase::Index,
@@ -335,7 +440,14 @@ impl Indexer {
             config,
             quiet: false,
             yields_to_queries: true,
+            entities,
+            live_db: None,
         }
+    }
+
+    pub fn writing_the_live_store(mut self, db: std::path::PathBuf) -> Self {
+        self.live_db = Some(db);
+        self
     }
 
     /// Publish progress to `path` while indexing. Set by `reindex_swap`, which
@@ -435,6 +547,7 @@ impl Indexer {
     /// will actually embed.
     pub fn index_documents_with(&self, docs: &[Document], embed: bool) -> Result<IndexStats> {
         self.check_model()?;
+        let extraction = self.extraction()?;
 
         let target = self.config.embed.chunk_tokens.max(64);
         let chunker = Chunker::new(target, target / 2);
@@ -646,10 +759,18 @@ impl Indexer {
                 // replace_chunks decides which of this document's chunks
                 // actually need rewriting, so an appended paragraph costs one
                 // new chunk instead of the whole document.
-                let delta = self.store.in_transaction(|store| {
+                let (delta, extracted) = self.store.in_transaction(|store| {
                     store.upsert_document(doc)?;
-                    store.replace_chunks(&doc.id, &chunks, &vecs)
+                    let delta = store.replace_chunks(&doc.id, &chunks, &vecs)?;
+                    let extracted = match extraction {
+                        Extraction::NewChunks | Extraction::Deferred => {
+                            self.mention_inserted(store, doc, &chunks, &delta.inserted_ids)?
+                        }
+                        Extraction::Off | Extraction::Everything => 0,
+                    };
+                    Ok((delta, extracted))
                 })?;
+                stats.chunks_extracted += extracted;
                 stats.chunks += chunks.len();
                 stats.chunks_written += delta.inserted;
                 stats.chunks_reused += delta.kept;
@@ -658,10 +779,131 @@ impl Indexer {
             }
             Ok(())
         })?;
+        if extraction == Extraction::Everything {
+            stats.chunks_extracted += self.extract_everything(&mut progress)?;
+        }
+        self.record_extraction(&stats, extraction)?;
         progress.emit(true);
         progress.publish(true);
 
         Ok(stats)
+    }
+
+    fn extraction(&self) -> Result<Extraction> {
+        let Some(extractor) = &self.entities else {
+            return Ok(Extraction::Off);
+        };
+        let configured = extractor.configured_id();
+        let reason = match self.store.get_meta(EXTRACTOR_STAMP)? {
+            Some(stamp) if stamp == configured => None,
+            Some(stamp) => Some(format!(
+                "the entity extractor changed from `{stamp}` to `{configured}`"
+            )),
+            None => Some("no entity extractor is recorded for this index".to_string()),
+        };
+        if self.live_db.is_some() {
+            if let Some(reason) = reason {
+                self.say(&format!(
+                    "{reason}; the next `rhebok index` extracts entities from every chunk"
+                ));
+                return Ok(Extraction::Deferred);
+            }
+            return Ok(Extraction::NewChunks);
+        }
+        if let Some(reason) = reason {
+            self.say(&format!("{reason}, so every chunk is extracted once"));
+            return Ok(Extraction::Everything);
+        }
+        Ok(Extraction::NewChunks)
+    }
+
+    fn say(&self, line: &str) {
+        if !self.quiet {
+            eprintln!("rhebok: {line}");
+        }
+    }
+
+    fn mention_inserted(
+        &self,
+        store: &Store,
+        doc: &Document,
+        chunks: &[Chunk],
+        inserted: &[String],
+    ) -> Result<usize> {
+        let Some(extractor) = &self.entities else {
+            return Ok(0);
+        };
+        let inserted: std::collections::HashSet<&str> =
+            inserted.iter().map(String::as_str).collect();
+        let fresh: Vec<&Chunk> = chunks
+            .iter()
+            .filter(|c| inserted.contains(c.id.as_str()))
+            .collect();
+        for chunk in &fresh {
+            mention_all(
+                store,
+                &chunk.id,
+                &extractor.extract(&chunk.text, doc.source_type),
+            )?;
+        }
+        Ok(fresh.len())
+    }
+
+    fn extract_everything(&self, progress: &mut Progress) -> Result<usize> {
+        let Some(extractor) = &self.entities else {
+            return Ok(0);
+        };
+        self.store
+            .in_transaction(|store| store.clear_extracted_mentions())?;
+        let rows = self.store.chunk_texts_for_extraction()?;
+        progress.begin_extraction(rows.len());
+        for batch in rows.chunks(EXTRACTION_BATCH) {
+            let found: Vec<(&str, Vec<Mention>)> = batch
+                .iter()
+                .map(|(id, text, source)| {
+                    let mentions = SourceType::parse(source)
+                        .map(|source| extractor.extract(text, source))
+                        .unwrap_or_default();
+                    (id.as_str(), mentions)
+                })
+                .collect();
+            self.store.in_transaction(|store| {
+                found
+                    .iter()
+                    .try_for_each(|(id, mentions)| mention_all(store, id, mentions))
+            })?;
+            progress.advance_extraction(batch.len());
+        }
+        Ok(rows.len())
+    }
+
+    fn record_extraction(&self, stats: &IndexStats, extraction: Extraction) -> Result<()> {
+        let before = self.extraction_stamp()?;
+        match (&self.entities, extraction) {
+            (_, Extraction::Deferred) => return Ok(()),
+            (Some(extractor), _) => {
+                self.store.in_transaction(|store| {
+                    store.set_meta(EXTRACTOR_STAMP, &extractor.configured_id())
+                })?;
+            }
+            (None, _) if stats.chunks_written > 0 => self
+                .store
+                .in_transaction(|store| store.delete_meta(EXTRACTOR_STAMP))?,
+            (None, _) => {}
+        }
+        if let Some(db) = &self.live_db {
+            if self.extraction_stamp()? != before {
+                let _ = std::fs::remove_file(extraction_stamp_path(db));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn extraction_stamp(&self) -> Result<Option<ExtractionStamp>> {
+        let Some(extractor) = self.store.get_meta(EXTRACTOR_STAMP)? else {
+            return Ok(None);
+        };
+        Ok(Some(ExtractionStamp { extractor }))
     }
 
     /// Removes documents whose source URI is no longer present in `live_uris`.
@@ -1336,6 +1578,47 @@ fn yield_to_queries(db: &std::path::Path, cap: std::time::Duration) {
 /// A side file also makes the no-op path touch no database at all.
 pub(crate) fn stamp_path(db: &std::path::Path) -> std::path::PathBuf {
     db.with_extension("stamps")
+}
+
+fn mention_all(store: &Store, chunk_id: &str, mentions: &[Mention]) -> Result<()> {
+    mentions
+        .iter()
+        .try_for_each(|m| store.mention_entity(chunk_id, &m.name, m.kind))
+}
+
+pub fn extraction_stamp_path(db: &std::path::Path) -> std::path::PathBuf {
+    db.with_extension("entities")
+}
+
+pub(crate) fn load_extraction_stamp(db: &std::path::Path) -> Option<ExtractionStamp> {
+    std::fs::read_to_string(extraction_stamp_path(db))
+        .ok()
+        .and_then(|j| serde_json::from_str(&j).ok())
+}
+
+fn save_extraction_stamp(db: &std::path::Path, stamp: Option<&ExtractionStamp>) {
+    match stamp.and_then(|s| serde_json::to_string(s).ok()) {
+        Some(j) => {
+            let _ = std::fs::write(extraction_stamp_path(db), j);
+        }
+        None => {
+            let _ = std::fs::remove_file(extraction_stamp_path(db));
+        }
+    }
+}
+
+fn entities_settled(cfg: &Config, db: &std::path::Path) -> bool {
+    if !cfg.entities.enabled {
+        return true;
+    }
+    extraction_settled(&Extractor::from_config(cfg), load_extraction_stamp(db))
+}
+
+fn extraction_settled(extractor: &Extractor, stamp: Option<ExtractionStamp>) -> bool {
+    match stamp {
+        Some(stamp) => stamp.extractor == extractor.configured_id(),
+        None => false,
+    }
 }
 
 fn load_stamps(db: &std::path::Path) -> std::collections::HashMap<String, String> {
@@ -2326,7 +2609,12 @@ fn reindex_swap_inner(
     // no-op must stay free, but a backlog is work outstanding, not a no-op —
     // only phase 2 below can clear it, so a nonzero backlog must always reach
     // that block.
-    if !from_scratch && unchanged_corpus && pack_present && ocr_backlog == 0 {
+    if !from_scratch
+        && unchanged_corpus
+        && pack_present
+        && ocr_backlog == 0
+        && entities_settled(cfg, &live)
+    {
         if crate::pack::manifest::Manifest::was_written_by_an_older_pack_builder(&live) {
             eprintln!(
                 "rhebok: the pack was built by an older version; rebuilding it from the stored rows"
@@ -2360,6 +2648,7 @@ fn reindex_swap_inner(
     }
 
     let indexed_docs: std::collections::HashSet<String>;
+    let extraction_stamp: Option<ExtractionStamp>;
     let stats = {
         let store = Store::open(&shadow, cfg.embed.dimensions)?;
         let idx = Indexer::new(store, embedder, cfg.clone())
@@ -2383,6 +2672,7 @@ fn reindex_swap_inner(
         // store rather than the slice it is handed.
         idx.resolve_links(&found.docs)?;
         stats.deleted = idx.prune_missing(&uris)?;
+        extraction_stamp = idx.extraction_stamp()?;
         // Written after the swap succeeds, not here — a stamp map saved for an
         // index that never landed would make the next run skip real work.
         let skipped = found.skipped;
@@ -2443,8 +2733,10 @@ fn reindex_swap_inner(
         // swapped-in copy unopenable.
     };
 
+    let _ = std::fs::remove_file(extraction_stamp_path(&live));
     publish_shadow(&live, &shadow)?;
     save_stamps(&live, &fresh_stamps);
+    save_extraction_stamp(&live, extraction_stamp.as_ref());
     prune_usage_to(&live, &indexed_docs);
     // Clear the progress file on the success path too. `publish(true)` already
     // removes it, but a failure between there and here would leave a stale
@@ -2984,6 +3276,25 @@ mod tests {
         std::fs::write(&path, another).unwrap();
         clear_own_progress(&path);
         assert!(path.exists(), "another run's progress must stay");
+    }
+
+    #[test]
+    fn the_extraction_pass_publishes_its_chunks_done_out_of_the_total() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db.progress");
+        let mut progress = Progress::new_at(&[], Some(path.clone()), true);
+        progress.begin_extraction(8);
+        progress.advance_extraction(2);
+        progress.publish(false);
+        let published: crate::dashboard::core::stats::RunningProgress =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(published.chunks, 2);
+        assert_eq!(published.pct, 25.0);
+        progress.advance_extraction(6);
+        progress.publish(false);
+        let published: crate::dashboard::core::stats::RunningProgress =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!((published.chunks, published.pct), (8, 100.0));
     }
 
     #[test]

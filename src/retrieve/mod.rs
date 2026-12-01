@@ -40,6 +40,7 @@ pub struct StageReport {
     pub memory_unavailable: Option<String>,
     pub rare_terms: Vec<(String, f32)>,
     pub boosts: Vec<Boost>,
+    pub entities: Vec<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -96,6 +97,7 @@ pub struct Explain {
     pub memory_unavailable: Option<String>,
     pub rare_terms: Vec<(String, f32)>,
     pub boosts: Vec<Boost>,
+    pub entities: Vec<String>,
     pub elapsed_ms: u128,
 }
 
@@ -247,6 +249,8 @@ pub struct Retriever {
     scope: Option<crate::pack::scope::RowSet>,
     memory_filter: Option<crate::project::MemoryFilter>,
     mounts: Vec<(String, std::sync::Arc<crate::pack::Pack>)>,
+    follow_entities: bool,
+    match_entities: bool,
 }
 
 impl Retriever {
@@ -266,6 +270,8 @@ impl Retriever {
             scope: None,
             memory_filter: None,
             mounts: Vec::new(),
+            follow_entities: false,
+            match_entities: false,
         }
     }
 
@@ -300,6 +306,8 @@ impl Retriever {
             scope: None,
             memory_filter: None,
             mounts: Vec::new(),
+            follow_entities: false,
+            match_entities: false,
         }
     }
 
@@ -398,6 +406,16 @@ impl Retriever {
 
     pub fn with_mounts(mut self, mounts: Vec<(String, std::sync::Arc<crate::pack::Pack>)>) -> Self {
         self.mounts = mounts;
+        self
+    }
+
+    pub fn with_entity_links(mut self, follow: bool) -> Self {
+        self.follow_entities = follow;
+        self
+    }
+
+    pub fn with_entity_matches(mut self, matching: bool) -> Self {
+        self.match_entities = matching;
         self
     }
 
@@ -531,6 +549,8 @@ impl Retriever {
         if rare.is_empty() || strength <= 0.0 {
             return Vec::new();
         }
+        let words = rare.words_to_check();
+        let main = self.pack.as_deref();
         let mut containment: Vec<(&Pack, HashMap<&str, Vec<usize>>)> = Vec::new();
         let mut boosts = Vec::new();
         for h in hits.iter_mut().filter(|h| h.relevance > 0.0) {
@@ -543,17 +563,17 @@ impl Retriever {
             let at = match containment.iter().position(|(p, _)| std::ptr::eq(*p, pack)) {
                 Some(at) => at,
                 None => {
-                    let rows = rare
-                        .terms()
-                        .iter()
-                        .map(|(t, _)| (t.as_str(), pack.rows_with_term(t)))
-                        .collect();
+                    let rows = words.iter().map(|t| (*t, pack.rows_with_term(t))).collect();
                     containment.push((pack, rows));
                     containment.len() - 1
                 }
             };
             let rows = &containment[at].1;
-            let share = rare.share(|t| rows.get(t).is_some_and(|r| r.binary_search(&row).is_ok()));
+            let mentioning_row = main.is_some_and(|m| std::ptr::eq(m, pack)).then_some(row);
+            let share = rare.share_with(
+                |t| rows.get(t).is_some_and(|r| r.binary_search(&row).is_ok()),
+                mentioning_row,
+            );
             if share > 0.0 {
                 let unboosted = h.relevance;
                 h.relevance = boosted(unboosted, strength, share);
@@ -699,6 +719,7 @@ impl Retriever {
             memory_unavailable: report.memory_unavailable,
             rare_terms: report.rare_terms,
             boosts: report.boosts,
+            entities: report.entities,
             elapsed_ms: t0.elapsed().as_millis(),
         })
     }
@@ -731,8 +752,17 @@ impl Retriever {
             ))
             .into());
         };
+        let named = if self.match_entities {
+            crate::entities::match_entities(pk, query)
+        } else {
+            Vec::new()
+        };
+        report.entities = named
+            .iter()
+            .filter_map(|&e| pk.entities()?.name(e).map(str::to_string))
+            .collect();
         let rare = if self.weights.rare_word > 0.0 {
-            RareTerms::from_query(pk, query)
+            RareTerms::from_query_with_entities(pk, query, &named)
         } else {
             RareTerms::none()
         };
@@ -820,7 +850,7 @@ impl Retriever {
         // floor). Gate on what the profile asked for, not on how fast the
         // machine happened to be this run; the deadline check below still
         // covers the "asked for more but ran out of time" case genuinely.
-        let wants_more = p.bm25 || p.graph.is_some() || p.rerank.is_some();
+        let wants_more = p.bm25 || p.graph.is_some() || p.rerank.is_some() || !named.is_empty();
         if !wants_more || deadline(&mut report) {
             let mut hits = all_vector_hits;
             report.boosts =
@@ -901,6 +931,24 @@ impl Retriever {
             }
         }
 
+        if !named.is_empty() && !deadline(&mut report) {
+            let mentioning: Vec<Hit> = pk
+                .rows_mentioning(&named, &qv, p.candidates_k, self.scope.as_ref())?
+                .into_iter()
+                .map(|(r, sim)| hit_from_record(r, sim, 0.0))
+                .collect();
+            if !mentioning.is_empty() {
+                if let Some(t) = trace.as_deref_mut() {
+                    t.push(StageTrace {
+                        name: "entities",
+                        hits: mentioning.iter().map(summarize).collect(),
+                    });
+                }
+                lists.push((1.0, mentioning));
+                report.stages_run.push("entities");
+            }
+        }
+
         // Stage 3 — graph expansion from the strongest vector hits.
         if let Some(g) = p.graph {
             if !deadline(&mut report) {
@@ -910,7 +958,7 @@ impl Retriever {
                     .map(|h| h.chunk_id.clone())
                     .collect();
                 let mut expanded = if pk.has_graph() {
-                    pk.expand(&seeds, g.hops, g.max_neighbors)?
+                    pk.expand(&seeds, g.hops, g.max_neighbors, self.follow_entities)?
                         .into_iter()
                         .map(|r| hit_from_record(r, 0.0, 0.0))
                         .collect()
@@ -1230,6 +1278,8 @@ mod tests {
             scope: None,
             memory_filter: None,
             mounts: Vec::new(),
+            follow_entities: false,
+            match_entities: false,
         }
     }
 
@@ -1804,5 +1854,153 @@ mod tests {
 
         assert_eq!(boosts.len(), 1, "the mounted hit must be boosted");
         assert!((hits[0].relevance - 0.90).abs() < 1e-6);
+    }
+
+    fn records_beside_a_mentioning_row() -> Vec<crate::pack::records::Record> {
+        let mut records: Vec<crate::pack::records::Record> = (0..rare::fixtures::NAMED)
+            .map(|i| rare_record(&format!("mem{i:04}:0"), "plain memory filler"))
+            .collect();
+        records.push(rare_record("mem_nowords:0", "the group lead prefers tabs"));
+        records.push(rare_record("mem_words:0", "Nelishia Pillay prefers tabs"));
+        records
+    }
+
+    fn entity_rare_terms(main: &crate::pack::Pack) -> RareTerms {
+        let e = rare::fixtures::entity(main, "nelishia pillay");
+        let rare = RareTerms::from_query_with_entities(main, "Nelishia Pillay", &[e]);
+        assert_eq!(rare.terms().len(), 1, "the entity replaced its words");
+        rare
+    }
+
+    #[test]
+    fn a_main_pack_hit_that_mentions_the_entity_in_other_words_is_boosted() {
+        let (_d, main) = rare::fixtures::named_pack();
+        let rare = entity_rare_terms(&main);
+        let r = rare_retriever(main);
+        let other_words = rare::fixtures::chunk(rare::fixtures::OTHER_WORDS);
+        let mut hits = vec![note(&other_words, 0.80)];
+        let boosts = r.weight_and_order(&mut hits, &rare);
+        assert_eq!(boosts.len(), 1, "{boosts:?}");
+        assert_eq!(boosts[0].share, 1.0);
+        assert!((hits[0].relevance - 0.90).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_memory_hit_matches_an_entity_on_its_words() {
+        let (_d, main) = rare::fixtures::named_pack();
+        let rare = entity_rare_terms(&main);
+        let (_m, memory) = pack_of(records_beside_a_mentioning_row());
+        assert_eq!(
+            memory.row_of("mem_nowords:0"),
+            Some(rare::fixtures::NAMED),
+            "fixture: the wordless memory shares its row number with a main-pack mention"
+        );
+        let mut r = rare_retriever(main);
+        r.memory = Some(memory);
+
+        let mut hits = vec![
+            memory_hit("mem_words:0", 0.80),
+            memory_hit("mem_nowords:0", 0.80),
+        ];
+        let boosts = r.weight_and_order(&mut hits, &rare);
+        assert_eq!(boosts.len(), 1, "{boosts:?}");
+        assert_eq!(boosts[0].chunk_id, "mem_words:0");
+        assert_eq!(boosts[0].share, 1.0);
+    }
+
+    #[test]
+    fn a_mounted_hit_matches_an_entity_on_its_words() {
+        let (_d, main) = rare::fixtures::named_pack();
+        let rare = entity_rare_terms(&main);
+        let (_t, team) = pack_of(records_beside_a_mentioning_row());
+        let mut r = rare_retriever(main);
+        r.mounts = vec![("team".to_string(), team)];
+
+        let mounted = |id: &str| Hit {
+            mount: Some("team".into()),
+            ..note(id, 0.80)
+        };
+        let mut hits = vec![mounted("mem_words:0"), mounted("mem_nowords:0")];
+        let boosts = r.weight_and_order(&mut hits, &rare);
+        assert_eq!(boosts.len(), 1, "{boosts:?}");
+        assert_eq!(boosts[0].chunk_id, "mem_words:0");
+        assert_eq!(boosts[0].share, 1.0);
+    }
+
+    #[test]
+    fn the_entity_list_holds_the_mentions_closest_to_the_query_up_to_k() {
+        let (_d, main) = rare::fixtures::named_pack();
+        let archive = rare::fixtures::entity(&main, "zanzibar archive");
+        let q = crate::embed::normalize(vec![0.0, 0.0, 0.9, 0.0, 0.5, 0.0, 0.3, 0.0]);
+        let mut closest: Vec<(f32, usize)> = rare::fixtures::UNRARE_MENTIONS
+            .map(|row| {
+                let v = main.vector(row).unwrap().unwrap();
+                (v.iter().zip(&q).map(|(a, b)| a * b).sum::<f32>(), row)
+            })
+            .collect();
+        closest.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        let want: Vec<String> = closest[..3]
+            .iter()
+            .map(|(_, row)| rare::fixtures::chunk(*row))
+            .collect();
+        assert_ne!(
+            want,
+            ["doc0360:0", "doc0361:0", "doc0362:0"],
+            "fixture: the closest mentions are not the first in row order"
+        );
+        let ids = |found: Vec<(crate::pack::records::Record, f32)>| -> Vec<String> {
+            found.into_iter().map(|(r, _)| r.chunk_id).collect()
+        };
+        assert_eq!(
+            ids(main.rows_mentioning(&[archive], &q, 3, None).unwrap()),
+            want
+        );
+
+        let nelishia = rare::fixtures::entity(&main, "nelishia pillay");
+        assert_eq!(
+            ids(main
+                .rows_mentioning(&[archive, nelishia], &[], 4, None)
+                .unwrap()),
+            ["doc0300:0", "doc0301:0", "doc0360:0", "doc0361:0"],
+            "with no query vector, the rarer entity's rows come first, in row order"
+        );
+    }
+
+    #[test]
+    fn the_rarer_entity_fills_its_slots_first_even_when_its_mentions_are_further_away() {
+        let (_d, main) = rare::fixtures::named_pack();
+        let archive = rare::fixtures::entity(&main, "zanzibar archive");
+        let nelishia = rare::fixtures::entity(&main, "nelishia pillay");
+        let q = crate::embed::normalize(vec![0.0, 0.0, 0.9, 0.0, 0.5, 0.0, 0.3, 0.0]);
+        let cosine = |row: usize| -> f32 {
+            let v = main.vector(row).unwrap().unwrap();
+            v.iter().zip(&q).map(|(a, b)| a * b).sum()
+        };
+        let by_cosine = |rows: &mut Vec<usize>| {
+            rows.sort_by(|a, b| cosine(*b).total_cmp(&cosine(*a)).then(a.cmp(b)))
+        };
+        let mut nelishia_rows = vec![rare::fixtures::NAMED, rare::fixtures::OTHER_WORDS];
+        by_cosine(&mut nelishia_rows);
+        let mut archive_rows: Vec<usize> = rare::fixtures::UNRARE_MENTIONS.collect();
+        by_cosine(&mut archive_rows);
+        let mut union: Vec<usize> = nelishia_rows.iter().chain(&archive_rows).copied().collect();
+        by_cosine(&mut union);
+        assert!(
+            !union[..3].contains(&nelishia_rows[1]),
+            "fixture: ranking the union by cosine would drop one of the rarer entity's rows"
+        );
+
+        let want: Vec<String> = nelishia_rows
+            .iter()
+            .chain(&archive_rows[..1])
+            .map(|row| rare::fixtures::chunk(*row))
+            .collect();
+        let found: Vec<String> = main
+            .rows_mentioning(&[archive, nelishia], &q, 3, None)
+            .unwrap()
+            .into_iter()
+            .map(|(r, _)| r.chunk_id)
+            .collect();
+        assert_eq!(found, want);
     }
 }

@@ -296,7 +296,7 @@ pub fn tier_row(window: &Window, elapsed: Option<&str>) -> (Div, ExactLink) {
 
 pub enum Ran {
     Failed(String),
-    Done(Explain),
+    Done(Box<Explain>),
 }
 
 pub struct Search {
@@ -419,7 +419,7 @@ impl Search {
             (Some(error), _) => self.ran = Some(Ran::Failed(error)),
             (None, Some(explain)) => {
                 let ids: Vec<String> = explain.fused.iter().map(|h| h.doc_id.clone()).collect();
-                self.ran = Some(Ran::Done(explain));
+                self.ran = Some(Ran::Done(Box::new(explain)));
                 if let Some(shell) = self.shell.upgrade() {
                     shell.update(cx, |shell, cx| shell.set_highlight(ids, cx));
                 }

@@ -12,6 +12,7 @@ pub mod dashboard;
 pub mod doctor;
 pub mod embed;
 pub mod enrich;
+pub mod entities;
 pub mod env_file;
 pub mod expansion;
 pub mod golden;
@@ -172,7 +173,9 @@ pub fn retrieve_from_opened(
 
     Ok(retriever
         .with_memory(memory, cfg.memory.clone())
-        .with_weights(cfg.weights_for(surface)))
+        .with_weights(cfg.weights_for(surface))
+        .with_entity_links(cfg.entities.follows_links())
+        .with_entity_matches(cfg.entities.matches_query()))
 }
 
 pub fn related_for(cfg: &config::Config, uri: &str) -> Result<Vec<store::Hit>> {

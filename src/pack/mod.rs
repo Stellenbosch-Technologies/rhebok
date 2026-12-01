@@ -6,6 +6,7 @@
 //! a standalone spike, not by its documentation.
 
 pub mod analyze;
+pub mod entities;
 pub mod graph;
 pub mod links;
 pub mod manifest;
@@ -38,6 +39,7 @@ pub struct Pack {
     status: Option<status::Reader>,
     used: Option<used::Reader>,
     graph: Option<graph::Reader>,
+    entities: Option<entities::Reader>,
 }
 
 // `records::Reader` and `vectors::Reader` are mmap'd/usearch handles with no
@@ -334,6 +336,7 @@ impl Pack {
                 None
             }
         };
+        let entities = graph.as_ref().and_then(|g| open_entities(dir, m.rows, g));
         Ok(Pack {
             recs,
             vecs,
@@ -342,6 +345,7 @@ impl Pack {
             status,
             used,
             graph,
+            entities,
         })
     }
 
@@ -391,7 +395,72 @@ impl Pack {
         self.graph.is_some()
     }
 
-    pub fn expand(&self, seeds: &[String], hops: u8, max_neighbors: usize) -> Result<Vec<Record>> {
+    pub fn entities(&self) -> Option<&entities::Reader> {
+        self.entities.as_ref()
+    }
+
+    pub fn entity_row_count(&self, entity: u32) -> Result<usize> {
+        self.graph
+            .as_ref()
+            .context("this pack has no pack.graph to read entities from")?
+            .entity_row_count(entity)
+    }
+
+    pub fn rows_of_entity(&self, entity: u32) -> Result<Vec<u32>> {
+        self.graph
+            .as_ref()
+            .context("this pack has no pack.graph to read entities from")?
+            .rows_of_entity(entity)
+    }
+
+    pub fn rows_mentioning(
+        &self,
+        entities: &[u32],
+        q: &[f32],
+        k: usize,
+        scope: Option<&scope::RowSet>,
+    ) -> Result<Vec<(Record, f32)>> {
+        let Some(graph) = &self.graph else {
+            return Ok(Vec::new());
+        };
+        let mut rarest_first = Vec::with_capacity(entities.len());
+        for &entity in entities {
+            rarest_first.push((graph.entity_row_count(entity)?, entity));
+        }
+        rarest_first.sort_unstable();
+        let mut chosen: Vec<(usize, f32)> = Vec::with_capacity(k);
+        for (_, entity) in rarest_first {
+            let left = k.saturating_sub(chosen.len());
+            if left == 0 {
+                break;
+            }
+            let rows: Vec<usize> = graph
+                .rows_of_entity(entity)?
+                .into_iter()
+                .map(|row| row as usize)
+                .filter(|&row| {
+                    scope.is_none_or(|s| s.contains(row)) && chosen.iter().all(|(c, _)| *c != row)
+                })
+                .collect();
+            let picked: Vec<(usize, f32)> = match &self.vecs {
+                Some(vecs) if !q.is_empty() => vecs.exact(q, left, rows.into_iter())?,
+                _ => rows.into_iter().take(left).map(|row| (row, 0.0)).collect(),
+            };
+            chosen.extend(picked);
+        }
+        chosen
+            .into_iter()
+            .map(|(row, sim)| Ok((self.hydrate(row)?, sim)))
+            .collect()
+    }
+
+    pub fn expand(
+        &self,
+        seeds: &[String],
+        hops: u8,
+        max_neighbors: usize,
+        follow_entities: bool,
+    ) -> Result<Vec<Record>> {
         let graph = self
             .graph
             .as_ref()
@@ -403,7 +472,7 @@ impl Pack {
             }
         }
         graph
-            .expand(&rows, hops, max_neighbors)?
+            .expand(&rows, hops, max_neighbors, follow_entities)?
             .into_iter()
             .map(|row| self.hydrate(row as usize))
             .collect()
@@ -597,6 +666,43 @@ impl Pack {
             out.insert(id.clone(), ((1.0 + dot) / 2.0).clamp(0.0, 1.0));
         }
         Ok(out)
+    }
+}
+
+fn open_entities(dir: &Path, rows: usize, graph: &graph::Reader) -> Option<entities::Reader> {
+    match read_entities(dir, rows, graph) {
+        Ok(found) => found,
+        Err(refusal) => {
+            eprintln!("rhebok: {refusal}");
+            None
+        }
+    }
+}
+
+pub fn read_entities(
+    dir: &Path,
+    rows: usize,
+    graph: &graph::Reader,
+) -> std::result::Result<Option<entities::Reader>, String> {
+    let graph_entities = graph.entity_count();
+    match entities::Reader::open(dir, rows) {
+        Ok(Some(_)) if graph.entity_digest().is_none() => Ok(None),
+        Ok(Some(r)) if r.len() != graph_entities => Err(format!(
+            "pack.entities names {} entities but pack.graph links {graph_entities} — \
+             ignoring it, so no entity is matched. Run `rhebok index --compact` to republish.",
+            r.len()
+        )),
+        Ok(Some(r)) if graph.entity_digest() != Some(r.digest()) => Err(
+            "pack.entities and pack.graph name different entities — they are from \
+             different generations, so ignoring pack.entities and matching no entity. \
+             Run `rhebok index --compact` to republish."
+                .to_string(),
+        ),
+        Ok(found) => Ok(found),
+        Err(e) => Err(format!(
+            "{e:#}; ignoring it, so no entity is matched. \
+             Run `rhebok index --compact` to republish."
+        )),
     }
 }
 

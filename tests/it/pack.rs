@@ -1901,3 +1901,688 @@ fn pack_reports_document_frequency_and_rows_per_analyzed_term() {
     assert_eq!(pack.term_df("zzzabsent"), 0);
     assert!(pack.rows_with_term("zzzabsent").is_empty());
 }
+
+use rhebok::entities::normalize;
+use rhebok::model::{Document, SourceType};
+use rhebok::pack::{entities, graph};
+
+fn chunk_of(doc: usize, ord: usize) -> String {
+    format!("doc{doc:03}:{ord}")
+}
+
+fn row_of(doc: usize, ord: usize) -> u32 {
+    (doc * 2 + ord) as u32
+}
+
+fn entity_source(
+    docs: usize,
+    mentions: &[(usize, usize, &str, &str)],
+) -> (Vec<String>, graph::Source) {
+    let ids: Vec<String> = (0..docs)
+        .flat_map(|d| [chunk_of(d, 0), chunk_of(d, 1)])
+        .collect();
+    let documents: Vec<String> = (0..docs).map(|d| format!("doc{d:03}")).collect();
+    let source = graph::Source {
+        chunks: (0..docs)
+            .flat_map(|d| (0..2).map(move |o| (chunk_of(d, o), format!("doc{d:03}"), o as i64)))
+            .collect(),
+        documents: documents.clone(),
+        next_chunk: (0..docs)
+            .map(|d| (chunk_of(d, 0), chunk_of(d, 1)))
+            .collect(),
+        links: Vec::new(),
+        mentions: mentions
+            .iter()
+            .map(|(d, o, name, kind)| (chunk_of(*d, *o), name.to_string(), kind.to_string()))
+            .collect(),
+        eligible_documents: documents,
+    };
+    (ids, source)
+}
+
+struct Written {
+    _dir: tempfile::TempDir,
+    graph: graph::Reader,
+    entities: entities::Reader,
+}
+
+fn write_entities(docs: usize, mentions: &[(usize, usize, &str, &str)]) -> Written {
+    let dir = tempfile::tempdir().unwrap();
+    let (ids, source) = entity_source(docs, mentions);
+    graph::write(dir.path(), &ids, &source).unwrap();
+    let graph = graph::Reader::open(dir.path(), ids.len()).unwrap().unwrap();
+    let entities = entities::Reader::open(dir.path(), ids.len())
+        .unwrap()
+        .expect("graph::write must publish pack.entities beside pack.graph");
+    Written {
+        _dir: dir,
+        graph,
+        entities,
+    }
+}
+
+#[test]
+fn an_entity_in_one_document_is_not_linkable() {
+    let w = write_entities(
+        40,
+        &[
+            (0, 0, "Solo Person", "person"),
+            (0, 1, "Solo Person", "person"),
+            (1, 0, "Pair Person", "person"),
+            (2, 1, "Pair Person", "person"),
+        ],
+    );
+    assert_eq!(
+        w.entities.lookup("solo person"),
+        None,
+        "two rows of ONE document must not make an entity linkable"
+    );
+    assert!(w.graph.entities_of(row_of(0, 0)).unwrap().is_empty());
+    assert!(w.graph.entities_of(row_of(0, 1)).unwrap().is_empty());
+    let pair = w
+        .entities
+        .lookup("pair person")
+        .expect("the control entity in two documents must be linkable");
+    assert_eq!(w.entities.len(), 1);
+    assert_eq!(w.graph.entities_of(row_of(1, 0)).unwrap(), vec![pair]);
+}
+
+#[test]
+fn an_entity_above_the_share_cap_is_not_linkable() {
+    assert_eq!(graph::LINK_MAX_PERCENT, 5);
+    let mentions = [
+        (0, 0, "Three Docs", "organisation"),
+        (1, 0, "Three Docs", "organisation"),
+        (2, 0, "Three Docs", "organisation"),
+        (3, 0, "Two Docs", "organisation"),
+        (4, 0, "Two Docs", "organisation"),
+    ];
+    let w = write_entities(40, &mentions);
+    assert_eq!(
+        w.entities.lookup("three docs"),
+        None,
+        "3 of 40 documents is 7.5%, above the 5% cap"
+    );
+    assert!(
+        w.entities.lookup("two docs").is_some(),
+        "2 of 40 documents is exactly 5%, which the cap admits"
+    );
+    assert!(w.graph.entities_of(row_of(0, 0)).unwrap().is_empty());
+
+    let wider = write_entities(60, &mentions);
+    assert!(
+        wider.entities.lookup("three docs").is_some(),
+        "3 of 60 documents is 5% again, so the same entity links in a larger corpus"
+    );
+}
+
+#[test]
+fn a_linkable_entity_lists_its_rows_sorted() {
+    let w = write_entities(
+        40,
+        &[
+            (7, 1, "Graham Kendall", "person"),
+            (2, 0, "Graham Kendall", "person"),
+            (7, 0, "Graham Kendall", "person"),
+            (7, 0, "ACME-42", "id"),
+            (9, 1, "ACME-42", "id"),
+        ],
+    );
+    let graham = w.entities.lookup("graham kendall").unwrap();
+    let acme = w.entities.lookup("acme-42").unwrap();
+    assert_eq!(
+        w.graph.rows_of_entity(graham).unwrap(),
+        vec![row_of(2, 0), row_of(7, 0), row_of(7, 1)]
+    );
+    assert_eq!(
+        w.graph.rows_of_entity(acme).unwrap(),
+        vec![row_of(7, 0), row_of(9, 1)]
+    );
+    let mut both = vec![graham, acme];
+    both.sort_unstable();
+    assert_eq!(w.graph.entities_of(row_of(7, 0)).unwrap(), both);
+    assert_eq!(w.graph.entities_of(row_of(7, 1)).unwrap(), vec![graham]);
+    assert!(w.graph.entities_of(row_of(3, 0)).unwrap().is_empty());
+    assert!(w.graph.rows_of_entity(w.entities.len() as u32).is_err());
+    assert!(w.graph.entities_of(80).is_err());
+}
+
+#[test]
+fn pack_entities_round_trips_names_kinds_and_lookup() {
+    let w = write_entities(
+        60,
+        &[
+            (0, 0, "Pillay's", "person"),
+            (1, 0, "Pillay's", "person"),
+            (2, 1, "Pillay", "name"),
+            (3, 0, "Zed Tie", "person"),
+            (4, 0, "zed tie", "organisation"),
+        ],
+    );
+    assert_eq!(w.entities.len(), 2);
+    let pillay = w.entities.lookup("pillay").unwrap();
+    let zed = w.entities.lookup("zed tie").unwrap();
+    assert_eq!((pillay, zed), (0, 1), "entities are numbered in key order");
+    assert_eq!(
+        w.entities.name(pillay),
+        Some("Pillay's"),
+        "the majority surface name wins even though it sorts after the minority"
+    );
+    assert_eq!(
+        w.entities.kind(pillay),
+        Some("person"),
+        "the majority kind wins even though it sorts after the minority"
+    );
+    assert_eq!(w.entities.documents(pillay), Some(3));
+    assert_eq!(w.entities.name(zed), Some("Zed Tie"));
+    assert_eq!(w.entities.kind(zed), Some("organisation"));
+    assert_eq!(w.entities.documents(zed), Some(2));
+    assert_eq!(
+        w.entities.name(2),
+        None,
+        "an ordinal past the end has no name"
+    );
+    assert_eq!(w.entities.kind(2), None);
+    assert_eq!(w.entities.documents(2), None);
+    assert_eq!(
+        w.entities.lookup("Pillay"),
+        None,
+        "lookup takes a normalised key"
+    );
+    assert_eq!(w.entities.lookup("nobody"), None);
+    assert_eq!(w.entities.lookup("zed"), None, "a prefix is not a key");
+    assert_eq!(w.entities.lookup("zed tie "), None);
+    assert_eq!(w.entities.lookup("zzz"), None, "past the last key");
+    for prefix in ["zed ", "zed tie", "pil", "", "pillay"] {
+        assert!(w.entities.has_key_starting_with(prefix), "{prefix:?}");
+    }
+    for prefix in ["zed tie ", "pillay ", "a", "zzz", "zed  "] {
+        assert!(!w.entities.has_key_starting_with(prefix), "{prefix:?}");
+    }
+    assert_eq!(
+        w.graph.rows_of_entity(pillay).unwrap(),
+        vec![row_of(0, 0), row_of(1, 0), row_of(2, 1)]
+    );
+}
+
+#[test]
+fn pack_entities_from_another_generation_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ids, source) = entity_source(
+        40,
+        &[
+            (0, 0, "Ada Lovelace", "person"),
+            (1, 0, "Ada Lovelace", "person"),
+        ],
+    );
+    graph::write(dir.path(), &ids, &source).unwrap();
+    assert!(entities::Reader::open(dir.path(), ids.len() + 1).is_err());
+    assert!(entities::Reader::open(dir.path(), ids.len())
+        .unwrap()
+        .is_some());
+    std::fs::remove_file(dir.path().join(entities::ENTITIES_FILE)).unwrap();
+    assert!(entities::Reader::open(dir.path(), ids.len())
+        .unwrap()
+        .is_none());
+}
+
+fn entity_indexer(dir: &std::path::Path, enabled: bool) -> rhebok::index::Indexer {
+    let store = rhebok::store::Store::open(dir, 4).unwrap();
+    let mut cfg = rhebok::config::Config::default();
+    cfg.entities.enabled = enabled;
+    rhebok::index::Indexer::new(
+        store,
+        Box::new(crate::common::FakeEmbedder {
+            calls: Default::default(),
+            queries: Default::default(),
+        }),
+        cfg,
+    )
+}
+
+fn plain_note(i: usize) -> Document {
+    Document::new(
+        SourceType::Markdown,
+        &format!("file:///notes/n{i}.md"),
+        &format!("n{i}"),
+        &format!("plain lowercase filler about topic {i} with nothing named in it"),
+    )
+}
+
+fn named_note(i: usize, text: &str) -> Document {
+    Document::new(
+        SourceType::Markdown,
+        &format!("file:///notes/n{i}.md"),
+        &format!("n{i}"),
+        text,
+    )
+}
+
+fn transcript(i: usize) -> Document {
+    Document::new(
+        SourceType::Transcript,
+        &format!("claude-session:///sessions/t{i}.jsonl"),
+        &format!("t{i}"),
+        &format!("user asked about lowercase topic {i} and the assistant answered"),
+    )
+}
+
+fn publish_with_graph(store: &rhebok::store::Store, dir: &std::path::Path) -> Vec<String> {
+    let rows = store.all_rows_for_pack().unwrap();
+    let ids: Vec<String> = rows.iter().map(|(r, _)| r.chunk_id.clone()).collect();
+    std::fs::create_dir_all(dir).unwrap();
+    Pack::build(
+        dir,
+        "fake@4",
+        4,
+        rows,
+        &Default::default(),
+        &Default::default(),
+    )
+    .unwrap();
+    graph::write(dir, &ids, &store.graph_for_pack().unwrap()).unwrap();
+    ids
+}
+
+fn published_entities(store: &rhebok::store::Store) -> (tempfile::TempDir, entities::Reader) {
+    let dir = tempfile::tempdir().unwrap();
+    let ids = publish_with_graph(store, dir.path());
+    let reader = entities::Reader::open(dir.path(), ids.len())
+        .unwrap()
+        .unwrap();
+    (dir, reader)
+}
+
+fn first_chunk(store: &rhebok::store::Store, doc: &Document) -> String {
+    store
+        .all_rows_for_pack()
+        .unwrap()
+        .into_iter()
+        .map(|(r, _)| r)
+        .find(|r| r.doc_id == doc.id)
+        .map(|r| r.chunk_id)
+        .unwrap()
+}
+
+#[test]
+fn an_entity_edited_out_of_one_of_its_two_documents_stops_linking() {
+    let dir = tempfile::tempdir().unwrap();
+    let idx = entity_indexer(dir.path(), true);
+    let mut docs: Vec<Document> = (2..40).map(plain_note).collect();
+    docs.push(named_note(0, "Graham Kendall reviewed the pooling design."));
+    docs.push(named_note(1, "Graham Kendall signed off the rollout."));
+    idx.index_documents(&docs).unwrap();
+    let key = normalize("Graham Kendall");
+    {
+        let (_d, before) = published_entities(idx.store());
+        assert!(
+            before.lookup(&key).is_some(),
+            "the fixture must link Graham Kendall across its two notes first"
+        );
+    }
+
+    docs.pop();
+    docs.push(named_note(1, "someone signed off the rollout."));
+    idx.index_documents(&docs).unwrap();
+    let (_d, after) = published_entities(idx.store());
+    assert_eq!(
+        after.lookup(&key),
+        None,
+        "with one document left the entity no longer links anything"
+    );
+}
+
+#[test]
+fn a_transcript_project_mention_is_never_linkable() {
+    let dir = tempfile::tempdir().unwrap();
+    let idx = entity_indexer(dir.path(), false);
+    let notes: Vec<Document> = (0..40).map(plain_note).collect();
+    let sessions: Vec<Document> = (0..2).map(transcript).collect();
+    let all: Vec<Document> = notes.iter().chain(&sessions).cloned().collect();
+    idx.index_documents(&all).unwrap();
+    let store = idx.store();
+    for doc in &sessions {
+        store
+            .mention_entity(&first_chunk(store, doc), "rhebok", "project")
+            .unwrap();
+        store
+            .mention_entity(&first_chunk(store, doc), "notes/a.md", "file")
+            .unwrap();
+    }
+    for doc in &notes[0..2] {
+        store
+            .mention_entity(&first_chunk(store, doc), "rhebok", "project")
+            .unwrap();
+        store
+            .mention_entity(&first_chunk(store, doc), "notes/a.md", "file")
+            .unwrap();
+    }
+    for doc in &notes[2..4] {
+        store
+            .mention_entity(&first_chunk(store, doc), "Ada Control", "person")
+            .unwrap();
+    }
+
+    let (_d, linked) = published_entities(store);
+    assert!(
+        linked.lookup("ada control").is_some(),
+        "the control person in two notes must link"
+    );
+    assert_eq!(linked.lookup("rhebok"), None, "a project is never linkable");
+    assert_eq!(
+        linked.lookup("notes/a.md"),
+        None,
+        "a file is never linkable"
+    );
+    assert_eq!(linked.len(), 1);
+}
+
+#[test]
+fn a_transcript_mention_never_counts_and_transcripts_do_not_widen_the_cap() {
+    let dir = tempfile::tempdir().unwrap();
+    let idx = entity_indexer(dir.path(), false);
+    let notes: Vec<Document> = (0..20).map(plain_note).collect();
+    let sessions: Vec<Document> = (0..20).map(transcript).collect();
+    let all: Vec<Document> = notes.iter().chain(&sessions).cloned().collect();
+    idx.index_documents(&all).unwrap();
+    let store = idx.store();
+    for doc in &sessions[0..2] {
+        store
+            .mention_entity(&first_chunk(store, doc), "Session Person", "person")
+            .unwrap();
+    }
+    for doc in &notes[0..2] {
+        store
+            .mention_entity(&first_chunk(store, doc), "Note Person", "person")
+            .unwrap();
+    }
+
+    let (_d, linked) = published_entities(store);
+    assert_eq!(
+        linked.lookup("session person"),
+        None,
+        "mentions in transcripts never make an entity linkable"
+    );
+    assert_eq!(
+        linked.lookup("note person"),
+        None,
+        "2 of 20 notes is 10%: the 20 transcripts must not count toward the total"
+    );
+
+    let more: Vec<Document> = (20..40).map(plain_note).collect();
+    idx.index_documents(&more).unwrap();
+    let (_d, wider) = published_entities(store);
+    assert!(
+        wider.lookup("note person").is_some(),
+        "2 of 40 notes is 5%, so the same mentions link once the notes alone reach 40"
+    );
+    assert_eq!(wider.lookup("session person"), None);
+}
+
+fn downgrade_to_brngrph1(path: &std::path::Path) {
+    let bytes = std::fs::read(path).unwrap();
+    assert_eq!(&bytes[0..8], b"BRNGRPH2");
+    let field =
+        |i: usize| u32::from_le_bytes(bytes[8 + 4 * i..12 + 4 * i].try_into().unwrap()) as usize;
+    let (rows, docs, adjacent, links) = (field(0), field(1), field(2), field(3));
+    let words = 3 * rows + 2 * docs + adjacent + links + 2;
+    let header = 8 + 4 * 6 + 8;
+    let mut v1 = b"BRNGRPH1".to_vec();
+    v1.extend_from_slice(&bytes[8..24]);
+    v1.extend_from_slice(&bytes[header..header + 4 * words]);
+    std::fs::write(path, v1).unwrap();
+}
+
+#[test]
+fn a_brngrph1_pack_still_opens_and_expands_as_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let idx = entity_indexer(dir.path(), false);
+    let mut body = String::from("# Long\n\n");
+    for i in 0..6 {
+        body.push_str(&format!(
+            "## S{i}\n\n{}\n\n",
+            "filler words here. ".repeat(90)
+        ));
+    }
+    let long = named_note(99, &body);
+    let mut docs: Vec<Document> = (0..40).map(plain_note).collect();
+    docs.push(long.clone());
+    idx.index_documents(&docs).unwrap();
+    let store = idx.store();
+    store
+        .link_documents(&docs[0].id, &long.id, "wikilink")
+        .unwrap();
+    for doc in &docs[1..3] {
+        store
+            .mention_entity(&first_chunk(store, doc), "Ada Control", "person")
+            .unwrap();
+    }
+
+    let v2 = tempfile::tempdir().unwrap();
+    let ids = publish_with_graph(store, v2.path());
+    let v1 = tempfile::tempdir().unwrap();
+    publish_with_graph(store, v1.path());
+    downgrade_to_brngrph1(&v1.path().join(graph::GRAPH_FILE));
+
+    let modern = Pack::open(v2.path(), "fake@4", 4).unwrap();
+    assert!(modern.entities().is_some_and(|e| e.len() == 1));
+    let old = Pack::open(v1.path(), "fake@4", 4).unwrap();
+    assert!(old.has_graph(), "a BRNGRPH1 pack.graph must still open");
+    assert!(
+        old.entities().is_none(),
+        "a BRNGRPH1 graph has no entity arm, so pack.entities beside it cannot be joined"
+    );
+    let reader = graph::Reader::open(v1.path(), ids.len()).unwrap().unwrap();
+    assert!(reader.entities_of(0).unwrap().is_empty());
+
+    let mut nonempty = 0;
+    for seed in &ids {
+        let seeds = vec![seed.clone()];
+        for (hops, max) in [(1u8, 5usize), (2, 12)] {
+            let from_old: Vec<String> = old
+                .expand(&seeds, hops, max, true)
+                .unwrap()
+                .into_iter()
+                .map(|r| r.chunk_id)
+                .collect();
+            let from_store: Vec<String> = store
+                .expand(&seeds, hops, max)
+                .unwrap()
+                .into_iter()
+                .map(|h| h.chunk_id)
+                .collect();
+            assert_eq!(from_old, from_store, "seed {seed} hops {hops} max {max}");
+            nonempty += usize::from(!from_old.is_empty());
+        }
+    }
+    assert!(nonempty > 0, "the fixture must expand to something");
+}
+
+fn entity_record(chunk_id: &str) -> Record {
+    let (doc, _) = chunk_id.split_once(':').unwrap();
+    Record {
+        chunk_id: chunk_id.to_string(),
+        doc_id: doc.to_string(),
+        text: format!("plain text of {chunk_id}"),
+        heading_path: String::new(),
+        uri: format!("file:///{doc}.md"),
+        title: doc.to_string(),
+        page_no: None,
+        source_type: "markdown".into(),
+        inbound: 0,
+        lifecycle: Default::default(),
+        last_used: None,
+        memory: None,
+    }
+}
+
+fn pack_with_entities(dir: &std::path::Path, mentions: &[(usize, usize, &str, &str)]) {
+    let (ids, source) = entity_source(40, mentions);
+    let rows: Vec<(Record, Vec<f32>)> = ids
+        .iter()
+        .map(|id| (entity_record(id), Vec::new()))
+        .collect();
+    Pack::build(
+        dir,
+        "fake@4",
+        4,
+        rows,
+        &Default::default(),
+        &Default::default(),
+    )
+    .unwrap();
+    graph::write(dir, &ids, &source).unwrap();
+}
+
+#[test]
+fn pack_entities_from_another_generation_with_the_same_shape_is_not_joined() {
+    let ours = tempfile::tempdir().unwrap();
+    pack_with_entities(
+        ours.path(),
+        &[
+            (0, 0, "Ada Lovelace", "person"),
+            (1, 0, "Ada Lovelace", "person"),
+        ],
+    );
+    let theirs = tempfile::tempdir().unwrap();
+    pack_with_entities(
+        theirs.path(),
+        &[
+            (2, 0, "Bob Builder", "person"),
+            (3, 0, "Bob Builder", "person"),
+        ],
+    );
+    let ours_open = Pack::open(ours.path(), "fake@4", 4).unwrap();
+    assert!(
+        ours_open.entities().is_some_and(|e| e.len() == 1),
+        "the matching pair must join"
+    );
+    drop(ours_open);
+
+    std::fs::copy(
+        theirs.path().join(entities::ENTITIES_FILE),
+        ours.path().join(entities::ENTITIES_FILE),
+    )
+    .unwrap();
+    let mixed = Pack::open(ours.path(), "fake@4", 4).unwrap();
+    assert!(mixed.has_graph());
+    assert!(
+        mixed.entities().is_none(),
+        "same rows and same entity count, but another generation's keys: \
+         entity 0 would be named Bob Builder while the graph lists Ada Lovelace's rows"
+    );
+}
+
+fn compaction_corpus(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    let ollama = crate::common::fake_ollama();
+    let notes = dir.join("notes");
+    std::fs::create_dir_all(&notes).unwrap();
+    for i in 0..40 {
+        std::fs::write(
+            notes.join(format!("n{i}.md")),
+            format!(
+                "# note {i}\n\nplain lowercase filler about topic {i} with nothing named in it."
+            ),
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        notes.join("a.md"),
+        "# a\n\nGraham Kendall reviewed the pooling design.",
+    )
+    .unwrap();
+    std::fs::write(
+        notes.join("b.md"),
+        "# b\n\nGraham Kendall signed off the rollout.",
+    )
+    .unwrap();
+    let cfg = dir.join("config.toml");
+    std::fs::write(
+        &cfg,
+        format!(
+            "index_transcripts = false\nsources = [\"{}\"]\n\n[embed]\nollama_url = \"{ollama}\"\n\n[entities]\nenabled = true\n",
+            notes.display()
+        ),
+    )
+    .unwrap();
+    (cfg, dir.join("db"))
+}
+
+fn run_rhebok(db: &std::path::Path, cfg: &std::path::Path, args: &[&str]) {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_rhebok"))
+        .args(args)
+        .env("RHEBOK_DB", db)
+        .env("RHEBOK_CONFIG", cfg)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "rhebok {args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn compaction_publishes_the_same_entity_arm_and_entities_as_a_full_index() {
+    let t = tempfile::tempdir().unwrap();
+    let (cfg, db) = compaction_corpus(t.path());
+    run_rhebok(&db, &cfg, &["index"]);
+    let graph_after_index = std::fs::read(db.join(graph::GRAPH_FILE)).unwrap();
+    let entities_after_index = std::fs::read(db.join(entities::ENTITIES_FILE)).unwrap();
+    let rows = Manifest::read(&db).unwrap().rows;
+    let linked = entities::Reader::open(&db, rows).unwrap().unwrap();
+    assert!(
+        linked.lookup("graham kendall").is_some(),
+        "the full index must link Graham Kendall, or the comparison proves nothing"
+    );
+    drop(linked);
+
+    std::fs::remove_file(db.join(entities::ENTITIES_FILE)).unwrap();
+    run_rhebok(&db, &cfg, &["index", "--compact"]);
+    assert_eq!(
+        std::fs::read(db.join(graph::GRAPH_FILE)).unwrap(),
+        graph_after_index,
+        "compaction must publish the same pack.graph, entity arm included"
+    );
+    assert_eq!(
+        std::fs::read(db.join(entities::ENTITIES_FILE)).unwrap(),
+        entities_after_index,
+        "compaction must publish the same pack.entities"
+    );
+}
+
+#[test]
+fn status_names_a_pack_whose_entities_cannot_be_matched() {
+    use rhebok::status::EntityNames;
+    let dir = tempfile::tempdir().unwrap();
+    let idx = entity_indexer(dir.path(), false);
+    let notes: Vec<Document> = (0..40).map(plain_note).collect();
+    idx.index_documents(&notes).unwrap();
+    let store = idx.store();
+    for doc in &notes[0..2] {
+        store
+            .mention_entity(&first_chunk(store, doc), "Ada Control", "person")
+            .unwrap();
+    }
+    let pack = tempfile::tempdir().unwrap();
+    publish_with_graph(store, pack.path());
+
+    assert!(matches!(
+        EntityNames::read(pack.path()),
+        EntityNames::Usable { entities: 1 }
+    ));
+
+    let file = pack.path().join(entities::ENTITIES_FILE);
+    let whole = std::fs::read(&file).unwrap();
+    std::fs::write(&file, &whole[..whole.len() - 1]).unwrap();
+    assert!(matches!(
+        EntityNames::read(pack.path()),
+        EntityNames::Refused { .. }
+    ));
+
+    std::fs::remove_file(&file).unwrap();
+    assert!(matches!(
+        EntityNames::read(pack.path()),
+        EntityNames::Missing
+    ));
+}

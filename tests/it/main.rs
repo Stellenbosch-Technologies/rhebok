@@ -37,6 +37,7 @@ mod embed_openai;
 mod embed_probe;
 mod embed_source;
 mod enrich;
+mod entities_index;
 mod env_file;
 mod frontmatter_reindex;
 mod hook_contract;

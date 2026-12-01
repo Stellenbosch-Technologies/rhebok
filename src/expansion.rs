@@ -30,27 +30,22 @@ pub fn linked_order(
         .collect()
 }
 
-pub fn interleave<T: Clone + Eq + Hash>(
-    adjacent: &[T],
-    linked: &[T],
-    max_neighbors: usize,
-) -> Vec<T> {
+pub fn interleave<T: Clone + Eq + Hash>(arms: &[&[T]], max_neighbors: usize) -> Vec<T> {
     let mut seen = HashSet::new();
     let mut chosen = Vec::with_capacity(max_neighbors);
-    let mut a = adjacent.iter().take(max_neighbors);
-    let mut l = linked.iter().take(max_neighbors);
-    loop {
-        let (na, nl) = (a.next(), l.next());
-        if na.is_none() && nl.is_none() {
+    let mut turns: Vec<_> = arms
+        .iter()
+        .map(|arm| arm.iter().take(max_neighbors))
+        .collect();
+    while chosen.len() < max_neighbors {
+        let round: Vec<&T> = turns.iter_mut().filter_map(Iterator::next).collect();
+        if round.is_empty() {
             break;
         }
-        for id in [na, nl].into_iter().flatten() {
+        for id in round {
             if chosen.len() < max_neighbors && seen.insert(id) {
                 chosen.push(id.clone());
             }
-        }
-        if chosen.len() >= max_neighbors {
-            break;
         }
     }
     chosen
@@ -89,10 +84,13 @@ mod tests {
     fn interleave_alternates_and_never_reads_past_each_lists_own_limit() {
         let adjacent = ids(&["x", "a1", "a2", "a3"]);
         let linked = ids(&["x", "l1"]);
-        assert_eq!(interleave(&adjacent, &linked, 3), ids(&["x", "a1", "l1"]));
-        assert_eq!(interleave(&adjacent, &linked, 2), ids(&["x", "a1"]));
         assert_eq!(
-            interleave(&ids(&["x", "y", "z"]), &ids(&["x", "y", "w"]), 2),
+            interleave(&[&adjacent, &linked], 3),
+            ids(&["x", "a1", "l1"])
+        );
+        assert_eq!(interleave(&[&adjacent, &linked], 2), ids(&["x", "a1"]));
+        assert_eq!(
+            interleave(&[&ids(&["x", "y", "z"]), &ids(&["x", "y", "w"])], 2),
             ids(&["x", "y"])
         );
     }

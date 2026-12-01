@@ -2356,7 +2356,7 @@ fn stats_of_a_machine_that_never_indexed_is_zero_but_mid_swap_is_unavailable() {
     let db = fresh.path().join("db");
     unsafe { std::env::set_var("RHEBOK_DB", &db) };
     let never_indexed = stats::stats(&cfg);
-    let graph = rhebok::dashboard::core::graph::graph(&cfg);
+    let graph = rhebok::dashboard::core::graph::graph(&cfg, 2);
     std::fs::create_dir_all(db.with_extension("old")).unwrap();
     let swapping = stats::stats(&cfg);
     unsafe { std::env::set_var("RHEBOK_DB", &good_db) };
@@ -2382,7 +2382,7 @@ fn the_read_only_views_answer_from_the_shared_corpus() {
         stats::Progress::Idle { idle: true }
     ));
 
-    let g = graph::graph(&cfg).unwrap();
+    let g = graph::graph(&cfg, 2).unwrap();
     assert_eq!(g.nodes.len(), 1);
     let id = g.nodes[0].id.clone();
 
@@ -2974,4 +2974,231 @@ fn an_index_records_its_own_outcome_when_nobody_reaps_it() {
         (true, Some(false), Some(1)),
         "{run:?}"
     );
+}
+
+struct EntityGraphFixture {
+    _dir: tempfile::TempDir,
+    snap: rhebok::store::query::GraphSnapshot,
+    docs: Vec<String>,
+}
+
+fn entity_graph_fixture(mentions: &[(usize, &str, &str)]) -> EntityGraphFixture {
+    use rhebok::model::{Document, SourceType};
+    let (dir, idx, _calls) = common::setup();
+    let docs: Vec<Document> = (0..4)
+        .map(|i| {
+            Document::new(
+                SourceType::Markdown,
+                &format!("file:///n/{i}.md"),
+                &format!("n{i}"),
+                &format!("plain filler number {i}"),
+            )
+        })
+        .collect();
+    idx.index_documents(&docs).unwrap();
+    let rows = idx.store().all_rows_for_pack().unwrap();
+    for (doc, name, kind) in mentions {
+        let chunk = rows
+            .iter()
+            .map(|(r, _)| r)
+            .find(|r| r.doc_id == docs[*doc].id)
+            .unwrap();
+        idx.store()
+            .mention_entity(&chunk.chunk_id, name, kind)
+            .unwrap();
+    }
+    let snap = idx.store().graph_snapshot().unwrap();
+    EntityGraphFixture {
+        _dir: dir,
+        snap,
+        docs: docs.into_iter().map(|d| d.id).collect(),
+    }
+}
+
+fn standard_mentions() -> Vec<(usize, &'static str, &'static str)> {
+    vec![
+        (0, "Graham Kendall", "person"),
+        (1, "Graham Kendall", "person"),
+        (2, "graham  kendall's", "name"),
+        (3, "Lone Person", "person"),
+        (3, "alpha", "project"),
+    ]
+}
+
+#[test]
+fn the_graph_returns_only_linkable_entities_by_default() {
+    use rhebok::dashboard::core::graph::{from_snapshot, DEFAULT_MIN_DOCS};
+    let f = entity_graph_fixture(&standard_mentions());
+    let g = from_snapshot(f.snap, DEFAULT_MIN_DOCS);
+
+    let mut names: Vec<&str> = g.entities.iter().map(|e| e.name.as_str()).collect();
+    names.sort();
+    assert_eq!(names, vec!["Graham Kendall", "alpha"]);
+
+    let graham = g
+        .entities
+        .iter()
+        .find(|e| e.name == "Graham Kendall")
+        .unwrap();
+    assert_eq!(graham.kind, "person");
+    assert_eq!(graham.docs, 3);
+
+    let mut sources: Vec<&str> = g
+        .edges
+        .iter()
+        .filter(|e| e.kind == "mentions" && e.to == graham.id)
+        .map(|e| e.from.as_str())
+        .collect();
+    sources.sort();
+    let mut expected: Vec<&str> = f.docs[..3].iter().map(String::as_str).collect();
+    expected.sort();
+    assert_eq!(sources, expected);
+
+    let kept: std::collections::HashSet<&str> = g.entities.iter().map(|e| e.id.as_str()).collect();
+    assert!(
+        g.edges
+            .iter()
+            .filter(|e| e.kind == "mentions")
+            .all(|e| kept.contains(e.to.as_str())),
+        "no mentions edge may point at an entity the graph dropped"
+    );
+}
+
+#[test]
+fn min_docs_one_returns_every_entity() {
+    use rhebok::dashboard::core::graph::from_snapshot;
+    let f = entity_graph_fixture(&standard_mentions());
+    let g = from_snapshot(f.snap, 1);
+    let mut names: Vec<&str> = g.entities.iter().map(|e| e.name.as_str()).collect();
+    names.sort();
+    assert_eq!(names, vec!["Graham Kendall", "Lone Person", "alpha"]);
+}
+
+#[test]
+fn one_name_stored_under_two_kinds_is_one_node_with_the_most_frequent_kind_and_name() {
+    use rhebok::dashboard::core::graph::from_snapshot;
+    let f = entity_graph_fixture(&[
+        (0, "Zed Quill", "name"),
+        (1, "Zed Quill", "name"),
+        (2, "zed quill", "person"),
+        (3, "zed quill", "person"),
+        (0, "Mia Ray", "person"),
+        (1, "mia ray", "name"),
+    ]);
+    let g = from_snapshot(f.snap, 2);
+    let zed = g
+        .entities
+        .iter()
+        .filter(|e| e.name.eq_ignore_ascii_case("zed quill"))
+        .collect::<Vec<_>>();
+    assert_eq!(zed.len(), 1, "one node per normalised name");
+    assert_eq!(zed[0].docs, 4);
+    let mia = g
+        .entities
+        .iter()
+        .find(|e| e.name.eq_ignore_ascii_case("mia ray"))
+        .unwrap();
+    assert_eq!(mia.kind, "name", "a kind tie breaks lexically");
+    assert_eq!(mia.name, "Mia Ray", "a name tie breaks lexically");
+}
+
+#[test]
+fn the_graph_endpoint_reads_min_docs_from_the_query() {
+    let addr = server_over_temp_corpus();
+    let _guard = ENV_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+    for path in [
+        "/api/graph",
+        "/api/graph?min_docs=1",
+        "/api/graph?min_docs=x",
+    ] {
+        let (status, body) = get(addr, path);
+        assert_eq!(status, 200, "{path}");
+        let g: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert!(g["entities"].is_array(), "{path}");
+    }
+}
+
+#[test]
+fn the_graph_caps_its_entities_keeps_the_most_linked_and_reports_the_total() {
+    use rhebok::dashboard::core::graph::{from_snapshot, MAX_GRAPH_ENTITIES};
+    let f = entity_graph_fixture(&standard_mentions());
+    let mut snap = f.snap;
+    let doc = snap.nodes[0].id.clone();
+    let other = snap.nodes[1].id.clone();
+    for i in 0..(MAX_GRAPH_ENTITIES + 5) {
+        let id = format!("name:filler {i:04}");
+        snap.entities.push(rhebok::store::query::GraphEntity {
+            id: id.clone(),
+            name: format!("filler {i:04}"),
+            kind: "name".into(),
+        });
+        for d in [&doc, &other] {
+            snap.edges.push(rhebok::store::query::GraphEdge {
+                from: d.clone(),
+                to: id.clone(),
+                kind: "mentions".into(),
+            });
+        }
+    }
+    snap.entities.push(rhebok::store::query::GraphEntity {
+        id: "project:orphan".into(),
+        name: "orphan".into(),
+        kind: "project".into(),
+    });
+    snap.edges.push(rhebok::store::query::GraphEdge {
+        from: doc.clone(),
+        to: "project:orphan".into(),
+        kind: "mentions".into(),
+    });
+    let g = from_snapshot(snap, 2);
+    assert_eq!(g.entities.len(), MAX_GRAPH_ENTITIES + 2);
+    assert_eq!(g.entities_shown as usize, MAX_GRAPH_ENTITIES);
+    assert_eq!(g.entities_total as usize, MAX_GRAPH_ENTITIES + 6);
+    assert!(g.entities.iter().any(|e| e.id == "project:orphan"));
+    assert!(g
+        .edges
+        .iter()
+        .any(|e| e.kind == "mentions" && e.to == "project:orphan"));
+    assert_eq!(
+        g.entities[0].name, "Graham Kendall",
+        "the entity in the most documents is kept first"
+    );
+    assert!(
+        g.entities.iter().any(|e| e.name == "filler 0398")
+            && !g.entities.iter().any(|e| e.name == "filler 0399"),
+        "ties break on id, so the cut is deterministic"
+    );
+    let kept: std::collections::HashSet<&str> = g.entities.iter().map(|e| e.id.as_str()).collect();
+    assert!(g
+        .edges
+        .iter()
+        .filter(|e| e.kind == "mentions")
+        .all(|e| kept.contains(e.to.as_str())));
+}
+
+#[test]
+fn with_entities_off_the_graph_draws_no_extracted_entity_but_keeps_the_others() {
+    use rhebok::dashboard::core::graph::from_snapshot_for;
+    let mut mentions = standard_mentions();
+    mentions.push((0, "alpha", "project"));
+    let off = rhebok::config::Config::default();
+    let f = entity_graph_fixture(&mentions);
+    let snap = f.snap.clone();
+    let g = from_snapshot_for(&off, snap, 1);
+    let names: Vec<&str> = g.entities.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(names, vec!["alpha"]);
+    assert_eq!((g.entities_total, g.entities_shown), (0, 0));
+    let kept: std::collections::HashSet<&str> = g.entities.iter().map(|e| e.id.as_str()).collect();
+    assert!(g
+        .edges
+        .iter()
+        .filter(|e| e.kind == "mentions")
+        .all(|e| kept.contains(e.to.as_str())));
+
+    let mut on = rhebok::config::Config::default();
+    on.entities.enabled = true;
+    let g = from_snapshot_for(&on, f.snap, 1);
+    let mut names: Vec<&str> = g.entities.iter().map(|e| e.name.as_str()).collect();
+    names.sort();
+    assert_eq!(names, vec!["Graham Kendall", "Lone Person", "alpha"]);
 }

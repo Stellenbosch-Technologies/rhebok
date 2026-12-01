@@ -232,7 +232,10 @@ pub(super) fn handle(mut stream: TcpStream, source: &ConfigSource, agents: Optio
             &mut stream,
             core::version::version(query.split('&').any(|p| p == "refresh=1")),
         ),
-        "/api/graph" => core_result(&mut stream, core::graph::graph(&source.current())),
+        "/api/graph" => core_result(
+            &mut stream,
+            core::graph::graph(&source.current(), min_docs(query)),
+        ),
         "/api/document" => core_result(
             &mut stream,
             core::document::document(&source.current(), &query_param(query, "id")),
@@ -382,6 +385,12 @@ fn first_param(query: &str, name: &str) -> String {
         .find(|(k, _)| *k == name)
         .map(|(_, v)| url_decode(v))
         .unwrap_or_default()
+}
+
+fn min_docs(query: &str) -> u32 {
+    query_param(query, "min_docs")
+        .parse()
+        .unwrap_or(core::graph::DEFAULT_MIN_DOCS)
 }
 
 fn raw_tier(query: &str) -> Option<u8> {
@@ -718,5 +727,18 @@ mod tests {
         assert_eq!(content_type_for("license.txt"), "text/plain; charset=utf-8");
         assert_eq!(content_type_for("index.html"), "text/html");
         assert_eq!(content_type_for("settings"), "text/html");
+    }
+}
+
+#[cfg(test)]
+mod min_docs_tests {
+    use super::min_docs;
+
+    #[test]
+    fn the_graph_query_defaults_min_docs_to_two_and_reads_an_explicit_value() {
+        assert_eq!(min_docs(""), 2);
+        assert_eq!(min_docs("min_docs=x"), 2);
+        assert_eq!(min_docs("min_docs=1"), 1);
+        assert_eq!(min_docs("a=b&min_docs=5"), 5);
     }
 }

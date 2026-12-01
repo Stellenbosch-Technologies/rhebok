@@ -839,3 +839,309 @@ fn a_name_query_finds_the_chunk_that_names_it() {
     assert!(boost.boosted >= gate);
     assert!(boost.boosted > boost.unboosted);
 }
+
+const ENTITY_QUERY: &str = "what did Nelishia Pillay write";
+const UNSPOKEN: &str = "unspoken:0";
+
+fn entity_query_pack(dir: &std::path::Path) {
+    let q = common::hash_vec(ENTITY_QUERY);
+    let mut rows: Vec<(rhebok::pack::records::Record, Vec<f32>)> = (0..200)
+        .map(|i| {
+            (
+                name_record(&format!("filler{i:04}:0"), "plain filler words"),
+                at_cosine(&q, 0.9 - 0.004 * i as f32),
+            )
+        })
+        .collect();
+    rows.push((
+        name_record("named:0", "Nelishia Pillay wrote on hyper-heuristics"),
+        at_cosine(&q, 0.95),
+    ));
+    rows.push((
+        name_record(UNSPOKEN, "the group lead reviewed the timetable draft"),
+        at_cosine(&q, -0.9),
+    ));
+    rows.sort_by(|a, b| a.0.chunk_id.cmp(&b.0.chunk_id));
+    let ids: Vec<String> = rows.iter().map(|(r, _)| r.chunk_id.clone()).collect();
+    let documents: Vec<String> = rows.iter().map(|(r, _)| r.doc_id.clone()).collect();
+    let source = rhebok::pack::graph::Source {
+        chunks: rows
+            .iter()
+            .map(|(r, _)| (r.chunk_id.clone(), r.doc_id.clone(), 0))
+            .collect(),
+        documents: documents.clone(),
+        next_chunk: Vec::new(),
+        links: Vec::new(),
+        mentions: ["named:0", UNSPOKEN]
+            .iter()
+            .map(|c| {
+                (
+                    c.to_string(),
+                    "Nelishia Pillay".to_string(),
+                    "person".to_string(),
+                )
+            })
+            .collect(),
+        eligible_documents: documents,
+    };
+    rhebok::pack::Pack::build(
+        dir,
+        "fake@4",
+        4,
+        rows,
+        &Default::default(),
+        &Default::default(),
+    )
+    .unwrap();
+    rhebok::pack::graph::write(dir, &ids, &source).unwrap();
+}
+
+fn entity_search(
+    pack: &std::sync::Arc<rhebok::pack::Pack>,
+    enabled: bool,
+    matching: bool,
+    rare_word: f32,
+) -> rhebok::retrieve::Explain {
+    let tier1 = rhebok::config::Profile::tier(1);
+    let mut cfg = rhebok::config::Config::default();
+    cfg.entities.enabled = enabled;
+    cfg.entities.match_query = matching;
+    cfg.weights.rare_word = rare_word;
+    let retriever = rhebok::retrieve_from_opened(
+        &cfg,
+        rhebok::config::Surface::Hook,
+        &tier1,
+        Box::new(common::FakeEmbedder::default()),
+        Some(pack.clone()),
+        Ok(None),
+    )
+    .unwrap();
+    assert!(retriever.store().is_none(), "tier 1 opens no database");
+    retriever
+        .search_explained(ENTITY_QUERY, &tier1, 0.0, 1_000_000)
+        .unwrap()
+}
+
+fn stage_holds(e: &rhebok::retrieve::Explain, stage: &str, chunk_id: &str) -> bool {
+    e.stages
+        .iter()
+        .find(|s| s.name == stage)
+        .is_some_and(|s| s.hits.iter().any(|h| h.chunk_id == chunk_id))
+}
+
+fn opened_entity_pack() -> (tempfile::TempDir, std::sync::Arc<rhebok::pack::Pack>) {
+    let dir = tempfile::tempdir().unwrap();
+    entity_query_pack(dir.path());
+    let pack = rhebok::pack::Pack::open(dir.path(), "fake@4", 4).unwrap();
+    assert!(pack.entities().is_some(), "fixture: the entity is linkable");
+    (dir, std::sync::Arc::new(pack))
+}
+
+#[test]
+fn match_adds_candidates_at_tier_1_without_opening_a_store() {
+    let (_dir, pack) = opened_entity_pack();
+
+    let off = entity_search(&pack, true, false, 0.5);
+    assert!(
+        !stage_holds(&off, "fused", UNSPOKEN),
+        "without match the chunk that mentions the entity in other words is never a candidate"
+    );
+    assert!(off.entities.is_empty());
+
+    let on = entity_search(&pack, true, true, 0.5);
+    assert_eq!(on.entities, ["Nelishia Pillay"]);
+    assert!(!stage_holds(&on, "vector", UNSPOKEN));
+    assert!(!stage_holds(&on, "bm25", UNSPOKEN));
+    assert!(stage_holds(&on, "entities", UNSPOKEN), "{:?}", on.stages);
+    assert!(stage_holds(&on, "fused", UNSPOKEN));
+    let boost = on
+        .boosts
+        .iter()
+        .find(|b| b.chunk_id == UNSPOKEN)
+        .expect("a chunk that mentions the entity is lifted");
+    assert_eq!(boost.share, 1.0);
+    assert!(
+        (boost.unboosted - 0.05).abs() < 0.01,
+        "its relevance is its measured cosine, (1 + -0.9) / 2: {}",
+        boost.unboosted
+    );
+    assert!((boost.boosted - (0.05 + 0.95 * 0.5)).abs() < 0.01);
+    assert_eq!(on.rare_terms.len(), 1, "{:?}", on.rare_terms);
+    assert_eq!(on.rare_terms[0].0, "Nelishia Pillay");
+}
+
+#[test]
+fn match_with_rare_word_zero_adds_candidates_but_lifts_nothing() {
+    let (_dir, pack) = opened_entity_pack();
+    let zero = entity_search(&pack, true, true, 0.0);
+    assert_eq!(zero.entities, ["Nelishia Pillay"]);
+    assert!(stage_holds(&zero, "entities", UNSPOKEN));
+    assert!(zero.boosts.is_empty(), "{:?}", zero.boosts);
+    assert!(zero.rare_terms.is_empty());
+    let pool = &zero
+        .stages
+        .iter()
+        .find(|s| s.name == "fused")
+        .expect("tier 1 records the weighted pool")
+        .hits;
+    let unspoken = pool
+        .iter()
+        .find(|h| h.chunk_id == UNSPOKEN)
+        .expect("still a candidate");
+    assert!(
+        (unspoken.relevance - 0.05).abs() < 0.01,
+        "nothing lifts it: {}",
+        unspoken.relevance
+    );
+}
+
+#[test]
+fn a_mention_is_lifted_by_the_strength_it_is_given() {
+    let (_dir, pack) = opened_entity_pack();
+    for rare_word in [0.25, 0.5, 1.0] {
+        let e = entity_search(&pack, true, true, rare_word);
+        let boost = e
+            .boosts
+            .iter()
+            .find(|b| b.chunk_id == UNSPOKEN)
+            .expect("a chunk that mentions the entity is lifted");
+        let want = boost.unboosted + (1.0 - boost.unboosted) * rare_word;
+        assert!(
+            (boost.boosted - want).abs() < 1e-5,
+            "rare_word {rare_word}: {} lifted to {}, want {want}",
+            boost.unboosted,
+            boost.boosted
+        );
+    }
+}
+
+#[test]
+fn match_is_off_unless_entities_and_match_are_both_on() {
+    let (_dir, pack) = opened_entity_pack();
+    let candidate = |enabled: bool, matching: bool| {
+        let e = entity_search(&pack, enabled, matching, 0.5);
+        stage_holds(&e, "fused", UNSPOKEN)
+    };
+    assert!(candidate(true, true));
+    assert!(!candidate(true, false));
+    assert!(
+        !candidate(false, true),
+        "match without entities is a warning in config check and does nothing"
+    );
+    assert!(!candidate(false, false));
+}
+
+#[test]
+fn a_row_outside_the_scope_is_not_a_candidate_through_an_entity() {
+    let (_dir, pack) = opened_entity_pack();
+    let row = pack.row_of(UNSPOKEN).unwrap();
+    let tier1 = rhebok::config::Profile::tier(1);
+    let search = |excluded: std::collections::BTreeSet<usize>| {
+        rhebok::retrieve::Retriever::packed(
+            pack.clone(),
+            Box::new(common::FakeEmbedder::default()),
+            String::new(),
+        )
+        .with_entity_matches(true)
+        .excluding_rows(&excluded)
+        .search_explained(ENTITY_QUERY, &tier1, 0.0, 1_000_000)
+        .unwrap()
+    };
+    assert!(stage_holds(
+        &search(Default::default()),
+        "entities",
+        UNSPOKEN
+    ));
+    let scoped = search([row].into());
+    assert_eq!(scoped.entities, ["Nelishia Pillay"]);
+    assert!(
+        !stage_holds(&scoped, "fused", UNSPOKEN),
+        "{:?}",
+        scoped.stages
+    );
+}
+
+const CROWD_NAMES: [(&str, usize); 6] = [
+    ("Quillon Marsh", 7),
+    ("Ottoline Brake", 3),
+    ("Perrin Vale", 6),
+    ("Hestia Corbin", 2),
+    ("Lucan Dray", 5),
+    ("Maribel Thorne", 4),
+];
+
+fn crowded_entity_pack(dir: &std::path::Path) {
+    let q = common::hash_vec("who are Quillon Marsh Ottoline Brake");
+    let mut rows: Vec<(rhebok::pack::records::Record, Vec<f32>)> = (0..240)
+        .map(|i| {
+            (
+                name_record(&format!("filler{i:04}:0"), "plain filler words"),
+                at_cosine(&q, 0.9 - 0.003 * i as f32),
+            )
+        })
+        .collect();
+    rows.sort_by(|a, b| a.0.chunk_id.cmp(&b.0.chunk_id));
+    let ids: Vec<String> = rows.iter().map(|(r, _)| r.chunk_id.clone()).collect();
+    let documents: Vec<String> = rows.iter().map(|(r, _)| r.doc_id.clone()).collect();
+    let mut mentions = Vec::new();
+    let mut next = 0;
+    for (name, count) in CROWD_NAMES {
+        for _ in 0..count {
+            mentions.push((ids[next].clone(), name.to_string(), "person".to_string()));
+            next += 1;
+        }
+    }
+    let source = rhebok::pack::graph::Source {
+        chunks: rows
+            .iter()
+            .map(|(r, _)| (r.chunk_id.clone(), r.doc_id.clone(), 0))
+            .collect(),
+        documents: documents.clone(),
+        next_chunk: Vec::new(),
+        links: Vec::new(),
+        mentions,
+        eligible_documents: documents,
+    };
+    rhebok::pack::Pack::build(
+        dir,
+        "fake@4",
+        4,
+        rows,
+        &Default::default(),
+        &Default::default(),
+    )
+    .unwrap();
+    rhebok::pack::graph::write(dir, &ids, &source).unwrap();
+}
+
+#[test]
+fn a_query_naming_six_entities_uses_only_the_four_rarest() {
+    let dir = tempfile::tempdir().unwrap();
+    crowded_entity_pack(dir.path());
+    let pack = std::sync::Arc::new(rhebok::pack::Pack::open(dir.path(), "fake@4", 4).unwrap());
+    let names = pack.entities().expect("fixture: the entities are linkable");
+    for (name, _) in CROWD_NAMES {
+        assert!(names.lookup(&name.to_lowercase()).is_some(), "{name}");
+    }
+    let query = "compare Perrin Vale, Quillon Marsh, Lucan Dray, Ottoline Brake, \
+                 Maribel Thorne and Hestia Corbin";
+    let tier1 = rhebok::config::Profile::tier(1);
+    let explained = rhebok::retrieve::Retriever::packed(
+        pack.clone(),
+        Box::new(common::FakeEmbedder::default()),
+        String::new(),
+    )
+    .with_entity_matches(true)
+    .search_explained(query, &tier1, 0.0, 1_000_000)
+    .unwrap();
+    assert_eq!(
+        explained.entities,
+        [
+            "Lucan Dray",
+            "Ottoline Brake",
+            "Maribel Thorne",
+            "Hestia Corbin"
+        ]
+    );
+    assert!(explained.stages.iter().any(|s| s.name == "entities"));
+}

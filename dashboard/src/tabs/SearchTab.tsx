@@ -129,9 +129,20 @@ function Card({ h, column, dim, injected, threshold, gate, boost }: { h: HitSumm
 function RareTerms({ terms }: { terms: [string, number][] }) {
   return (
     <div className="rounded-md px-3 py-2 text-xs bg-sunken flex flex-wrap items-center gap-x-3 gap-y-1" data-testid="rare-terms">
-      <span className="font-semibold uppercase tracking-wider text-[11px] text-muted">rare words</span>
+      <span className="font-semibold uppercase tracking-wider text-[11px] text-muted" title="The words that were rare enough to lift a result. A name you typed counts as one of them when its chunk holds the whole name.">rare words used for the boost</span>
       {terms.map(([term, weight]) => (
         <span key={term} className="font-mono text-[11px]">{term} <span className="text-muted">weight {weight.toFixed(2)}</span></span>
+      ))}
+    </div>
+  );
+}
+
+function MatchedEntities({ names }: { names: string[] }) {
+  return (
+    <div className="rounded-md px-3 py-2 text-xs bg-sunken flex flex-wrap items-center gap-x-3 gap-y-1" data-testid="matched-entities">
+      <span className="font-semibold uppercase tracking-wider text-[11px] text-muted" title="Up to four names in your question, rarest first, that rhebok recognised in the index, whether or not they lifted a result.">names matched</span>
+      {names.map((name) => (
+        <span key={name} className="text-[11px]">{name}</span>
       ))}
     </div>
   );
@@ -248,6 +259,7 @@ export default function SearchTab({ onHits, suggestion }: { onHits: (docIds: str
           {ex.error === "embedding unavailable" ? "Ollama is not reachable — search needs the embedding model. Graph and Health still work." : ex.error}
         </ErrorBanner>
       )}
+      {!err && ex && !ex.error && !!ex.entities?.length && <MatchedEntities names={ex.entities} />}
       {!err && ex && !ex.error && !!ex.rare_terms?.length && <RareTerms terms={ex.rare_terms} />}
       {!err && ex && !ex.error && (
         <div className="flex gap-2.5 grow min-h-0 overflow-auto">
