@@ -105,6 +105,7 @@ pub struct Entities {
     pub graph: EntityGraph,
     pub names: EntityNames,
     pub eligible_documents: Option<i64>,
+    pub eligible_documents_error: Option<String>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -187,7 +188,12 @@ impl EntityGraph {
 }
 
 impl Entities {
-    fn gather(cfg: &Config, db: &Path, eligible_documents: Option<i64>) -> Entities {
+    fn gather(
+        cfg: &Config,
+        db: &Path,
+        eligible_documents: Option<i64>,
+        eligible_documents_error: Option<String>,
+    ) -> Entities {
         let configured = crate::entities::Extractor::from_config(cfg).configured_id();
         if !cfg.entities.enabled {
             return Entities {
@@ -199,6 +205,7 @@ impl Entities {
                 graph: EntityGraph::NoPack,
                 names: EntityNames::NotRead,
                 eligible_documents: None,
+                eligible_documents_error: None,
             };
         }
         let stamp = crate::index::load_extraction_stamp(db);
@@ -215,6 +222,7 @@ impl Entities {
                 EntityNames::NotRead
             },
             eligible_documents,
+            eligible_documents_error,
         }
     }
 
@@ -276,6 +284,11 @@ impl Entities {
             }
         } else {
             lines.push(format!("{indent}match is off"));
+        }
+        if let Some(error) = &self.eligible_documents_error {
+            lines.push(format!(
+                "{indent}could not count the documents linking can use: {error}"
+            ));
         }
         let minimum = crate::pack::graph::LINK_MIN_ELIGIBLE as i64;
         if let Some(eligible) = self.eligible_documents.filter(|n| *n < minimum) {
@@ -358,11 +371,16 @@ pub fn gather(cfg: &Config) -> StatusReport {
             })
         }
     };
-    let eligible_documents = opened
+    let eligible_count = opened
         .as_ref()
         .ok()
         .filter(|_| cfg.entities.enabled)
-        .and_then(|s| s.count_eligible_documents().ok());
+        .map(|s| s.count_eligible_documents());
+    let (eligible_documents, eligible_documents_error) = match eligible_count {
+        Some(Ok(n)) => (Some(n), None),
+        Some(Err(e)) => (None, Some(format!("{e:#}"))),
+        None => (None, None),
+    };
     let snap = opened
         .map(|s| s.status_snapshot())
         .unwrap_or(crate::store::StatusSnapshot {
@@ -464,7 +482,7 @@ pub fn gather(cfg: &Config) -> StatusReport {
         memories_unavailable,
         usage,
         usage_unavailable,
-        entities: Entities::gather(cfg, &db, eligible_documents),
+        entities: Entities::gather(cfg, &db, eligible_documents, eligible_documents_error),
         model: snap.model,
         configured_model: cfg.embed.model.clone(),
         embed,
@@ -898,13 +916,14 @@ mod tests {
             graph,
             names: EntityNames::NotRead,
             eligible_documents: Some(500),
+            eligible_documents_error: None,
         }
     }
 
     #[test]
     fn status_reports_entities() {
         let dir = tempfile::tempdir().unwrap();
-        let off = Entities::gather(&Config::default(), &dir.path().join("db"), Some(500));
+        let off = Entities::gather(&Config::default(), &dir.path().join("db"), Some(500), None);
         assert_eq!(off.lines(), vec!["entities:   off"]);
 
         let db = dir.path().join("db");
@@ -915,7 +934,7 @@ mod tests {
         .unwrap();
         let mut cfg = Config::default();
         cfg.entities.enabled = true;
-        let read = Entities::gather(&cfg, &db, Some(500));
+        let read = Entities::gather(&cfg, &db, Some(500), None);
         assert_eq!(read.recorded.as_deref(), Some("patterns/1"));
 
         let built = enabled(built_graph(dir.path()));
@@ -973,6 +992,14 @@ mod tests {
             .lines()
             .join("\n")
             .contains("nothing can be linkable yet"));
+
+        let mut failed = enabled(EntityGraph::NoPack);
+        failed.eligible_documents = None;
+        failed.eligible_documents_error = Some("store is busy".to_string());
+        assert!(failed
+            .lines()
+            .join("\n")
+            .contains("could not count the documents linking can use: store is busy"));
 
         let mut stale = enabled(EntityGraph::NoPack);
         stale.recorded = None;

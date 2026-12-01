@@ -1,4 +1,4 @@
-use super::{as_f32_vec, as_f64, as_i64, as_string, first_i64, string_pairs, Store};
+use super::{as_f32_vec, as_f64, as_i64, as_string, string_pairs, Store};
 use anyhow::Result;
 use std::collections::{HashMap, HashSet};
 
@@ -1246,9 +1246,9 @@ impl Store {
     pub fn eligible_document_ids(&self) -> Result<Vec<String>> {
         Ok(self
             .exec(
-                "MATCH (d:Document) \
+                "MATCH (d:Document)-[:HAS_CHUNK]->(:Chunk) \
                  WHERE d.source_type <> $transcript AND d.source_type <> $memory \
-                 RETURN d.id",
+                 RETURN DISTINCT d.id",
                 vec![
                     (
                         "transcript",
@@ -1265,22 +1265,7 @@ impl Store {
     }
 
     pub fn count_eligible_documents(&self) -> Result<i64> {
-        Ok(first_i64(self.exec(
-            "MATCH (d:Document) \
-             WHERE d.source_type <> $transcript AND d.source_type <> $memory \
-             RETURN count(d)",
-            vec![
-                (
-                    "transcript",
-                    Value::String(crate::model::SourceType::Transcript.as_str().to_string()),
-                ),
-                (
-                    "memory",
-                    Value::String(crate::model::SourceType::Memory.as_str().to_string()),
-                ),
-            ],
-        )?)
-        .unwrap_or(0))
+        Ok(self.eligible_document_ids()?.len() as i64)
     }
 
     fn linkable_mentions(
