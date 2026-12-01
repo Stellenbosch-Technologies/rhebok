@@ -511,3 +511,51 @@ fn rhebok_add_never_runs_the_full_extraction_pass() {
         .collect();
     assert!(found.contains(&"Priya Raman".to_string()), "{found:?}");
 }
+
+#[test]
+fn a_document_with_no_chunks_is_not_counted_as_eligible() {
+    let dir = tempfile::tempdir().unwrap();
+    let (idx, _) = indexer(dir.path(), true);
+    let minimum = rhebok::pack::graph::LINK_MIN_ELIGIBLE as i64;
+
+    let docs: Vec<Document> = (0..minimum - 1)
+        .map(|i| {
+            note(
+                &format!("note{i:02}"),
+                &format!("Note number {i} about pooling."),
+            )
+        })
+        .collect();
+    index(&idx, &docs);
+    idx.store()
+        .upsert_document(&note("empty", "a document nothing was chunked from"))
+        .unwrap();
+    index(
+        &idx,
+        &[
+            Document::new(
+                SourceType::Transcript,
+                "claude-session:///sessions/one.jsonl",
+                "one",
+                "a transcript line",
+            ),
+            Document::new(
+                SourceType::Memory,
+                "memory://lesson/one",
+                "one",
+                "a remembered lesson",
+            ),
+        ],
+    );
+
+    let ids = idx.store().eligible_document_ids().unwrap();
+    assert_eq!(ids.len() as i64, minimum - 1);
+    assert_eq!(
+        idx.store().count_eligible_documents().unwrap(),
+        ids.len() as i64
+    );
+    assert!(idx.store().count_eligible_documents().unwrap() < minimum);
+
+    index(&idx, &[note("last", "The note that makes forty.")]);
+    assert_eq!(idx.store().count_eligible_documents().unwrap(), minimum);
+}
