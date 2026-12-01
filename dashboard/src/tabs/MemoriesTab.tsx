@@ -485,19 +485,18 @@ export default function MemoriesTab({ onWritten }: { onWritten: () => void }) {
               key={m.id}
               onClick={() => request({ to: "pick", id: m.id })}
               disabled={locked}
-              className={`w-full text-left px-3 py-2.5 border-t border-sunken flex items-center gap-2.5 min-w-0 disabled:cursor-not-allowed ${m.id === selectedId ? "bg-accent-soft" : ""} ${locked && m.id !== selectedId ? "opacity-50" : ""}`}
+              className={`w-full text-left px-3 py-2.5 border-t border-sunken grid grid-cols-[72px_82px_120px_minmax(0,1fr)_92px] items-center gap-2.5 disabled:cursor-not-allowed ${m.id === selectedId ? "bg-accent-soft" : ""} ${locked && m.id !== selectedId ? "opacity-50" : ""}`}
             >
-              <KindChip kind={m.facts.kind} />
-              <span className="text-[11px] text-muted shrink-0 w-[82px]">{day(m.facts.created)}</span>
-              <span
-                className="text-[11px] text-muted shrink-0 w-[120px] truncate font-mono"
-                title={scopeOf(m)}
-              >
+              <span className="flex">
+                <KindChip kind={m.facts.kind} />
+              </span>
+              <span className="text-[11px] text-muted">{day(m.facts.created)}</span>
+              <span className="text-[11px] text-muted truncate font-mono" title={scopeOf(m)}>
                 {scopeOf(m)}
               </span>
-              <span className="text-xs grow truncate">{firstLine(m.text)}</span>
+              <span className="text-xs truncate">{firstLine(m.text)}</span>
               <span
-                className="font-mono text-[11px] text-muted shrink-0 w-[92px] truncate text-right"
+                className="font-mono text-[11px] text-muted truncate text-right"
                 title={m.id}
               >
                 {m.id}
