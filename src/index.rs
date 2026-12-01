@@ -3087,6 +3087,24 @@ fn usage_for_pack(live: &std::path::Path) -> crate::usage::Map {
     })
 }
 
+fn vectorless_unless_complete(
+    rows: Vec<(crate::pack::records::Record, Vec<f32>)>,
+) -> Vec<(crate::pack::records::Record, Vec<f32>)> {
+    let missing = rows.iter().filter(|(_, vector)| vector.is_empty()).count();
+    if missing == 0 {
+        return rows;
+    }
+    if missing < rows.len() {
+        eprintln!(
+            "rhebok: {missing} of {} chunks have no vector yet, so this pack answers by keywords only; run `rhebok index --backfill` to restore vector search",
+            rows.len()
+        );
+    }
+    rows.into_iter()
+        .map(|(record, _)| (record, Vec::new()))
+        .collect()
+}
+
 const COPY_BATCH: usize = 2_000;
 
 fn copy_in_batches<T>(
@@ -3136,7 +3154,7 @@ fn compact_swap(cfg: &Config, live: &std::path::Path) -> Result<IndexStats> {
         // Built into the shadow before the rename, exactly like the
         // corpus-based path — so the database and the pack publish as one
         // generation. A pack that fails to build must abort the swap.
-        let pack_rows = dst.all_rows_for_pack()?;
+        let pack_rows = vectorless_unless_complete(dst.all_rows_for_pack()?);
         indexed_docs = doc_ids_of(&pack_rows);
         // From `dst`: every `LINKS_TO` edge was copied above, and the pack
         // must describe the database it is published beside.

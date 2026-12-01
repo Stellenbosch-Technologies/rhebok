@@ -28,6 +28,7 @@ mod backup_snapshot;
 mod bench_footprint;
 mod chunk;
 mod cli;
+mod compact_backlog;
 mod config_edit;
 mod context_cli;
 mod dashboard_core;

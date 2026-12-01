@@ -1165,23 +1165,22 @@ impl Store {
         )?;
         let mut out = Vec::new();
         for row in r {
-            let (Some(id), Some(doc_id), Some(text), Some(embed_hash), Some(embedding)) = (
+            let (Some(id), Some(doc_id), Some(text), Some(embed_hash)) = (
                 row.first().and_then(as_string),
                 row.get(1).and_then(as_string),
                 row.get(3).and_then(as_string),
                 row.get(4).and_then(as_string),
-                row.get(7).and_then(as_f32_vec),
             ) else {
-                // Unlike `all_rows_for_pack`, which treats a missing embedding
-                // as an expected skip (a chunk that must stay absent from
-                // vector search), a fixed-width `embedding FLOAT[dims]` column
-                // failing to decode at all — for THIS chunk id, doc_id, text or
-                // embed_hash — indicates corruption compaction must not paper
-                // over by silently dropping the row.
                 anyhow::bail!(
                     "compaction: chunk row missing a required field (id={:?})",
                     row.first().and_then(as_string),
                 );
+            };
+            let embedding = match row.get(7) {
+                None | Some(Value::Null(_)) => Vec::new(),
+                Some(value) => as_f32_vec(value).ok_or_else(|| {
+                    anyhow::anyhow!("compaction: chunk {id:?} has an embedding that cannot be read")
+                })?,
             };
             let ord = row.get(2).and_then(as_i64).unwrap_or(0);
             let heading_path = row.get(5).and_then(as_string).unwrap_or_default();
