@@ -822,3 +822,92 @@ fn uninstall_removes_the_bundle_without_a_purge() {
     assert!(!fx.paths.app_bundle().exists());
     assert!(fx.paths.db.join("graph.kz").is_file());
 }
+
+struct RunningServer(std::process::Child);
+
+impl RunningServer {
+    fn start(bin: &Path, data: &Path) -> RunningServer {
+        std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+        std::fs::hard_link(env!("CARGO_BIN_EXE_rhebok"), bin).unwrap();
+        RunningServer(
+            std::process::Command::new(bin)
+                .arg("mcp")
+                .env("RHEBOK_DB", data.join("db"))
+                .env("RHEBOK_CONFIG", data.join("config.toml"))
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap(),
+        )
+    }
+}
+
+impl Drop for RunningServer {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn an_install_over_a_running_mcp_server_says_it_still_runs_the_previous_binary() {
+    let fx = fixture("1.2.3");
+    let installed = RunningServer::start(&fx.paths.bin, &fx.root);
+    let elsewhere = RunningServer::start(&fx.stubdir.join("elsewhere/rhebok"), &fx.root);
+
+    let report = install(&fx.paths, &fx.opts).unwrap();
+
+    let about_servers: Vec<&String> = report
+        .warnings
+        .iter()
+        .filter(|w| w.contains("rhebok mcp"))
+        .collect();
+    assert_eq!(about_servers.len(), 1, "{:?}", report.warnings);
+    let warning = about_servers[0];
+    assert!(
+        warning.contains(&format!(
+            "1 running `rhebok mcp` server (pid {})",
+            installed.0.id()
+        )),
+        "{warning}"
+    );
+    assert!(
+        warning.contains("still runs the previous binary")
+            && warning.contains("reconnect the rhebok MCP server"),
+        "{warning}"
+    );
+    assert!(
+        !warning.contains(&elsewhere.0.id().to_string()),
+        "a server started from another binary is not this install's to report: {warning}"
+    );
+    assert!(
+        rhebok::index::pid_is_alive(installed.0.id()),
+        "install must not stop a running server"
+    );
+
+    let again = install(&fx.paths, &fx.opts).unwrap();
+    assert_eq!(
+        again
+            .warnings
+            .iter()
+            .filter(|w| w.contains("rhebok mcp"))
+            .count(),
+        1,
+        "{:?}",
+        again.warnings
+    );
+}
+
+#[test]
+fn the_servers_notice_counts_them_and_is_silent_when_there_are_none() {
+    use rhebok::setup::install::servers_left_on_the_previous_binary as notice;
+    assert_eq!(notice(&[]), None);
+    let several = notice(&[41, 97]).unwrap();
+    assert!(
+        several.contains("2 running `rhebok mcp` servers (pids 41, 97)")
+            && several.contains("still run the previous binary")
+            && several.contains("each agent"),
+        "{several}"
+    );
+}

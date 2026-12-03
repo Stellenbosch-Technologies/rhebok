@@ -811,6 +811,7 @@ fn render_hit(h: &Hit, styled: bool) -> String {
 }
 
 fn main() -> Result<()> {
+    rhebok::own_binary::remember();
     let cli = Cli::parse();
     let cfg = Config::load();
 

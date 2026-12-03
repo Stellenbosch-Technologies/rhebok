@@ -1,6 +1,8 @@
 use rhebok::pack::manifest::{Manifest, FORMAT};
 use rhebok::pack::status::{self, Lifecycle};
 
+const MODEL: &str = "qwen3-embedding:0.6b@512+qwen3";
+
 fn m() -> Manifest {
     Manifest {
         format: FORMAT,
@@ -45,27 +47,136 @@ fn a_dimension_mismatch_is_refused() {
 /// A format bump means the reader cannot know the file's layout. Refusing is
 /// the only safe answer; guessing is how a reader gets rows that are not the
 /// rows it asked for.
+///
+/// The remedy for a pack an OLDER rhebok wrote has to be the CHEAP one. A
+/// format bump changes only how the pack is written — the database's rows and
+/// their embeddings are untouched — so `--compact` rebuilds it with no Ollama
+/// traffic, while `--reindex` re-embeds the whole corpus. On the live index
+/// that was ~10 minutes against ~86. This assertion exists because the message
+/// named `--reindex` only, and the first person to hit it in anger followed it.
 #[test]
-fn a_future_format_version_is_refused() {
-    let mut future = m();
-    future.format = FORMAT + 1;
-    let err = future
-        .validate("qwen3-embedding:0.6b@512+qwen3", 512)
-        .unwrap_err();
-    let msg = err.to_string();
+fn a_pack_in_an_older_format_is_refused_and_points_at_compact() {
+    let mut older = m();
+    older.format = FORMAT - 1;
+    let msg = older
+        .validate_given(MODEL, 512, false)
+        .unwrap_err()
+        .to_string();
     assert!(msg.contains("format"), "got: {msg}");
-
-    // The remedy has to be the CHEAP one. A format bump changes only how the
-    // pack is written — the database's rows and their embeddings are untouched
-    // — so `--compact` rebuilds it with no Ollama traffic, while `--reindex`
-    // re-embeds the whole corpus. On the live index that was ~10 minutes
-    // against ~86. This assertion exists because the message named `--reindex`
-    // only, and the first person to hit it in anger followed it.
     assert!(
         msg.contains("--compact"),
         "a format mismatch must point at `rhebok index --compact` first, not \
          send the user to re-embed their whole corpus: {msg}"
     );
+    assert!(!msg.contains("newer rhebok"), "got: {msg}");
+}
+
+#[test]
+fn a_pack_in_a_newer_format_says_this_rhebok_is_the_older_one() {
+    let mut newer = m();
+    newer.format = FORMAT + 1;
+    assert!(newer.is_newer_than_this_binary());
+    let msg = newer
+        .validate_given(MODEL, 512, false)
+        .unwrap_err()
+        .to_string();
+    assert!(msg.contains("format"), "got: {msg}");
+    assert!(
+        msg.contains("newer rhebok") && msg.contains("rhebok update"),
+        "the refusal must say which side is old and how to update it: {msg}"
+    );
+    assert!(
+        msg.contains("reconnect the rhebok MCP server"),
+        "a long-lived server is the usual older side, and only a restart repairs it: {msg}"
+    );
+    assert!(
+        !msg.contains("--compact") && !msg.contains("--reindex"),
+        "rebuilding the index cannot repair a process older than the index: {msg}"
+    );
+}
+
+fn analyzer_generation(step: i64) -> String {
+    let (family, generation) = rhebok::pack::analyze::ANALYZER.rsplit_once('/').unwrap();
+    format!("{family}/{}", generation.parse::<i64>().unwrap() + step)
+}
+
+#[test]
+fn a_pack_from_a_newer_analyzer_says_this_rhebok_is_the_older_one() {
+    let mut newer = m();
+    newer.analyzer = analyzer_generation(1);
+    assert!(newer.is_newer_than_this_binary());
+    let msg = newer
+        .validate_given(MODEL, 512, false)
+        .unwrap_err()
+        .to_string();
+    assert!(msg.contains("analyzer"), "got: {msg}");
+    assert!(
+        msg.contains("newer rhebok") && msg.contains("rhebok update"),
+        "got: {msg}"
+    );
+    assert!(
+        !msg.contains("--compact") && !msg.contains("--reindex"),
+        "got: {msg}"
+    );
+}
+
+#[test]
+fn a_pack_from_an_older_or_unknown_analyzer_still_points_at_compact() {
+    for analyzer in [analyzer_generation(-1), "something-else/9".to_string()] {
+        let mut other = m();
+        other.analyzer = analyzer.clone();
+        assert!(!other.is_newer_than_this_binary(), "{analyzer}");
+        let msg = other
+            .validate_given(MODEL, 512, false)
+            .unwrap_err()
+            .to_string();
+        assert!(msg.contains("--compact"), "{analyzer}: {msg}");
+        assert!(!msg.contains("newer rhebok"), "{analyzer}: {msg}");
+    }
+}
+
+#[test]
+fn a_process_whose_binary_was_replaced_is_told_to_restart_in_both_directions() {
+    for (format, analyzer) in [
+        (FORMAT + 1, analyzer_generation(0)),
+        (FORMAT - 1, analyzer_generation(0)),
+        (FORMAT, analyzer_generation(1)),
+        (FORMAT, analyzer_generation(-1)),
+    ] {
+        let mut other = m();
+        other.format = format;
+        other.analyzer = analyzer.clone();
+        let msg = other
+            .validate_given(MODEL, 512, true)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            msg.contains("was replaced") && msg.contains("reconnect the rhebok MCP server"),
+            "format {format}, {analyzer}: {msg}"
+        );
+        assert!(
+            !msg.contains("--compact") && !msg.contains("rhebok update"),
+            "format {format}, {analyzer}: {msg}"
+        );
+    }
+    assert!(m().validate_given(MODEL, 512, true).is_ok());
+}
+
+#[test]
+fn a_pack_from_a_newer_rhebok_is_not_repaired_as_if_an_older_one_wrote_it() {
+    let d = tempfile::tempdir().unwrap();
+    let written = |change: &dyn Fn(&mut Manifest)| {
+        let mut manifest = m();
+        change(&mut manifest);
+        manifest.write(d.path()).unwrap();
+        Manifest::was_written_by_an_older_pack_builder(d.path())
+    };
+    assert!(!written(&|_| {}));
+    assert!(written(&|m| m.format = FORMAT - 1));
+    assert!(written(&|m| m.analyzer = analyzer_generation(-1)));
+    assert!(written(&|m| m.analyzer = "something-else/9".into()));
+    assert!(!written(&|m| m.format = FORMAT + 1));
+    assert!(!written(&|m| m.analyzer = analyzer_generation(1)));
 }
 
 #[test]
