@@ -448,6 +448,25 @@ impl IndexOutput {
 }
 
 pub fn run_index_mode(cfg: &Config, mode: IndexMode) -> IndexOutput {
+    run_index_mode_given(cfg, mode, crate::own_binary::was_replaced())
+}
+
+pub fn run_index_mode_given(
+    cfg: &Config,
+    mode: IndexMode,
+    binary_was_replaced: bool,
+) -> IndexOutput {
+    if binary_was_replaced {
+        return IndexOutput::failed(
+            mode,
+            format!(
+                "the rhebok binary was replaced while this server was running, and an index \
+                 this older server wrote could be one the installed rhebok refuses. Nothing \
+                 was indexed. Restart this server, then update the index again: {}",
+                crate::pack::manifest::RESTART
+            ),
+        );
+    }
     match mode {
         IndexMode::Changes => IndexOutput::from_run(mode, crate::index_now(cfg)),
         IndexMode::Compact => IndexOutput::from_run(

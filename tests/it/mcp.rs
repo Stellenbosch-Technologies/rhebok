@@ -1580,3 +1580,172 @@ fn status_reads_indexing_while_a_backfill_is_between_batches() {
         "a dead backfill's marker is ignored"
     );
 }
+
+struct Session {
+    child: std::process::Child,
+    stdin: std::process::ChildStdin,
+    received: std::sync::mpsc::Receiver<String>,
+    sent: u64,
+}
+
+impl Session {
+    fn start(bin: &std::path::Path, dir: &std::path::Path) -> Session {
+        use std::io::BufRead;
+        let mut child = std::process::Command::new(bin)
+            .arg("mcp")
+            .env("RHEBOK_DB", dir.join("db"))
+            .env("RHEBOK_CONFIG", dir.join("config.toml"))
+            .env("PATH", "/usr/bin:/bin")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let (lines, received) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(stdout)
+                .lines()
+                .map_while(Result::ok)
+            {
+                if lines.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut session = Session {
+            child,
+            stdin,
+            received,
+            sent: 0,
+        };
+        session.request(
+            "initialize",
+            serde_json::json!({
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": { "name": "test", "version": "0" }
+            }),
+        );
+        session.send(&serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized"
+        }));
+        session
+    }
+
+    fn send(&mut self, message: &serde_json::Value) {
+        use std::io::Write;
+        writeln!(self.stdin, "{message}").unwrap();
+    }
+
+    fn request(&mut self, method: &str, params: serde_json::Value) -> serde_json::Value {
+        self.sent += 1;
+        let id = self.sent;
+        self.send(&serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params,
+        }));
+        loop {
+            let line = self
+                .received
+                .recv_timeout(std::time::Duration::from_secs(60))
+                .unwrap_or_else(|_| panic!("the server did not answer `{method}`"));
+            let answer: serde_json::Value = serde_json::from_str(&line).unwrap();
+            if answer["id"].as_u64() == Some(id) {
+                return answer;
+            }
+        }
+    }
+
+    fn call(&mut self, name: &str, arguments: serde_json::Value) -> String {
+        let answer = self.request(
+            "tools/call",
+            serde_json::json!({ "name": name, "arguments": arguments }),
+        );
+        answer["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_else(|| panic!("`{name}` answered without text: {answer}"))
+            .to_string()
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn replace_as_an_install_does(bin: &std::path::Path) {
+    let staged = bin.with_extension("staged");
+    std::fs::write(&staged, "the rhebok an update installed").unwrap();
+    std::fs::remove_file(bin).unwrap();
+    std::fs::rename(&staged, bin).unwrap();
+}
+
+fn republish_as_a_newer_rhebok_would(db: &std::path::Path) -> String {
+    let mut manifest = rhebok::pack::manifest::Manifest::read(db).unwrap();
+    let (family, generation) = manifest.analyzer.rsplit_once('/').unwrap();
+    manifest.analyzer = format!("{family}/{}", generation.parse::<u32>().unwrap() + 1);
+    manifest.write(db).unwrap();
+    manifest.analyzer
+}
+
+#[test]
+fn a_server_that_outlives_an_update_says_to_reconnect_and_leaves_the_index_alone() {
+    let t = tempfile::tempdir().unwrap();
+    indexed(t.path(), &[POOLING]);
+    let db = t.path().join("db");
+    let bin = t.path().join("bin/rhebok");
+    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    std::fs::hard_link(env!("CARGO_BIN_EXE_rhebok"), &bin).unwrap();
+    let mut server = Session::start(&bin, t.path());
+    let search = serde_json::json!({ "query": "PgBouncer" });
+
+    let found = server.call("rhebok_search_knowledge", search.clone());
+    assert!(found.contains("pooling.md"), "{found}");
+
+    let newer = republish_as_a_newer_rhebok_would(&db);
+    let older_than_the_index = server.call("rhebok_search_knowledge", search.clone());
+    assert!(
+        older_than_the_index.starts_with("Could not search"),
+        "{older_than_the_index}"
+    );
+    assert!(
+        older_than_the_index.contains("newer rhebok")
+            && older_than_the_index.contains("rhebok update")
+            && !older_than_the_index.contains("--compact"),
+        "{older_than_the_index}"
+    );
+
+    replace_as_an_install_does(&bin);
+    let replaced = server.call("rhebok_search_knowledge", search);
+    assert!(replaced.starts_with("Could not search"), "{replaced}");
+    assert!(
+        replaced.contains("binary was replaced")
+            && replaced.contains("reconnect the rhebok MCP server")
+            && !replaced.contains("--compact")
+            && !replaced.contains("rhebok update"),
+        "{replaced}"
+    );
+
+    let index = server.call(
+        "rhebok_update_index",
+        serde_json::json!({ "mode": "compact" }),
+    );
+    assert!(
+        index.contains("Nothing was indexed") && index.contains("reconnect the rhebok MCP server"),
+        "{index}"
+    );
+    assert_eq!(
+        rhebok::pack::manifest::Manifest::read(&db)
+            .unwrap()
+            .analyzer,
+        newer,
+        "a server older than the installed rhebok must not write its own pack over the index"
+    );
+}

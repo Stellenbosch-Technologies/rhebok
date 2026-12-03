@@ -73,8 +73,23 @@ impl Manifest {
             return false;
         }
         Manifest::read(dir).map_or(true, |m| {
-            m.format != FORMAT || m.analyzer != analyze::ANALYZER
+            (m.format != FORMAT || m.analyzer != analyze::ANALYZER)
+                && !m.is_newer_than_this_binary()
         })
+    }
+
+    pub fn is_newer_than_this_binary(&self) -> bool {
+        self.format > FORMAT || self.analyzer_is_newer()
+    }
+
+    fn analyzer_is_newer(&self) -> bool {
+        match (
+            analyzer_generation(&self.analyzer),
+            analyzer_generation(analyze::ANALYZER),
+        ) {
+            (Some((family, written)), Some((ours, read))) => family == ours && written > read,
+            _ => false,
+        }
     }
 
     pub fn read(dir: &Path) -> Result<Manifest> {
@@ -87,6 +102,15 @@ impl Manifest {
     /// Refuse rather than degrade. Every branch here is a condition under which
     /// reading the pack would produce confident, wrong results.
     pub fn validate(&self, model_id: &str, dims: usize) -> Result<()> {
+        self.validate_given(model_id, dims, crate::own_binary::was_replaced())
+    }
+
+    pub fn validate_given(
+        &self,
+        model_id: &str,
+        dims: usize,
+        binary_was_replaced: bool,
+    ) -> Result<()> {
         // `--compact`, NOT `--reindex`. A format bump changes only how the pack
         // is written; the database's rows and their stored embeddings are
         // untouched, and `--compact` rebuilds the pack from those with no
@@ -97,11 +121,9 @@ impl Manifest {
         // the bump — down the expensive path on their own index.
         anyhow::ensure!(
             self.format == FORMAT,
-            "pack format {} is not readable by this binary (expects {FORMAT}); \
-             run `rhebok index --compact` to rebuild the pack from the rows you \
-             already have (no re-embedding), or `rhebok index --reindex` to \
-             rebuild from source",
-            self.format
+            "pack format {} is not readable by this binary (expects {FORMAT}); {}",
+            self.format,
+            remedy(binary_was_replaced, self.format > FORMAT)
         );
         anyhow::ensure!(
             self.model_id == model_id,
@@ -119,11 +141,10 @@ impl Manifest {
             self.analyzer == analyze::ANALYZER,
             "pack was built with analyzer `{}` but this binary's analyzer is \
              `{}`; a pack built by one analyzer and queried by another \
-             returns wrong postings with no error — run `rhebok index --compact` \
-             to rebuild the pack from the rows you already have (no \
-             re-embedding), or `rhebok index --reindex` to rebuild from source",
+             returns wrong postings with no error — {}",
             self.analyzer,
-            analyze::ANALYZER
+            analyze::ANALYZER,
+            remedy(binary_was_replaced, self.analyzer_is_newer())
         );
         anyhow::ensure!(
             self.rows_with_vectors <= self.rows,
@@ -133,4 +154,35 @@ impl Manifest {
         );
         Ok(())
     }
+}
+
+const REBUILD: &str = "run `rhebok index --compact` to rebuild the pack from the rows you \
+                       already have (no re-embedding), or `rhebok index --reindex` to \
+                       rebuild from source";
+
+pub const RESTART: &str = "reconnect the rhebok MCP server from its agent or start a new agent \
+                           session; `rhebok restart` restarts the dashboard";
+
+fn remedy(binary_was_replaced: bool, pack_is_newer: bool) -> String {
+    if binary_was_replaced {
+        return format!(
+            "the rhebok binary was replaced while this process was running, so the index \
+             now follows the installed rhebok and rebuilding it will not help. Restart this \
+             process: {RESTART}"
+        );
+    }
+    if pack_is_newer {
+        return format!(
+            "a newer rhebok than this one ({}) wrote the index, so rebuilding it will not \
+             help. If rhebok was updated while this process was running, restart the \
+             process: {RESTART}. Otherwise update this rhebok with `rhebok update`",
+            env!("CARGO_PKG_VERSION")
+        );
+    }
+    REBUILD.to_string()
+}
+
+fn analyzer_generation(analyzer: &str) -> Option<(&str, u32)> {
+    let (family, generation) = analyzer.rsplit_once('/')?;
+    Some((family, generation.parse().ok()?))
 }

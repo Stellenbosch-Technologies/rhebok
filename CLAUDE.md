@@ -823,6 +823,36 @@ says GitHub refused the request, most often for the anonymous rate limit.
 `RHEBOK_GITHUB_TOKEN` is optional and only raises that limit. No updater
 message may say the repository is private: `tests/it/update.rs` pins that.
 
+**A long-lived process can be older than its own index, and it only says
+so.** `place_binary` unlinks and renames, so a `rhebok mcp` or dashboard that
+was running through an update keeps its old inode and its old `FORMAT` and
+`ANALYZER`. On 2026-12-02 seven such servers refused the `/3` pack with advice
+to run `rhebok index --compact`, which the installed rhebok answered by
+writing the same `/3` pack again. `Manifest::validate` now tells the two
+directions apart: a pack an older version wrote keeps the `--compact` advice,
+and a pack in a higher format or a later generation of the same analyzer
+family says this rhebok is the older side. `own_binary::remember`, the first
+line of `main`, records the device and inode of `current_exe`, and
+`own_binary::was_replaced` compares them again; when it is true the refusal
+says to restart, in either direction. The server neither exits nor re-execs.
+Claude Code (interactive) and Codex do not start a stdio server again after it
+exits, so an exit would trade one failing tool for nine missing ones, and the
+MCP lifecycle makes `initialize` the first message a server process sees, so a
+re-exec would leave the client talking to a process it never initialised and
+would drop every request still in flight. Two writes are guarded because the
+old message invited them. `rhebok_update_index` indexes in process, so a
+replaced server refuses it (`mcp::run_index_mode_given`) instead of writing
+its own format over the index, and
+`Manifest::was_written_by_an_older_pack_builder` is false for a newer pack, so
+an older rhebok's no-op `rhebok index` no longer "repairs" it downward. Memory
+writes from a replaced server are NOT guarded: the memory lands in
+`memory/db`, the memory pack is published in the old analyzer, and the next
+`rhebok index` by the installed rhebok republishes it. `install` reports the
+`rhebok mcp` processes started from `paths.bin` that it left running
+(`restart::running_mcp_servers`, a process scan matched on the exact binary
+path so a test never counts a developer's live servers) as a warning, because
+warnings are what `install --quiet` still prints under `rhebok update`.
+
 ## Conventions
 
 **One commit per pull request.** Squash the branch before you open the PR,

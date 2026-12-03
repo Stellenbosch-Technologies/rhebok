@@ -53,6 +53,9 @@ pub fn install(paths: &Paths, opts: &InstallOpts) -> Result<InstallReport> {
     } else if place_binary(paths, &opts.exe)? {
         r.lines
             .push(format!("binary:   placed at {}", paths.bin.display()));
+        r.warnings.extend(servers_left_on_the_previous_binary(
+            &crate::restart::running_mcp_servers(&paths.bin),
+        ));
     } else {
         r.lines
             .push(format!("binary:   already at {}", paths.bin.display()));
@@ -303,6 +306,31 @@ fn retire_self_installed_binary(paths: &Paths, r: &mut InstallReport) {
         }
     }
     let _ = std::fs::remove_dir(&own_dir);
+}
+
+pub fn servers_left_on_the_previous_binary(pids: &[u32]) -> Option<String> {
+    let listed = pids
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let (servers, they, each) = match pids.len() {
+        0 => return None,
+        1 => (
+            format!("1 running `rhebok mcp` server (pid {listed})"),
+            "it was not stopped and still runs",
+            "its agent",
+        ),
+        n => (
+            format!("{n} running `rhebok mcp` servers (pids {listed})"),
+            "they were not stopped and still run",
+            "each agent",
+        ),
+    };
+    Some(format!(
+        "{servers} started before this install: {they} the previous binary. To load this \
+         one, reconnect the rhebok MCP server from {each} or start a new agent session"
+    ))
 }
 
 pub fn place_binary(paths: &Paths, exe: &Path) -> Result<bool> {

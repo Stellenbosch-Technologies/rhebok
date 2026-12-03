@@ -99,6 +99,63 @@ fn runs(argv: &[String], subcommand: &str) -> bool {
     named_rhebok && argv.get(1).map(String::as_str) == Some(subcommand)
 }
 
+pub fn running_mcp_servers(bin: &Path) -> Vec<u32> {
+    let own = std::process::id();
+    let mut found: Vec<u32> = all_pids()
+        .into_iter()
+        .filter(|pid| *pid != own)
+        .filter(|pid| argv_of(*pid).is_some_and(|argv| serves_mcp_from(&argv, bin)))
+        .collect();
+    found.sort_unstable();
+    found
+}
+
+fn serves_mcp_from(argv: &[String], bin: &Path) -> bool {
+    let started_from_bin = argv.first().is_some_and(|exe| {
+        let exe = Path::new(exe);
+        exe == bin || matches!((exe.canonicalize(), bin.canonicalize()), (Ok(a), Ok(b)) if a == b)
+    });
+    started_from_bin && argv.get(1).map(String::as_str) == Some("mcp")
+}
+
+#[cfg(target_os = "linux")]
+fn all_pids() -> Vec<u32> {
+    std::fs::read_dir("/proc")
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[cfg(target_os = "macos")]
+fn all_pids() -> Vec<u32> {
+    let pid_size = std::mem::size_of::<libc::pid_t>();
+    let running = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+    let Ok(running) = usize::try_from(running) else {
+        return Vec::new();
+    };
+    let mut pids: Vec<libc::pid_t> = vec![0; running + 64];
+    let listed = unsafe {
+        libc::proc_listallpids(
+            pids.as_mut_ptr().cast(),
+            (pids.len() * pid_size) as libc::c_int,
+        )
+    };
+    pids.truncate(usize::try_from(listed).unwrap_or(0));
+    pids.into_iter()
+        .filter_map(|pid| u32::try_from(pid).ok())
+        .filter(|pid| *pid > 0)
+        .collect()
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn all_pids() -> Vec<u32> {
+    Vec::new()
+}
+
 pub fn binary(paths: &crate::setup::Paths) -> Result<PathBuf> {
     if paths.bin.is_file() {
         return Ok(paths.bin.clone());
