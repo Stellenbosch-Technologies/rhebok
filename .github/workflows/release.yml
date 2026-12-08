@@ -328,7 +328,7 @@ jobs:
           mkdir bundle
           unzip -q mcp/rhebok-mcp.mcpb -d bundle
           npx --yes @anthropic-ai/mcpb@2.1.2 validate bundle
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Download and verify mcp-publisher
         run: |
           set -eu
@@ -421,7 +421,7 @@ jobs:
             echo "::warning::CHANGELOG.md has no '## $VERSION' section"
             printf 'rhebok %s, built from %s.\n' "$VERSION" "$SHA" > body.md
           fi
-      - uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         if: github.ref == 'refs/heads/main' && needs.version.outputs.publish == 'true' && (github.event_name == 'push' || inputs.dry_run == false)
         with:
           tag_name: v${{ needs.version.outputs.version }}
@@ -470,7 +470,7 @@ jobs:
     env:
       MCP_PUBLISHER_VERSION: v1.8.8
     steps:
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Download and verify mcp-publisher
         run: |
           set -eu
