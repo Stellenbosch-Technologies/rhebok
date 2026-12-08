@@ -15,6 +15,24 @@ updates:
         patterns: ["*"]
         update-types: [minor, patch]
 
+  # The native app is its own cargo workspace with exact pins. Dependabot
+  # moves each pin to the new version. lbug is ignored for the same reason
+  # as at the root: it is pinned and checksummed, and bumped by hand.
+  - package-ecosystem: cargo
+    directory: /app
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: lbug
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      app:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
   - package-ecosystem: npm
     directory: /dashboard
     schedule:

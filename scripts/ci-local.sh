@@ -172,7 +172,7 @@ job_audit() {
     echo "SKIP: cargo-audit is not installed (cargo install --locked cargo-audit@0.23.0)"
     return 99
   fi
-  cargo audit && (cd dashboard && npm audit --omit=dev --package-lock-only)
+  cargo audit && (cd app && cargo audit) && (cd dashboard && npm audit --omit=dev --package-lock-only)
 }
 
 job_plugin() {
