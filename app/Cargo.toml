@@ -24,7 +24,7 @@ gpui = { package = "gpui-pre", version = "=0.3.12" }
 gpui-component = "=0.10.0"
 rhebok = { path = "..", default-features = false }
 chrono = { version = "=0.4.45", default-features = false, features = ["clock", "std"] }
-serde_json = "=1.0.154"
+serde_json = "=1.0.157"
 toml = { version = "=1.2.1", features = ["preserve_order"] }
 toml_edit = "=0.25.19"
 unicode-normalization = "=0.1.26"
