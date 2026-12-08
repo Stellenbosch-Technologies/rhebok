@@ -7,6 +7,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # dependabot-rebuild.yml starts a run on a Dependabot branch after it
+  # commits the rebuilt dashboard bundle, because its push starts no run.
+  workflow_dispatch:
 
 # A second push to a PR while the first run is still going supersedes it.
 # Without this the older run keeps burning a runner to report on a commit
