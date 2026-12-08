@@ -336,6 +336,25 @@ fn bundle_version_reads_the_executables_answer() {
     assert_eq!(bundle_version(&bundle).unwrap(), "3.4.5");
 }
 
+// Linux refuses to run a file that is open for writing. In the test binary
+// another test's fork can hold the unpacked executable open for a moment.
+#[cfg(target_os = "linux")]
+#[test]
+fn bundle_version_waits_for_an_executable_that_is_open_for_writing() {
+    let t = tempfile::tempdir().unwrap();
+    let bundle = unpacked(t.path(), "2.3.4", BUNDLE_ID);
+    let writer = std::fs::OpenOptions::new()
+        .append(true)
+        .open(bundle.join(APP_EXECUTABLE))
+        .unwrap();
+    let closer = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        drop(writer);
+    });
+    assert_eq!(bundle_version(&bundle).unwrap(), "2.3.4");
+    closer.join().unwrap();
+}
+
 #[test]
 fn bundle_version_gives_up_on_an_executable_that_never_answers() {
     let t = tempfile::tempdir().unwrap();
