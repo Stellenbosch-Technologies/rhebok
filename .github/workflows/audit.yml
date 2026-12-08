@@ -40,8 +40,9 @@ jobs:
           cat "$GITHUB_OUTPUT"
 
   cargo:
-    # Fails on any RustSec vulnerability in Cargo.lock. Unmaintained and
-    # unsound notices are printed as warnings and do not fail the job.
+    # Fails on any RustSec vulnerability in Cargo.lock or app/Cargo.lock (the
+    # native app is its own workspace). Unmaintained and unsound notices are
+    # printed as warnings and do not fail the job.
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.cargo != 'false') }}
     runs-on: ubuntu-24.04
@@ -54,7 +55,13 @@ jobs:
         with:
           tool: cargo-audit@0.23.0
           fallback: none
-      - run: cargo audit
+      - name: Audit Cargo.lock
+        run: cargo audit
+      - name: Audit app/Cargo.lock
+        # Runs even when the root audit failed, so one run reports both.
+        if: ${{ !cancelled() }}
+        working-directory: app
+        run: cargo audit
 
   npm:
     # Only the dashboard's production packages are compiled into the binary;
