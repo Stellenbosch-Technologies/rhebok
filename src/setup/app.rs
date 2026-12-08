@@ -191,15 +191,38 @@ fn remove_leftovers(parent: &Path, staged: Option<&Path>) {
 const VERSION_LIMIT: Duration = Duration::from_secs(5);
 const VERSION_POLL: Duration = Duration::from_millis(10);
 
+const BUSY_LIMIT: Duration = Duration::from_secs(2);
+
+/// Starts `exe --version`. Linux refuses to run a file that a process holds
+/// open for writing (ETXTBSY, "Text file busy"). A child that another thread
+/// forks while the bundle is unpacked keeps the unpacked file open until that
+/// child execs, so the first start can fail for a few milliseconds. A busy
+/// file is tried again until BUSY_LIMIT.
+fn start_version(exe: &Path) -> std::io::Result<std::process::Child> {
+    let started = Instant::now();
+    loop {
+        match Command::new(exe)
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            Err(e)
+                if e.kind() == std::io::ErrorKind::ExecutableFileBusy
+                    && started.elapsed() < BUSY_LIMIT =>
+            {
+                std::thread::sleep(VERSION_POLL)
+            }
+            started_or_failed => return started_or_failed,
+        }
+    }
+}
+
 pub fn bundle_version(bundle: &Path) -> Result<String> {
     let exe = bundle.join(APP_EXECUTABLE);
-    let mut child = Command::new(&exe)
-        .arg("--version")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .with_context(|| format!("run {} --version", exe.display()))?;
+    let mut child =
+        start_version(&exe).with_context(|| format!("run {} --version", exe.display()))?;
     let started = Instant::now();
     loop {
         match child.try_wait() {
