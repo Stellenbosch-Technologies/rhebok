@@ -1,0 +1,82 @@
+name: dependabot-rebuild
+
+# Dependabot updates dashboard/package-lock.json but cannot rebuild the
+# committed bundle in dashboard/dist, so the `dashboard` check fails on each of
+# its dashboard PRs. This workflow rebuilds the bundle and commits it to the
+# pull request branch.
+#
+# A commit pushed with GITHUB_TOKEN starts no workflow. So the commit job then
+# starts `ci` and `audit` on the branch with workflow_dispatch, which a
+# GITHUB_TOKEN can start. Those runs give the new commit its required checks.
+on:
+  pull_request:
+    paths:
+      - dashboard/package.json
+      - dashboard/package-lock.json
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # npm install scripts of the updated packages run here, so this job has a
+    # read-only token and keeps no credentials.
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: cd dashboard && npm ci && npx tsc --noEmit && npm run build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dashboard-dist
+          path: dashboard/dist
+          if-no-files-found: error
+          retention-days: 1
+
+  commit:
+    # Runs no code from the updated packages. It only copies the built files.
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - run: rm -rf dashboard/dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dashboard-dist
+          path: dashboard/dist
+      - name: Commit the bundle and start the checks
+        env:
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git add -A dashboard/dist
+          if git diff --cached --quiet; then
+            echo "The committed bundle matches the build."
+            exit 0
+          fi
+          git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m 'The dashboard bundle is rebuilt for the dependency update'
+          # No force: if Dependabot pushed again meanwhile, this push fails
+          # and the run for the newer commit does the work.
+          git push origin "HEAD:refs/heads/$BRANCH"
+          gh workflow run ci.yml --ref "$BRANCH"
+          gh workflow run audit.yml --ref "$BRANCH"
