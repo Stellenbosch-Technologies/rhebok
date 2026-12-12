@@ -39,6 +39,7 @@ fn memory_record(n: usize, text: &str, kind: MemoryKind, created: i64) -> Record
         lifecycle: Default::default(),
         last_used: None,
         memory: Some(facts(kind, created)),
+        superseded_by: None,
     }
 }
 
@@ -353,6 +354,7 @@ fn the_vector_stage_breaks_a_main_memory_relevance_tie_on_chunk_id() {
         lifecycle: Default::default(),
         last_used: None,
         memory: None,
+        superseded_by: None,
     };
     let main = build_pack(
         &dir.path().join("main-pack"),

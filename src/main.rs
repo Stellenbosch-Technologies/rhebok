@@ -1,6 +1,8 @@
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use rhebok::budget::{escape_reserved_tags, one_line, quote_lines, CONTEXT_PREAMBLE};
+use rhebok::budget::{
+    escape_reserved_tags, one_line, quote_lines, superseded_label, CONTEXT_PREAMBLE,
+};
 use rhebok::config::{Config, Profile, Surface};
 use rhebok::index::{discover, reindex_swap_with, Indexer, RebuildMode};
 use rhebok::retrieve::Retriever;
@@ -795,7 +797,8 @@ fn render_hit(h: &Hit, styled: bool) -> String {
     } else {
         format!("\n{title}  ({:.3})\n", h.relevance)
     };
-    for line in [&h.heading_path, &h.uri] {
+    let label = superseded_label(h).unwrap_or_default();
+    for line in [&h.heading_path, &h.uri, &label] {
         if line.is_empty() {
             continue;
         }
@@ -931,6 +934,11 @@ fn main() -> Result<()> {
                             // verdict. Emitting `score` alone under that name
                             // made every result at tier 3 read as 1.000.
                             "relevance": h.relevance, "score": h.score,
+                            "superseded": h.is_superseded(),
+                            "superseded_by": h.superseded_by.as_ref().map(|s| serde_json::json!({
+                                "title": escape_reserved_tags(&s.title),
+                                "uri": escape_reserved_tags(&s.uri),
+                            })),
                             "text": escape_reserved_tags(&h.text),
                         })
                     })
@@ -2317,6 +2325,7 @@ mod tests {
             last_used: None,
             memory: None,
             mount: None,
+            superseded_by: None,
         }
     }
 

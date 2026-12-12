@@ -165,6 +165,7 @@ mod tests {
             last_used: None,
             memory: None,
             mount: None,
+            superseded_by: None,
         }
     }
 

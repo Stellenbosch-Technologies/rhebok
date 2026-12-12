@@ -24,6 +24,7 @@ fn hit(id: &str, text: &str, score: f32) -> Hit {
         last_used: None,
         memory: None,
         mount: None,
+        superseded_by: None,
     }
 }
 
