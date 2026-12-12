@@ -562,6 +562,49 @@ Changing `model`, `dimensions`, `chunk_tokens`, or the prefix scheme
 invalidates the index; `rhebok` detects the mismatch and refuses to mix
 embedding spaces — rebuild with `rhebok index --reindex`.
 
+### Summaries for PDFs
+
+```toml
+[embed]
+summarize_pdfs = true                  # off by default
+enrich_model   = "qwen3:4b-instruct"   # the chat model that writes them
+```
+
+With `summarize_pdfs` on, rhebok asks the chat model once per PDF what the
+document is, what it is about and what it covers, from its title and first 6,000
+characters. It puts the two-sentence answer in front of every chunk of that PDF
+before the chunk is embedded. A page from the middle of a textbook then carries
+"this is an operating-systems textbook" with it. Notes, web pages and sessions
+are not changed, and neither is the text that search results show.
+
+On a corpus of about 21,000 chunks (a 57-note vault and 390 PDFs, mostly
+textbooks and course material), this raised recall@5 from 0.81 to between 0.86
+and 0.88 at every tier. At the hook's tier, 11 golden questions were answered
+that were missed before, and none was lost. Most of the 11 were questions about
+the vault that textbook pages had pushed out of the top five: once the textbook
+pages say what they are, they stop matching short questions about your own work.
+The gate's separation did not change.
+
+It costs one chat-model call per PDF, about 3 seconds each, so about 20 minutes
+on a first index of 400 PDFs. After that, only a new or changed PDF costs a call.
+The chat model also takes memory while it indexes: `qwen3:4b-instruct` is
+about 2.5 GB to download and uses more while loaded.
+
+The index records which PDFs carry a summary. Switching the setting on or off
+needs no `--reindex`: the next `rhebok index` reads again only the PDFs that do
+not match the setting, and embeds them with or without a summary. A restored
+backup keeps that record, so it is not summarized again.
+
+If the chat model fails, rhebok stops asking it for the rest of that run, says
+on stderr how many PDFs were indexed without a summary, and tries them again at
+the next `rhebok index`. While the chat model is not installed or Ollama is not
+reachable, `rhebok index` says so and leaves those PDFs as they are rather than
+reading them again on every run. `rhebok index --no-embed` and `--backfill`
+embed PDFs without a summary, and the next `rhebok index` adds it.
+
+`rhebok doctor` checks embedding agreement only on rows that are not PDFs,
+because the pack does not keep the summary a PDF row was embedded with.
+
 ### Low-memory machines
 
 The embedding model is the biggest resident cost in the whole pipeline —

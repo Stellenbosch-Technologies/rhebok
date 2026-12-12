@@ -35,6 +35,8 @@ impl SourceType {
     }
 }
 
+pub const SUMMARIZED_KEY: &str = "summarized";
+
 /// A loaded source, always normalized to Markdown in `text`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Document {
@@ -55,6 +57,19 @@ pub struct Document {
 }
 
 impl Document {
+    pub fn with_summary_flag(&self, summarized: bool) -> Document {
+        let mut doc = self.clone();
+        if summarized {
+            if !doc.meta.is_object() {
+                doc.meta = serde_json::Value::Object(Default::default());
+            }
+            doc.meta[SUMMARIZED_KEY] = serde_json::Value::Bool(true);
+        } else if let Some(meta) = doc.meta.as_object_mut() {
+            meta.remove(SUMMARIZED_KEY);
+        }
+        doc
+    }
+
     pub fn new(source_type: SourceType, uri: &str, title: &str, text: &str) -> Self {
         Self {
             id: Self::new_id(uri),

@@ -156,6 +156,11 @@ pub struct ChunkDelta {
     pub inserted_ids: Vec<String>,
 }
 
+pub struct PdfSummary {
+    pub uri: String,
+    pub summarized: bool,
+}
+
 impl Store {
     pub fn open(path: &Path, dims: usize) -> Result<Store> {
         std::fs::create_dir_all(path)
@@ -873,6 +878,32 @@ impl Store {
             ) {
                 out.insert(id, h);
             }
+        }
+        Ok(out)
+    }
+
+    pub fn pdf_summaries(&self) -> Result<std::collections::HashMap<String, PdfSummary>> {
+        let mut out = std::collections::HashMap::new();
+        let rows = match self.exec(
+            "MATCH (d:Document) WHERE d.source_type = 'pdf' RETURN d.id, d.uri, d.meta",
+            vec![],
+        ) {
+            Ok(r) => r,
+            Err(_) => return Ok(out),
+        };
+        for row in rows {
+            let (Some(id), Some(uri)) = (
+                row.first().and_then(as_string),
+                row.get(1).and_then(as_string),
+            ) else {
+                continue;
+            };
+            let summarized = row
+                .get(2)
+                .and_then(as_string)
+                .and_then(|m| serde_json::from_str::<serde_json::Value>(&m).ok())
+                .is_some_and(|m| m[crate::model::SUMMARIZED_KEY] == serde_json::Value::Bool(true));
+            out.insert(id, PdfSummary { uri, summarized });
         }
         Ok(out)
     }
