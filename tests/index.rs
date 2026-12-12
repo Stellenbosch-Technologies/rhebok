@@ -1603,10 +1603,19 @@ fn threads_racing_for_the_index_lock_never_both_hold_it() {
 }
 
 #[test]
+fn the_dead_pid_helper_returns_a_pid_that_is_not_alive() {
+    let pid = common::dead_pid();
+    assert!(
+        !rhebok::index::pid_is_alive(pid),
+        "dead_pid() returned {pid}, which is still alive"
+    );
+}
+
+#[test]
 fn sweeping_query_markers_removes_only_those_of_dead_processes() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("db");
-    let dead = db.with_extension("qwait.999999");
+    let dead = db.with_extension(format!("qwait.{}", common::dead_pid()));
     let live = db.with_extension(format!("qwait.{}", std::process::id()));
     let unrelated = db.with_extension("qwait.notapid");
     for marker in [&dead, &live, &unrelated] {
@@ -1639,7 +1648,7 @@ fn an_index_run_sweeps_the_markers_dead_processes_left_behind() {
     )
     .unwrap();
     let db = t.path().join("db");
-    let dead = db.with_extension("qwait.999999");
+    let dead = db.with_extension(format!("qwait.{}", common::dead_pid()));
     std::fs::write(&dead, b"q").unwrap();
 
     assert_cmd::Command::cargo_bin("rhebok")
