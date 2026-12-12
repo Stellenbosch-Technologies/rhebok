@@ -603,14 +603,5 @@ pub fn empty_retriever() -> (tempfile::TempDir, Retriever) {
 }
 
 pub fn dead_pid() -> u32 {
-    loop {
-        let mut child = std::process::Command::new("true")
-            .spawn()
-            .expect("spawn a child to reap");
-        let pid = child.id();
-        child.wait().expect("reap the child");
-        if !rhebok::index::pid_is_alive(pid) {
-            return pid;
-        }
-    }
+    i32::MAX as u32
 }

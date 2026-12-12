@@ -240,9 +240,7 @@ fn a_dashboard_record_whose_process_is_gone_is_swept_and_not_restarted() {
     let sandbox = Sandbox::new(&common::fake_ollama());
     let db = sandbox.db();
     std::fs::create_dir_all(db.parent().unwrap()).unwrap();
-    let mut gone = Command::new("true").spawn().unwrap();
-    let pid = gone.id();
-    gone.wait().unwrap();
+    let pid = common::dead_pid();
     let record = db.with_extension(format!("dashboard.{pid}"));
     std::fs::write(&record, r#"{"port":1}"#).unwrap();
 

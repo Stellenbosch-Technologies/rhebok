@@ -1603,7 +1603,7 @@ fn threads_racing_for_the_index_lock_never_both_hold_it() {
 }
 
 #[test]
-fn the_dead_pid_helper_returns_a_pid_that_is_not_alive() {
+fn the_dead_pid_helper_returns_a_pid_no_process_can_hold() {
     let pid = common::dead_pid();
     assert!(
         !rhebok::index::pid_is_alive(pid),
