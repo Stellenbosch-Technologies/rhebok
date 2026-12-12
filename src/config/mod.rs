@@ -318,7 +318,9 @@ pub struct EmbedConfig {
     #[serde(default)]
     pub contextual: bool,
     #[serde(default)]
-    pub summarize_pdfs: bool,
+    pub summarize_long_documents: bool,
+    #[serde(default = "default_long_document_chunks")]
+    pub long_document_chunks: usize,
     #[serde(default = "default_enrich_model")]
     pub enrich_model: String,
     #[serde(skip)]
@@ -377,6 +379,10 @@ impl std::fmt::Display for KeepAlive {
         }
     }
 }
+fn default_long_document_chunks() -> usize {
+    20
+}
+
 fn default_enrich_model() -> String {
     "qwen3:4b-instruct".into()
 }
@@ -1080,7 +1086,8 @@ fn default_embed() -> EmbedConfig {
         ollama_url: default_ollama(),
         keep_alive: default_keep_alive(),
         contextual: false,
-        summarize_pdfs: false,
+        summarize_long_documents: false,
+        long_document_chunks: default_long_document_chunks(),
         enrich_model: default_enrich_model(),
         remote: None,
         remote_error: None,

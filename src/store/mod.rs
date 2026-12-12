@@ -156,9 +156,10 @@ pub struct ChunkDelta {
     pub inserted_ids: Vec<String>,
 }
 
-pub struct PdfSummary {
+pub struct SummaryFlag {
     pub uri: String,
     pub summarized: bool,
+    pub chunks: usize,
 }
 
 impl Store {
@@ -882,10 +883,12 @@ impl Store {
         Ok(out)
     }
 
-    pub fn pdf_summaries(&self) -> Result<std::collections::HashMap<String, PdfSummary>> {
+    pub fn summary_flags(&self) -> Result<std::collections::HashMap<String, SummaryFlag>> {
         let mut out = std::collections::HashMap::new();
         let rows = match self.exec(
-            "MATCH (d:Document) WHERE d.source_type = 'pdf' RETURN d.id, d.uri, d.meta",
+            "MATCH (d:Document)-[:HAS_CHUNK]->(c:Chunk) \
+             WHERE d.source_type <> 'transcript' AND d.source_type <> 'memory' \
+             RETURN d.id, d.uri, d.meta, count(c)",
             vec![],
         ) {
             Ok(r) => r,
@@ -903,7 +906,15 @@ impl Store {
                 .and_then(as_string)
                 .and_then(|m| serde_json::from_str::<serde_json::Value>(&m).ok())
                 .is_some_and(|m| m[crate::model::SUMMARIZED_KEY] == serde_json::Value::Bool(true));
-            out.insert(id, PdfSummary { uri, summarized });
+            let chunks = row.get(3).and_then(as_i64).unwrap_or(0).max(0) as usize;
+            out.insert(
+                id,
+                SummaryFlag {
+                    uri,
+                    summarized,
+                    chunks,
+                },
+            );
         }
         Ok(out)
     }

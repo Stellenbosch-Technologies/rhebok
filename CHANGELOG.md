@@ -2,16 +2,19 @@
 
 ## Unreleased
 
-- **PDFs can carry a one-line summary into search.** With
-  `summarize_pdfs = true` under `[embed]`, rhebok asks the chat model in
-  `enrich_model` once per PDF what the document is and what it covers, and puts
-  that summary in front of every chunk of the PDF before it is embedded. On a
-  corpus of 390 PDFs and a 57-note vault it raised recall@5 from 0.81 to
-  0.86-0.88 at every tier, mostly because textbook pages stopped crowding notes
-  out of the top five. It is off by default. The next `rhebok index` after you switch it
-  on or off applies it to the PDFs already indexed, with no `--reindex`, and a
-  PDF whose summary failed is tried again at the next index. See
-  [Summaries for PDFs](docs/configuration.md#summaries-for-pdfs).
+- **Long files can carry a one-line summary into search.** With
+  `summarize_long_documents = true` under `[embed]`, rhebok asks the chat model
+  in `enrich_model` once per file with more than `long_document_chunks` chunks
+  (20 by default) what the document is and what it covers, and puts that summary
+  in front of every chunk of the file before it is embedded. Sessions and
+  memories are never summarized. Summarizing every PDF on a corpus of 390 PDFs
+  and a 57-note vault raised recall@5 from 0.81 to 0.86-0.88 at every tier,
+  mostly because textbook pages stopped crowding notes out of the top five. It
+  is off by default. The next `rhebok index` after you change either setting
+  applies it to the files already indexed, with no `--reindex`. After the chat
+  model fails, rhebok waits a day before it asks again. Both settings are in
+  the dashboard's Settings tab, under Embedding. See
+  [Summaries for long files](docs/configuration.md#summaries-for-long-files).
 
 - **rhebok connects Hermes Agent.** `rhebok connect hermes` and
   `rhebok disconnect hermes` register the MCP server with Hermes and install

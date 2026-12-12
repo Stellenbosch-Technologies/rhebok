@@ -569,7 +569,20 @@ export function EmbeddingSection({
       </Card>
       <Card title="Contextual enrichment">
         <ToggleField ctx={ctx} path="embed.contextual" label="Enrich chunks with context" />
-        <TextField ctx={ctx} path="embed.enrich_model" label="Enrichment model" />
+        <ToggleField
+          ctx={ctx}
+          path="embed.summarize_long_documents"
+          label="Summarize long files"
+          hint="One chat-model summary per long file, put in front of each of its chunks. Sessions and memories are never summarized."
+        />
+        <NumberField
+          ctx={ctx}
+          path="embed.long_document_chunks"
+          label="Long file threshold (chunks)"
+          hint="A file is long when it splits into more chunks than this. The next index applies a change; no re-index is needed."
+        />
+        <TextField ctx={ctx} path="embed.enrich_model" label="Enrichment model"
+          hint="The chat model that writes context and summaries." />
       </Card>
     </>
   );
