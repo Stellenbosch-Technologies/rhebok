@@ -28,6 +28,10 @@ export const AGENT_HINTS: Record<AgentId, { gives: string; url: string }> = {
   "claude-desktop": { gives: "rhebok's MCP tools in chat", url: "https://claude.ai/download" },
   cursor: { gives: "rhebok's MCP tools in the editor's agent", url: "https://cursor.com" },
   gemini: { gives: "MCP tools and context on every prompt", url: "https://github.com/google-gemini/gemini-cli" },
+  hermes: {
+    gives: "the rhebok plugin: MCP tools, context on every prompt and at session start",
+    url: "https://hermesagent.com/docs",
+  },
 };
 
 export const primaryButton =

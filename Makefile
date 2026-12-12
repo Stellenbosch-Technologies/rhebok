@@ -1,5 +1,5 @@
 # Developer aliases. The binary installs itself; there is nothing else to do.
-.PHONY: install status dev test-dev ci brew-linux
+.PHONY: install status dev test-dev ci brew-linux test-hermes
 
 install:
 	cargo build --release
@@ -24,3 +24,6 @@ ci:
 
 brew-linux:
 	scripts/homebrew-linux-test.sh
+
+test-hermes:
+	python3 -m unittest discover -s plugin/hermes/tests -v

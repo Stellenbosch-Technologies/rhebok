@@ -17,6 +17,7 @@ const lines = {
   RHEBOK_CONFIG: sandbox.configPath,
   HOME: sandbox.home,
   CODEX_HOME: join(sandbox.home, ".codex"),
+  HERMES_HOME: join(sandbox.home, ".hermes"),
   RHEBOK_URL: sandbox.url,
   CORPUS: sandbox.corpus,
 };

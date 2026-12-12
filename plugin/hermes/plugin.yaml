@@ -1,0 +1,8 @@
+name: rhebok
+version: "0.3.0"
+description: "Inject relevant passages from your local knowledge base before each Hermes prompt."
+author: "Stellenbosch Technologies"
+requires_hermes: ">=1.0.0"
+provides_hooks:
+  - pre_llm_call
+  - on_session_start

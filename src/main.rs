@@ -170,7 +170,7 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Connect rhebok to one or more agents: claude-code, codex, claude-desktop, cursor, gemini
+    /// Connect rhebok to one or more agents: claude-code, codex, claude-desktop, cursor, gemini, hermes
     Connect {
         agents: Vec<String>,
         /// Codex only: also add a marked guidance block to Codex's global AGENTS.md

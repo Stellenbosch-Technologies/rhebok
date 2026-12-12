@@ -19,7 +19,7 @@ export const tests = {
     assert(status === 200, `GET /api/agents answered ${status}`);
     const ids = json.agents.map((a) => a.id);
     assert(
-      JSON.stringify(ids) === JSON.stringify(["claude-code", "codex", "claude-desktop", "cursor", "gemini"]),
+      JSON.stringify(ids) === JSON.stringify(["claude-code", "codex", "claude-desktop", "cursor", "gemini", "hermes"]),
       `unexpected agents: ${ids}`,
     );
     for (const a of json.agents) {

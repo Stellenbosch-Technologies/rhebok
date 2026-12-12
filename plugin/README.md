@@ -37,6 +37,14 @@ nothing.
   follow its links, re-index it, and save and forget memories.
 - Slash commands, among them `/rhebok-search`, `/rhebok-status` and `/rhebok-index`.
 
+## Hermes Agent
+
+rhebok also injects the same context into Hermes Agent. Install the `rhebok`
+program, run `rhebok connect hermes`, and restart Hermes; or install the
+`rhebok` plugin from the Hermes catalog. The Hermes plugin lives in
+`plugin/hermes/` and its own README covers the catalog path and the separate
+binary requirement.
+
 ## Where your data goes
 
 By default rhebok embeds your files with a local model through Ollama and

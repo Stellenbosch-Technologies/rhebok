@@ -48,8 +48,8 @@ Ask all of these together, and say that "defaults" is a fine answer:
 2. Which embedding model: `qwen3` (the default, about 640 MB) or `gemma`
    (about 575 MB, needs Ollama 0.40 or newer)?
 3. rhebok always connects Claude Code. Should it also connect Codex, Gemini
-   CLI, Cursor and Claude Desktop, where they are installed? The default is
-   yes.
+   CLI, Cursor, Claude Desktop and Hermes Agent, where they are installed?
+   The default is yes.
 
 If they want Claude Desktop connected and it is running, ask them to quit it
 first. A running Claude Desktop writes its config back over rhebok's change.
