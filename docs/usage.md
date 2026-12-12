@@ -243,6 +243,12 @@ rhebok connect --print mcp-json    # print a config snippet for any other MCP cl
 | `gemini` | `mcpServers.rhebok` and a `BeforeAgent` hook in `~/.gemini/settings.json` | MCP tools, context injected into each prompt |
 | `cursor` | `mcpServers.rhebok` in `~/.cursor/mcp.json` | MCP tools |
 | `claude-desktop` | `mcpServers.rhebok` in `claude_desktop_config.json` (`~/Library/Application Support/Claude/` on macOS, `~/.config/Claude/` on Linux) | MCP tools |
+| `hermes` | the `rhebok` MCP server through `hermes mcp add rhebok -- <bin> mcp`, and the plugin in `$HERMES_HOME/plugins/rhebok` | MCP tools and context injected into each prompt |
+
+Hermes is the one agent rhebok configures with Hermes' own CLI instead of
+editing a config file: `rhebok connect hermes` registers the server and
+installs and enables the plugin, and `rhebok disconnect hermes` removes both.
+Restart Hermes after either.
 
 Every entry runs the installed binary by its absolute path
 (`<data>/rhebok/bin/rhebok mcp`), so run `rhebok install` first. Connecting

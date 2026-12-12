@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { assert, clickButton, openTab, reloadPage, waitForText } from "../helpers.mjs";
 
-const AGENTS = ["claude-code", "codex", "claude-desktop", "cursor", "gemini"];
+const AGENTS = ["claude-code", "codex", "claude-desktop", "cursor", "gemini", "hermes"];
 
 async function openIntegrations(page) {
   await openTab(page, "Integrations");
@@ -26,7 +26,7 @@ async function waitForState(page, id, state) {
 }
 
 export const tests = {
-  "the tab lists all five agents": async ({ page }) => {
+  "the tab lists all six agents": async ({ page }) => {
     await openIntegrations(page);
     const ids = await page.evaluate(() =>
       [...document.querySelectorAll("[data-agent], [data-missing]")].map((el) => el.getAttribute("data-agent") ?? el.getAttribute("data-missing")),
