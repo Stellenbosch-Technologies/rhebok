@@ -1,6 +1,6 @@
 {
   "body": {
-    "error": "unknown agent `vim`; known agents: claude-code, codex, claude-desktop, cursor, gemini",
+    "error": "unknown agent `vim`; known agents: claude-code, codex, claude-desktop, cursor, gemini, hermes",
     "unparseable": false
   },
   "status": 404

@@ -132,7 +132,7 @@ async function post<T>(path: string, body: unknown): Promise<T> {
 export const saveMemory = (m: { id?: string; kind: string; text: string; scope: string; confidence: number }) =>
   post<{ id: string; outcome: string; previous_title?: string }>("/api/memory/save", m);
 export const deleteMemory = (id: string) => post<{ id: string; title: string }>("/api/memory/delete", { id });
-export type AgentId = "claude-code" | "codex" | "claude-desktop" | "cursor" | "gemini";
+export type AgentId = "claude-code" | "codex" | "claude-desktop" | "cursor" | "gemini" | "hermes";
 export type AgentState = "connected" | "not_connected" | "stale" | "broken";
 export type AgentCapabilities = { mcp: boolean; prompt_hook: boolean; session_hook: boolean; transcripts: boolean; instructions: boolean };
 export type AgentDetected = { installed: boolean; version: string | null; config_path: string | null };

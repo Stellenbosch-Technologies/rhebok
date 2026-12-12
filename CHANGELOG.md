@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **rhebok connects Hermes Agent.** `rhebok connect hermes` and
+  `rhebok disconnect hermes` register the MCP server with Hermes and install
+  and enable the `rhebok` plugin, which injects the same relevant-context
+  block before each model call that Claude Code gets. The plugin adds
+  `/rhebok-status`, `/rhebok-search` and `/rhebok-index`, refreshes the index
+  in the background at session start, and fails open when the `rhebok` binary
+  is missing or slow. Install the binary separately; the plugin does not bundle
+  it. See [Install](docs/install.md) and [Usage](docs/usage.md).
+
 ## 0.3.0 — 2026-12-01
 
 ### Upgrading

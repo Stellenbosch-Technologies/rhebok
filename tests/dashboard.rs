@@ -1633,7 +1633,7 @@ fn the_agents_api_lists_connects_and_disconnects_behind_the_origin_check() {
     let (status, body) = get(addr, "/api/agents");
     assert_eq!(status, 200, "{body}");
     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(v["agents"].as_array().unwrap().len(), 5, "{v}");
+    assert_eq!(v["agents"].as_array().unwrap().len(), 6, "{v}");
     assert!(v["snippets"]["mcp_json"]
         .as_str()
         .unwrap()

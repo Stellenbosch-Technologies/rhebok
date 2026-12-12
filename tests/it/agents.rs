@@ -4,7 +4,7 @@ use rhebok::hook::PromptAgent;
 use rhebok::setup::agents::files::{backup_path, Unparseable};
 use rhebok::setup::agents::{
     self, api, claude_desktop, claude_desktop::ClaudeDesktop, codex, codex::Codex, cursor::Cursor,
-    gemini::Gemini, Agent, AgentEnv, AgentError, ConnectOptions, Status,
+    gemini::Gemini, hermes::Hermes, Agent, AgentEnv, AgentError, ConnectOptions, Status,
 };
 use rhebok::setup::Paths;
 use std::path::{Path, PathBuf};
@@ -452,7 +452,14 @@ fn the_api_lists_every_agent_and_round_trips_a_connect() {
         .collect();
     assert_eq!(
         ids,
-        ["claude-code", "codex", "claude-desktop", "cursor", "gemini"]
+        [
+            "claude-code",
+            "codex",
+            "claude-desktop",
+            "cursor",
+            "gemini",
+            "hermes"
+        ]
     );
     for a in v["agents"].as_array().unwrap() {
         assert!(a["name"].is_string());
@@ -1011,4 +1018,593 @@ fn disconnecting_every_agent_reports_a_removed_file() {
     let r = agents::disconnect_all_but_claude_code(&fx.env);
     let line = r.lines.iter().find(|l| l.contains("cursor")).unwrap();
     assert!(line.contains("removed"), "{line}");
+}
+
+#[cfg(unix)]
+fn hermes_fixture() -> Fx {
+    let t = tempfile::tempdir().unwrap();
+    let home = t.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let paths = Paths::at(
+        &home.join(".local/share/rhebok"),
+        vec![],
+        home.join(".claude/plugins/cache/rhebok"),
+    );
+    std::fs::create_dir_all(paths.bin.parent().unwrap()).unwrap();
+    std::fs::write(&paths.bin, "#!/bin/sh\n").unwrap();
+
+    let bin_dir = home.join("bin");
+    std::fs::create_dir_all(&bin_dir).unwrap();
+    let fake = bin_dir.join("hermes");
+    let script = format!(
+        r#"#!/bin/sh
+home='{}'
+log="$home/hermes.calls"
+state="$home/hermes-servers.json"
+enabled="$home/hermes-plugins.json"
+printf '%s\n' "$*" >> "$log"
+if [ "$1" = "mcp" ] && [ "$2" = "add" ]; then
+  cat >> "$home/add-input"
+fi
+if [ -f "$home/hang" ] && [ "$1" = "mcp" ] && [ "$2" = "list" ]; then
+  sleep 30
+fi
+if [ -f "$home/linger" ] && [ "$1" = "mcp" ] && [ "$2" = "list" ]; then
+  sleep 30 &
+fi
+case "$1" in
+  --version) echo "Hermes Agent v1.0.2" ;;
+  mcp)
+    shift
+    if [ -f "$home/broken" ] && [ "$1" = "list" ]; then
+      echo 'not json'
+      exit 0
+    fi
+    case "$1" in
+      list)
+        if [ -f "$home/bigoutput" ]; then
+          head -c 100000 /dev/zero | tr '\0' ' ' >&2
+          head -c 100000 /dev/zero | tr '\0' ' '
+        fi
+        if [ -f "$state" ]; then cat "$state"; else echo '[]'; fi ;;
+      add)
+        if [ -f "$home/fail_add_once" ]; then
+          rm -f "$home/fail_add_once"
+          exit 1
+        fi
+        if [ -f "$state" ]; then
+          exit 1
+        fi
+        shift
+        name="$1"; shift
+        [ "$1" = "--" ] && shift
+        target="$1"
+        printf '[{{"name":"%s","transport":"stdio","target":"%s","enabled":true}}]' "$name" "$target" > "$state"
+        ;;
+      remove) shift; rm -f "$state" ;;
+    esac
+    ;;
+  plugins)
+    shift
+    case "$1" in
+      enable) printf '[{{"name":"rhebok","status":"enabled"}}]' > "$enabled" ;;
+      disable) printf '[{{"name":"rhebok","status":"disabled"}}]' > "$enabled" ;;
+      list) if [ -f "$enabled" ]; then cat "$enabled"; else echo '[]'; fi ;;
+    esac
+    ;;
+esac
+"#,
+        home.display(),
+    );
+    std::fs::write(&fake, script).unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    let env = AgentEnv::at(&home, paths, vec![bin_dir]);
+    Fx { _t: t, home, env }
+}
+
+#[cfg(unix)]
+fn seed_hermes(fx: &Fx, target: &str) {
+    let plugin = fx.env.hermes_home.join("plugins/rhebok");
+    std::fs::create_dir_all(&plugin).unwrap();
+    std::fs::write(
+        plugin.join("plugin.yaml"),
+        "name: rhebok\nversion: \"0.3.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(plugin.join("__init__.py"), "").unwrap();
+    std::fs::write(
+        fx.home.join("hermes-servers.json"),
+        format!(r#"[{{"name":"rhebok","transport":"stdio","target":"{target}","enabled":true}}]"#),
+    )
+    .unwrap();
+    std::fs::write(
+        fx.home.join("hermes-plugins.json"),
+        r#"[{"name":"rhebok","status":"enabled"}]"#,
+    )
+    .unwrap();
+}
+
+#[test]
+fn hermes_is_listed_as_an_agent() {
+    assert!(agents::ids().contains(&"hermes"));
+}
+
+#[cfg(unix)]
+fn seed_rendered_hermes(fx: &Fx, target: &str) {
+    seed_hermes(fx, target);
+    let plugin = fx.env.hermes_home.join("plugins/rhebok");
+    std::fs::remove_dir_all(&plugin).unwrap();
+    agents::hermes_plugin::write(&plugin, fx.env.bin()).unwrap();
+}
+
+#[cfg(unix)]
+fn seed_outdated_hermes(fx: &Fx, target: &str) {
+    seed_hermes(fx, target);
+    let plugin = fx.env.hermes_home.join("plugins/rhebok");
+    let old_bin = fx.home.join("old-rhebok");
+    std::fs::create_dir_all(old_bin.parent().unwrap()).unwrap();
+    std::fs::write(&old_bin, "").unwrap();
+    agents::hermes_plugin::write(&plugin, &old_bin).unwrap();
+}
+
+#[test]
+fn hermes_plugin_files_are_current_and_complete() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin/rhebok");
+    agents::hermes_plugin::write(dir.path(), &bin).unwrap();
+    let yaml = std::fs::read_to_string(dir.path().join("plugin.yaml")).unwrap();
+    assert!(yaml.contains(&format!("version: \"{}\"", env!("CARGO_PKG_VERSION"))));
+    let init = std::fs::read_to_string(dir.path().join("__init__.py")).unwrap();
+    let bin_text = bin.to_string_lossy();
+    assert!(init.contains(&format!(
+        "RHEBOK_BIN = {}",
+        serde_json::to_string(&bin_text).unwrap()
+    )));
+    assert!(!init.contains("RHEBOK_BIN = None"));
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(".rhebok-plugin"))
+            .unwrap()
+            .trim()
+            .len(),
+        16
+    );
+    let rendered = agents::hermes_plugin::materialize_with(&bin, "9.9.9");
+    let rendered_yaml = rendered
+        .iter()
+        .find(|(name, _)| name == "plugin.yaml")
+        .unwrap()
+        .1
+        .clone();
+    assert!(String::from_utf8_lossy(&rendered_yaml).contains("version: \"9.9.9\""));
+    let mut names: Vec<String> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [".rhebok-plugin", "README.md", "__init__.py", "plugin.yaml"]
+    );
+    assert!(agents::hermes_plugin::render()
+        .iter()
+        .all(|(name, _)| !name.starts_with("__pycache__/")
+            && !name.starts_with(".pytest_cache/")
+            && !name.ends_with(".pyc")));
+}
+
+#[cfg(unix)]
+#[test]
+fn hermes_plugin_serializes_binary_paths_as_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin/\u{1b}rhebok");
+    let init = agents::hermes_plugin::materialize_with(&bin, "0.0.0")
+        .into_iter()
+        .find(|(name, _)| name == "__init__.py")
+        .unwrap()
+        .1;
+    let init = String::from_utf8(init).unwrap();
+    assert!(init.contains("\\u001b"), "{init}");
+    assert!(!init.contains("\\u{1b}"), "{init}");
+    let path = dir.path().join("__init__.py");
+    std::fs::write(&path, init).unwrap();
+    let output = std::process::Command::new("python3")
+        .arg("-c")
+        .arg("import ast,sys; ast.parse(open(sys.argv[1], encoding='utf-8').read())")
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn hermes_reports_not_connected_without_a_server() {
+    let fx = hermes_fixture();
+    assert_eq!(Hermes.status(&fx.env), Status::NotConnected);
+}
+
+#[cfg(unix)]
+#[test]
+fn hermes_reports_stale_when_the_plugin_is_out_of_date() {
+    let fx = hermes_fixture();
+    seed_outdated_hermes(&fx, &bin(&fx));
+    match Hermes.status(&fx.env) {
+        Status::Stale(reason) => assert!(reason.contains("out of date"), "{reason}"),
+        other => panic!("expected stale, got {other:?}"),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn hermes_reports_stale_when_the_plugin_is_modified() {
+    let fx = hermes_fixture();
+    seed_rendered_hermes(&fx, &bin(&fx));
+    std::fs::write(
+        fx.env.hermes_home.join("plugins/rhebok/plugin.yaml"),
+        "# edited by hand\n",
+    )
+    .unwrap();
+    match Hermes.status(&fx.env) {
+        Status::Stale(reason) => assert!(reason.contains("modified"), "{reason}"),
+        other => panic!("expected stale, got {other:?}"),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn hermes_accepts_a_current_plugin_with_a_python_cache() {
+    let fx = hermes_fixture();
+    seed_rendered_hermes(&fx, &bin(&fx));
+    let cache = fx.env.hermes_home.join("plugins/rhebok/__pycache__");
+    std::fs::create_dir_all(&cache).unwrap();
+    std::fs::write(cache.join("plugin.cpython-312.pyc"), b"bytecode").unwrap();
+    assert_eq!(Hermes.status(&fx.env), Status::Connected);
+}
+
+#[cfg(unix)]
+#[test]
+fn hermes_accepts_a_current_plugin_without_a_marker() {
+    let fx = hermes_fixture();
+    seed_rendered_hermes(&fx, &bin(&fx));
+    std::fs::remove_file(fx.env.hermes_home.join("plugins/rhebok/.rhebok-plugin")).unwrap();
+    assert_eq!(Hermes.status(&fx.env), Status::Connected);
+}
+
+#[cfg(unix)]
+#[test]
+fn hermes_reports_connected_when_server_plugin_and_enable_match() {
+    let fx = hermes_fixture();
+    seed_rendered_hermes(&fx, &bin(&fx));
+    assert_eq!(Hermes.status(&fx.env), Status::Connected);
+}
+
+#[cfg(unix)]
+#[test]
+fn hermes_reports_not_connected_when_the_command_is_missing() {
+    let fx = fixture();
+    std::fs::create_dir_all(fx.home.join(".hermes")).unwrap();
+    assert_eq!(Hermes.status(&fx.env), Status::NotConnected);
+}
+
+#[cfg(unix)]
+#[test]
+fn hermes_reports_stale_when_the_entry_points_elsewhere() {
+    let fx = hermes_fixture();
+    seed_hermes(&fx, "/elsewhere/rhebok");
+    match Hermes.status(&fx.env) {
+        Status::Stale(reason) => assert!(reason.contains("/elsewhere/rhebok"), "{reason}"),
+        other => panic!("expected stale, got {other:?}"),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn hermes_reports_stale_when_the_plugin_is_missing() {
+    let fx = hermes_fixture();
+    seed_hermes(&fx, &bin(&fx));
+    std::fs::remove_dir_all(fx.env.hermes_home.join("plugins/rhebok")).unwrap();
+    match Hermes.status(&fx.env) {
+        Status::Stale(reason) => assert!(reason.contains("plugin"), "{reason}"),
+        other => panic!("expected stale, got {other:?}"),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn hermes_reports_stale_when_the_plugin_is_disabled() {
+    let fx = hermes_fixture();
+    seed_rendered_hermes(&fx, &bin(&fx));
+    std::fs::write(fx.home.join("hermes-plugins.json"), "[]").unwrap();
+    match Hermes.status(&fx.env) {
+        Status::Stale(reason) => assert!(reason.contains("disabled"), "{reason}"),
+        other => panic!("expected stale, got {other:?}"),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn hermes_reports_broken_when_mcp_list_is_not_json() {
+    let fx = hermes_fixture();
+    std::fs::write(fx.home.join("broken"), "").unwrap();
+    match Hermes.status(&fx.env) {
+        Status::Broken(reason) => assert!(reason.contains("did not print JSON"), "{reason}"),
+        other => panic!("expected broken, got {other:?}"),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn connecting_hermes_adds_the_server_and_enables_the_plugin() {
+    let fx = hermes_fixture();
+    let change = Hermes.connect(&fx.env, &none()).unwrap();
+    assert!(change
+        .files
+        .contains(&fx.env.hermes_home.join("plugins/rhebok")));
+    let log = read(&fx.home.join("hermes.calls"));
+    assert!(
+        log.contains(&format!("mcp add rhebok -- {} mcp", bin(&fx))),
+        "{log}"
+    );
+    assert!(log.contains("plugins enable rhebok"), "{log}");
+    assert_eq!(Hermes.status(&fx.env), Status::Connected);
+    assert!(
+        Hermes.connect(&fx.env, &none()).unwrap().is_empty(),
+        "a second connect must be a no-op"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn connecting_hermes_answers_the_add_prompt_with_the_default() {
+    let fx = hermes_fixture();
+    Hermes.connect(&fx.env, &none()).unwrap();
+    assert_eq!(read(&fx.home.join("add-input")), "\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn hermes_status_times_out_instead_of_hanging() {
+    let fx = hermes_fixture();
+    std::fs::write(fx.home.join("hang"), "").unwrap();
+    let started = std::time::Instant::now();
+    let status = Hermes.status(&fx.env);
+    let elapsed = started.elapsed();
+    match status {
+        Status::Broken(reason) => assert!(reason.contains("timed out"), "{reason}"),
+        other => panic!("expected broken, got {other:?}"),
+    }
+    assert!(
+        elapsed < std::time::Duration::from_secs(15),
+        "status waited {elapsed:?} for a process the timeout had killed"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn hermes_status_does_not_wait_on_a_process_hermes_left_behind() {
+    let fx = hermes_fixture();
+    std::fs::write(fx.home.join("linger"), "").unwrap();
+    let started = std::time::Instant::now();
+    let status = Hermes.status(&fx.env);
+    let elapsed = started.elapsed();
+    match status {
+        Status::Broken(reason) => assert!(reason.contains("kept its output open"), "{reason}"),
+        other => panic!("expected broken, got {other:?}"),
+    }
+    assert!(
+        elapsed < std::time::Duration::from_secs(15),
+        "status waited {elapsed:?} on a process hermes left holding its output"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn hermes_status_survives_large_output() {
+    let fx = hermes_fixture();
+    std::fs::write(fx.home.join("bigoutput"), "").unwrap();
+    assert_eq!(Hermes.status(&fx.env), Status::NotConnected);
+}
+
+#[cfg(unix)]
+#[test]
+fn disconnecting_hermes_removes_an_outdated_rhebok_plugin() {
+    let fx = hermes_fixture();
+    seed_outdated_hermes(&fx, &bin(&fx));
+    let change = Hermes.disconnect(&fx.env).unwrap();
+    let plugin = fx.env.hermes_home.join("plugins/rhebok");
+    assert!(!plugin.exists(), "outdated rhebok plugin left behind");
+    assert!(change.files.contains(&plugin), "{change:?}");
+    let log = read(&fx.home.join("hermes.calls"));
+    assert!(log.contains("plugins disable rhebok"), "{log}");
+    assert_eq!(Hermes.status(&fx.env), Status::NotConnected);
+}
+
+#[cfg(unix)]
+#[test]
+fn disconnecting_hermes_leaves_a_modified_plugin_in_place() {
+    let fx = hermes_fixture();
+    seed_rendered_hermes(&fx, &bin(&fx));
+    std::fs::write(
+        fx.env.hermes_home.join("plugins/rhebok/plugin.yaml"),
+        "# edited by hand\n",
+    )
+    .unwrap();
+    let change = Hermes.disconnect(&fx.env).unwrap();
+    let plugin = fx.env.hermes_home.join("plugins/rhebok");
+    assert!(plugin.exists(), "modified plugin was removed");
+    assert!(!change.files.contains(&plugin), "{change:?}");
+    assert!(
+        change.notes.iter().any(|note| note.contains("modified")),
+        "{change:?}"
+    );
+    let log = read(&fx.home.join("hermes.calls"));
+    assert!(log.contains("plugins disable rhebok"), "{log}");
+    assert_eq!(Hermes.status(&fx.env), Status::NotConnected);
+}
+
+#[cfg(unix)]
+#[test]
+fn connecting_hermes_backs_up_a_modified_plugin() {
+    let fx = hermes_fixture();
+    seed_rendered_hermes(&fx, &bin(&fx));
+    std::fs::write(
+        fx.env.hermes_home.join("plugins/rhebok/plugin.yaml"),
+        "# edited by hand\n",
+    )
+    .unwrap();
+    let change = Hermes.connect(&fx.env, &none()).unwrap();
+    assert_eq!(Hermes.status(&fx.env), Status::Connected);
+    assert_eq!(change.backups.len(), 1, "{change:?}");
+    let backup = &change.backups[0];
+    assert!(backup.is_dir(), "{change:?}");
+    assert!(
+        backup.starts_with(agents::hermes::plugin_backup_dir(&fx.env)),
+        "{change:?}"
+    );
+    let plugins: Vec<String> = std::fs::read_dir(fx.env.hermes_home.join("plugins"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        plugins,
+        ["rhebok"],
+        "hermes scans every folder under plugins/ and lets a later one named rhebok win"
+    );
+    assert!(
+        std::fs::read_to_string(backup.join("plugin.yaml"))
+            .unwrap()
+            .contains("# edited by hand"),
+        "{change:?}"
+    );
+    assert!(
+        change.notes.iter().any(|note| note.contains("backed up")),
+        "{change:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn connecting_hermes_drops_a_file_the_new_plugin_no_longer_ships() {
+    let fx = hermes_fixture();
+    seed_outdated_hermes(&fx, &bin(&fx));
+    let plugin = fx.env.hermes_home.join("plugins/rhebok");
+    std::fs::write(plugin.join("retired.py"), "").unwrap();
+    let files: std::collections::BTreeMap<String, Vec<u8>> = std::fs::read_dir(&plugin)
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .filter(|entry| entry.file_name() != agents::hermes_plugin::MARKER)
+        .map(|entry| {
+            (
+                entry.file_name().to_string_lossy().into_owned(),
+                std::fs::read(entry.path()).unwrap(),
+            )
+        })
+        .collect();
+    std::fs::write(
+        plugin.join(agents::hermes_plugin::MARKER),
+        format!("{:016x}\n", agents::hermes_plugin::fingerprint(&files)),
+    )
+    .unwrap();
+
+    let change = Hermes.connect(&fx.env, &none()).unwrap();
+    assert!(change.backups.is_empty(), "{change:?}");
+    assert!(
+        !plugin.join("retired.py").exists(),
+        "a retired file was left"
+    );
+    assert_eq!(Hermes.status(&fx.env), Status::Connected);
+}
+
+#[cfg(unix)]
+#[test]
+fn connecting_hermes_updates_an_outdated_rhebok_plugin_without_a_backup() {
+    let fx = hermes_fixture();
+    seed_outdated_hermes(&fx, &bin(&fx));
+    let change = Hermes.connect(&fx.env, &none()).unwrap();
+    assert_eq!(Hermes.status(&fx.env), Status::Connected);
+    assert!(change.backups.is_empty(), "{change:?}");
+    assert!(change
+        .files
+        .contains(&fx.env.hermes_home.join("plugins/rhebok")));
+}
+
+#[cfg(unix)]
+#[test]
+fn disconnecting_hermes_removes_the_server_and_the_plugin() {
+    let fx = hermes_fixture();
+    Hermes.connect(&fx.env, &none()).unwrap();
+    let change = Hermes.disconnect(&fx.env).unwrap();
+    assert!(
+        !fx.env.hermes_home.join("plugins/rhebok").exists(),
+        "plugin left behind"
+    );
+    assert!(
+        !fx.home.join("hermes-servers.json").exists(),
+        "server left behind"
+    );
+    assert!(
+        change
+            .files
+            .contains(&fx.env.hermes_home.join("plugins/rhebok")),
+        "{change:?}"
+    );
+    let log = read(&fx.home.join("hermes.calls"));
+    assert!(log.contains("plugins disable rhebok"), "{log}");
+    assert_eq!(Hermes.status(&fx.env), Status::NotConnected);
+}
+
+#[cfg(unix)]
+#[test]
+fn connecting_hermes_repairs_a_stale_binary() {
+    let fx = hermes_fixture();
+    seed_hermes(&fx, "/elsewhere/rhebok");
+    let change = Hermes.connect(&fx.env, &none()).unwrap();
+    assert!(change
+        .files
+        .contains(&fx.env.hermes_home.join("plugins/rhebok")));
+    let log = read(&fx.home.join("hermes.calls"));
+    assert!(log.contains("mcp remove rhebok"), "{log}");
+    let add = log
+        .lines()
+        .rfind(|line| line.contains("mcp add rhebok"))
+        .unwrap();
+    assert!(add.contains(&format!("-- {} mcp", bin(&fx))), "{add}");
+    assert_eq!(Hermes.status(&fx.env), Status::Connected);
+}
+
+#[cfg(unix)]
+#[test]
+fn connecting_hermes_retries_a_failed_add() {
+    let fx = hermes_fixture();
+    std::fs::write(fx.home.join("fail_add_once"), "").unwrap();
+    let change = Hermes.connect(&fx.env, &none()).unwrap();
+    let log = read(&fx.home.join("hermes.calls"));
+    assert_eq!(log.matches("mcp add rhebok").count(), 2, "{log}");
+    assert!(log.contains("mcp remove rhebok"), "{log}");
+    assert!(change
+        .files
+        .contains(&fx.env.hermes_home.join("plugins/rhebok")));
+    assert_eq!(Hermes.status(&fx.env), Status::Connected);
+}
+
+#[test]
+fn connecting_hermes_without_the_binary_is_an_error() {
+    let fx = fixture();
+    let err = Hermes.connect(&fx.env, &none()).unwrap_err();
+    assert!(
+        matches!(
+            err.downcast_ref::<AgentError>(),
+            Some(AgentError::Unavailable(_))
+        ),
+        "{err:#}"
+    );
+    assert!(format!("{err}").contains("hermes"), "{err:#}");
 }

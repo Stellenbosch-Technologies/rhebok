@@ -6,3 +6,5 @@ dashboard/node_modules/
 dashboard/e2e/node_modules/
 
 /dist/
+__pycache__/
+*.pyc
