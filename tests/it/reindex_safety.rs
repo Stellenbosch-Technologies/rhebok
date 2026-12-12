@@ -362,7 +362,7 @@ fn a_stale_lock_file_does_not_wedge_indexing_forever() {
     let db = t.path().join("db");
     let cfg = corpus(t.path(), 3);
     std::fs::create_dir_all(&db).unwrap();
-    std::fs::write(db.with_extension("lock"), "999999").unwrap();
+    std::fs::write(db.with_extension("lock"), common::dead_pid().to_string()).unwrap();
 
     rhebok(&db, &cfg).arg("index").assert().success();
     assert!(

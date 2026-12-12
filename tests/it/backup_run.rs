@@ -460,7 +460,11 @@ fn a_stale_backup_lock_from_a_dead_process_is_reclaimed() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("db");
     std::fs::create_dir_all(&db).unwrap();
-    std::fs::write(db.with_extension("backup.lock"), "999999").unwrap();
+    std::fs::write(
+        db.with_extension("backup.lock"),
+        common::dead_pid().to_string(),
+    )
+    .unwrap();
     assert!(
         BackupLock::acquire(&db).is_some(),
         "a crashed run must not block backups forever"
