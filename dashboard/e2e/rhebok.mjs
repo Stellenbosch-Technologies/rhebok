@@ -89,6 +89,7 @@ export class Sandbox {
       XDG_DATA_HOME: this.dataHome,
       RHEBOK_CONFIG: this.configPath,
       CODEX_HOME: join(this.home, ".codex"),
+      HERMES_HOME: join(this.home, ".hermes"),
       PATH: process.env.PATH,
     };
   }

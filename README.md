@@ -30,7 +30,8 @@ the results two ways:
 - **On-demand search.** An MCP tool lets the agent search your knowledge base
   whenever it decides to.
 
-It works with Claude Code, Codex, Gemini CLI, Cursor and Claude Desktop. It
+It works with Claude Code, Codex, Gemini CLI, Cursor, Claude Desktop and
+Hermes Agent. It
 also keeps durable memories (lessons and facts that carry across sessions) and
 has a local web dashboard for searching, exploring and configuring everything.
 
@@ -63,8 +64,8 @@ S3 bucket or Google Drive.
   exactly what each stage found and what reached the prompt.
 - **Local and simple.** One Rust binary, embeddings through Ollama on your
   machine, no cloud API, no telemetry and no server to run.
-- **One index for every agent.** Claude Code, Codex, Gemini CLI, Cursor and
-  Claude Desktop all use the same knowledge base.
+- **One index for every agent.** Claude Code, Codex, Gemini CLI, Cursor,
+  Claude Desktop and Hermes Agent all use the same knowledge base.
 
 ## How it compares
 

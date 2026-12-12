@@ -80,6 +80,7 @@ export RHEBOK_DB="$(value RHEBOK_DB)"
 export RHEBOK_CONFIG="$(value RHEBOK_CONFIG)"
 export HOME="$(value HOME)"
 export CODEX_HOME="$(value CODEX_HOME)"
+export HERMES_HOME="$(value HERMES_HOME)"
 export RHEBOK_URL="$(value RHEBOK_URL)"
 export RHEBOK_PARITY_FOLDER="$(value CORPUS)"
 
@@ -173,7 +174,7 @@ if [ "$TAB" = integrations ] && [ -n "$STATE" ]; then
 fi
 
 if [ "$TAB" = settings ] && [ -n "$STATE" ]; then
-  guard_sandbox "change settings" "$RHEBOK_CONFIG" "$RHEBOK_DB" "$CODEX_HOME"
+  guard_sandbox "change settings" "$RHEBOK_CONFIG" "$RHEBOK_DB" "$CODEX_HOME" "$HERMES_HOME"
   ENV_FILE="$(dirname "$RHEBOK_CONFIG")/env"
   case "$STATE" in
     token|test-fail) printf 'RHEBOK_EMBED_URL=http://127.0.0.1:9/v1\nRHEBOK_EMBED_MODEL=stub-model\nRHEBOK_EMBED_TOKEN=sk-parity-secret\n' > "$ENV_FILE"; chmod 600 "$ENV_FILE" ;;

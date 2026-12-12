@@ -101,6 +101,26 @@
         "status": {
           "state": "not_connected"
         }
+      },
+      {
+        "capabilities": {
+          "instructions": false,
+          "mcp": true,
+          "prompt_hook": true,
+          "session_hook": true,
+          "transcripts": false
+        },
+        "detected": {
+          "config_path": "<root>/home/.hermes/config.yaml",
+          "installed": false,
+          "version": null
+        },
+        "id": "hermes",
+        "name": "Hermes Agent",
+        "snippet": "hermes mcp add rhebok -- <root>/home/rhebok/bin/rhebok mcp\nhermes plugins enable rhebok\n\nThen restart Hermes.",
+        "status": {
+          "state": "not_connected"
+        }
       }
     ],
     "snippets": {

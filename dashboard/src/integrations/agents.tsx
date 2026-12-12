@@ -28,6 +28,10 @@ export const AGENT_HINTS: Record<AgentId, { gives: string; url: string }> = {
   "claude-desktop": { gives: "rhebok's MCP tools in chat", url: "https://claude.ai/download" },
   cursor: { gives: "rhebok's MCP tools in the editor's agent", url: "https://cursor.com" },
   gemini: { gives: "MCP tools and context on every prompt", url: "https://github.com/google-gemini/gemini-cli" },
+  hermes: {
+    gives: "the rhebok plugin: MCP tools, context on every prompt and at session start",
+    url: "https://hermesagent.com/docs",
+  },
 };
 
 export const primaryButton =
@@ -145,7 +149,7 @@ export function ChangeReport({ outcome, name }: { outcome: Outcome; name: string
           : `${verb} ${name}.`}
       </span>
       <Paths label="Files written" paths={c.files} />
-      <Paths label="Originals kept as .rhebok-bak" paths={c.backups} />
+      <Paths label="Backups" paths={c.backups} />
       {c.notes.length > 0 && (
         <ul className="flex flex-col gap-0.5 list-disc pl-4">
           {c.notes.map((n) => (

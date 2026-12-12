@@ -77,7 +77,7 @@ export default function IntegrationsTab({
         <div className="flex items-baseline gap-3">
           <h2 className="font-display font-semibold text-xl">Integrations</h2>
           <span className="text-xs text-muted grow">
-            Connecting writes only rhebok's own entry into each agent's config, keeps the original beside it as .rhebok-bak, and never rewrites a file it cannot parse.
+            Connecting writes only rhebok's own entry into each agent's config, keeps the original beside it as .rhebok-bak, and never rewrites a file it cannot parse. An edited Hermes plugin is moved to rhebok-plugin-backups in the Hermes folder before rhebok replaces it.
           </span>
           <button onClick={reload} className={secondaryButton}>Refresh</button>
         </div>

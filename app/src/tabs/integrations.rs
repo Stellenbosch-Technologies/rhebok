@@ -15,7 +15,7 @@ use crate::widgets::{
     banner, baseline, button, disclosure, exact_text, text_button, tracked, AgentCard,
 };
 
-pub const BLURB: &str = "Connecting writes only rhebok's own entry into each agent's config, keeps the original beside it as .rhebok-bak, and never rewrites a file it cannot parse.";
+pub const BLURB: &str = "Connecting writes only rhebok's own entry into each agent's config, keeps the original beside it as .rhebok-bak, and never rewrites a file it cannot parse. An edited Hermes plugin is moved to rhebok-plugin-backups in the Hermes folder before rhebok replaces it.";
 pub const NO_AGENTS: &str = "No coding agent was found on this machine. Any MCP client can still use rhebok with the snippet below.";
 pub const OTHER_MCP_HINT: &str = "Paste one of these into the client's MCP config. Both run the installed rhebok binary by its absolute path.";
 pub const LOOKING: &str = "Looking for agents…";
@@ -1101,7 +1101,21 @@ mod tests {
             crate::widgets::agent_card::parse_agents(&raw).expect("the core's own list parses");
         let rows = raw.0["agents"].as_array().unwrap();
         assert_eq!(parsed.agents.len(), rows.len());
-        assert_eq!(rows.len(), 5);
+        assert_eq!(rows.len(), 6);
+        assert!(
+            rows.iter().any(|row| row["id"] == "hermes"),
+            "hermes row missing"
+        );
+        let hermes = rows.iter().find(|row| row["id"] == "hermes").unwrap();
+        assert_eq!(hermes["capabilities"]["mcp"].as_bool(), Some(true));
+        assert_eq!(hermes["capabilities"]["prompt_hook"].as_bool(), Some(true));
+        assert_eq!(hermes["capabilities"]["session_hook"].as_bool(), Some(true));
+        assert_eq!(hermes["capabilities"]["transcripts"].as_bool(), Some(false));
+        assert_eq!(
+            hermes["capabilities"]["instructions"].as_bool(),
+            Some(false)
+        );
+        assert_eq!(hermes["status"]["state"].as_str(), Some("not_connected"));
         let text = |v: &Value| v.as_str().map(str::to_string);
         for (row, agent) in rows.iter().zip(&parsed.agents) {
             assert_eq!(Some(agent.id.clone()), text(&row["id"]));

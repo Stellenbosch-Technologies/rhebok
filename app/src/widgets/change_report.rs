@@ -171,12 +171,7 @@ pub fn change_report(
         .text_color(t.accent)
         .child(div().semibold().child(wrapped_text(text)))
         .children(paths(files_id, "Files written", &change.files, cx))
-        .children(paths(
-            backups_id,
-            "Originals kept as .rhebok-bak",
-            &change.backups,
-            cx,
-        ))
+        .children(paths(backups_id, "Backups", &change.backups, cx))
         .children((!change.notes.is_empty()).then(|| {
             div()
                 .flex()

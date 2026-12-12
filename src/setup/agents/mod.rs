@@ -5,6 +5,8 @@ pub mod codex;
 pub mod cursor;
 pub mod files;
 pub mod gemini;
+pub mod hermes;
+pub mod hermes_plugin;
 pub mod json_config;
 
 use super::claude::ClaudeCli;
@@ -24,6 +26,7 @@ pub struct AgentEnv {
     pub app_config: PathBuf,
     pub codex_home: PathBuf,
     pub applications: PathBuf,
+    pub hermes_home: PathBuf,
     pub search_path: Vec<PathBuf>,
     pub paths: Paths,
     pub claude: ClaudeCli,
@@ -48,11 +51,16 @@ impl AgentEnv {
         let codex_home = codex_home_from(std::env::var_os("CODEX_HOME"), &home);
         let claude = ClaudeCli::first_available(&ClaudeCli::candidates(Some(&home)));
         let search_path = search_path_from(std::env::var_os("PATH"));
+        let hermes_home = std::env::var_os("HERMES_HOME")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".hermes"));
         AgentEnv {
             home,
             app_config,
             codex_home,
             applications: PathBuf::from("/Applications"),
+            hermes_home,
             search_path,
             paths,
             claude,
@@ -67,6 +75,7 @@ impl AgentEnv {
             app_config: home.join(".config"),
             codex_home: home.join(".codex"),
             applications: home.join("Applications"),
+            hermes_home: home.join(".hermes"),
             search_path,
             paths,
             claude: ClaudeCli::at(Path::new("/nonexistent/claude")),
@@ -282,6 +291,7 @@ pub fn all() -> Vec<Box<dyn Agent>> {
         Box::new(claude_desktop::ClaudeDesktop),
         Box::new(cursor::Cursor),
         Box::new(gemini::Gemini),
+        Box::new(hermes::Hermes),
     ]
 }
 

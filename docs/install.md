@@ -53,7 +53,7 @@ You need:
   Run `ollama list` to check that it is running.
 - **At least one coding agent.** Claude Code is the main one, and its
   `claude` command must be on your PATH. rhebok can also connect to Codex,
-  Gemini CLI, Cursor and Claude Desktop; see
+  Gemini CLI, Cursor, Claude Desktop and Hermes Agent; see
   [Connect other agents](usage.md#connect-other-agents).
 
 ## Step 1: Download and install rhebok
@@ -199,7 +199,7 @@ program is installed the mod injects nothing and the status line reads
    model (`qwen3:4b-instruct`, about 2.5 GB). This one is optional; see
    [About the models](#about-the-models).
 6. Lists the other coding agents it found (Codex, Gemini CLI, Cursor,
-   Claude Desktop) and asks before connecting each one.
+   Claude Desktop and Hermes Agent) and asks before connecting each one.
 
 It prints what it did. Read the last lines:
 
@@ -319,6 +319,8 @@ yourself.
   starts.
 - **Codex:** run `/hooks` once and trust rhebok's hook.
 - **Claude Desktop:** restart it.
+- **Hermes Agent:** restart it. `rhebok connect hermes` registers the MCP
+  server and enables the plugin; the plugin loads on the next session.
 - **Gemini CLI and Cursor:** they pick rhebok up in their next session.
 
 ## Step 5: Check it works
