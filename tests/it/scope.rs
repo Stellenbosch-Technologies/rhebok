@@ -220,6 +220,7 @@ fn a_large_scope_is_searched_by_the_filtered_index_and_still_stays_inside() {
             lifecycle: Default::default(),
             last_used: None,
             memory: None,
+            superseded_by: None,
         };
         data.push((record, v));
     }

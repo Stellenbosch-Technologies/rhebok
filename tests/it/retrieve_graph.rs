@@ -728,6 +728,7 @@ fn ranking_record(chunk_id: &str) -> rhebok::pack::records::Record {
         lifecycle: Default::default(),
         last_used: None,
         memory: None,
+        superseded_by: None,
     }
 }
 

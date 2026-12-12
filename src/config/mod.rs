@@ -831,63 +831,40 @@ pub struct Weights {
     pub authority: f32,
     #[serde(default)]
     pub rare_word: f32,
-    /// Lifecycle multipliers. THREE ship at 1.0; `superseded` ships at 0.88 and
-    /// is ON by default.
+    /// Lifecycle multipliers. All four ship at 1.0.
     ///
-    /// This sentence used to say all four were 1.0. That stopped being true
-    /// long ago and the correction was six lines further down, where a
-    /// reader who had already believed the first line would not look. In a
-    /// codebase where comments are the primary spec, a false leading sentence
-    /// is worse than no comment.
+    /// `current`, `investigating` and `proposed` must stay at 1.0: most notes
+    /// carry no `status:` at all and land on `Proposed`, so anything below 1.0
+    /// there demotes the whole corpus relative to a handful of decision records.
     ///
-    /// Three of the four are 1.0 for a reason that is not obvious: most notes
-    /// in a vault carry no `status:` at all and therefore land on `Proposed`.
-    /// Anything below 1.0 there demotes the ENTIRE corpus relative to a handful
-    /// of decision records, moving every recall figure to fix one document.
-    /// `superseded` is the only real dial, and it ships at 0.88 — ON by default.
+    /// `superseded` shipped at 0.88 from 2026-09-05, inside a window measured on
+    /// qwen3 (`0.880 < m < 0.889`): low enough to keep a superseded record under
+    /// the hook gate for a present-tense question, high enough to keep it in the
+    /// top five for a question about its history. On embeddinggemma-2 that
+    /// window does not exist. Measured 2026-12-12 at tier 4 on a 21,855-chunk
+    /// corpus, gate 0.82, 8 present-tense and 8 history questions over two
+    /// superseded ADRs, identical over three runs:
     ///
-    /// THE DESIGN'S WINDOW IS CLOSED. The design measured `0.90 < m < 0.99` against
-    /// the ungated, pre-MMR ordering and said in the same paragraph that it
-    /// must be re-measured before a number shipped. It was, on the live index
-    /// on 2026-09-05 with `pack.status` published for the first time, and the
-    /// two constraints no longer overlap:
+    ///   m       present: injected    history: top 5
+    ///   0.88          0/8                 0/8
+    ///   0.95          0/8                 1/8
+    ///   0.985         5/8                 5/8
+    ///   1.0           7/8                 8/8
     ///
-    ///   demote the superseded record below the
-    ///     0.66 hook gate                           0.7420 -> needs m < 0.890
-    ///   keep it top-5 for a history question
-    ///     about the retired record                 0.7811 vs 5th at 0.7032
-    ///                                              -> needs m > 0.900
-    ///
-    /// The second bound was measured ONCE and is not trustworthy: that case
-    /// returns the superseded record in only 8 of 12 identical runs AT m = 1.0, before any
-    /// demotion. Its score is deterministic (0.7811 every time it appears) but
-    /// its PRESENCE is not, and no degradation is reported on stderr. It is a
-    /// pre-existing instability, not something this multiplier causes.
-    ///
-    /// Re-derived from the stable cases only:
-    ///
-    ///   probe 1, 12/12 identical    0.7420 -> needs m < 0.8895
-    ///   a history question about
-    ///     the retired record, 11/12  0.7777 vs 5th at 0.6840
-    ///                               -> needs m > 0.8795
-    ///
-    /// 0.880 < m < 0.889, and 0.88 sits inside it. Verified by running the
-    /// binary rather than by arithmetic: at 0.88 the superseded record reads
-    /// 0.6530 on 8 of 8 runs (below the gate, deterministic) and the golden
-    /// case keeps it at distinct rank 3-4 on 8 of 8. The defect is fixed and
-    /// that case is NOT lost.
-    ///
-    /// The window is nine thousandths wide. Do not nudge this number.
-    ///
-    /// Set it to 1.0 to switch the feature off. That is a supported state, not
-    /// a broken one: every other multiplier here is 1.0 permanently.
+    /// Gemma scores nearly every relevant chunk between about 0.84 and 0.93, so
+    /// any demotion large enough to clear the gate also pushes the record under
+    /// ten others. A demotion cannot tell the two questions apart; the reader
+    /// can, once it is told. Every surface that shows a hit now labels a
+    /// superseded one with its replacement (`budget::superseded_label`), so the
+    /// record is no longer hidden and 1.0 is the default. Lower it to hide
+    /// superseded records again, at the cost of history questions.
     #[serde(default = "one")]
     pub current: f32,
     #[serde(default = "one")]
     pub investigating: f32,
     #[serde(default = "one")]
     pub proposed: f32,
-    #[serde(default = "default_superseded")]
+    #[serde(default = "one")]
     pub superseded: f32,
     #[serde(default)]
     pub decay: Decay,
@@ -1027,11 +1004,6 @@ pub struct WeightOverrides {
     pub superseded: Option<f32>,
 }
 
-/// The shipped demotion for a superseded record. See `Weights::superseded`
-/// for the measurement that produced it and the golden case it costs.
-fn default_superseded() -> f32 {
-    0.88
-}
 fn one() -> f32 {
     1.0
 }
@@ -1066,7 +1038,7 @@ fn default_weights() -> Weights {
         current: one(),
         investigating: one(),
         proposed: one(),
-        superseded: default_superseded(),
+        superseded: one(),
         decay: Decay::default(),
     }
 }
@@ -1649,12 +1621,9 @@ mod tests {
         ] {
             assert_eq!(
                 w.lifecycle_weight(Lifecycle::Superseded),
-                0.88,
-                "{label}: superseded ships ON at 0.88. It is the ONLY multiplier \
-                 that is not 1.0, and the value is a measured trade, not a \
-                 preference — see `Weights::superseded`. If you are changing this \
-                 number, re-measure both bounds on the live index first; the \
-                 design's original window closed once the corpus moved."
+                1.0,
+                "{label}: superseded ships at 1.0 because every surface labels a \
+                 superseded hit with its replacement; see `Weights::superseded`"
             );
             assert_eq!(
                 w.lifecycle_weight(Lifecycle::Current),

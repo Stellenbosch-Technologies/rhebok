@@ -680,23 +680,11 @@ fn authority_lifts_a_packed_hit_with_no_store_open() {
     );
 }
 
-/// The shipped posture: THREE multipliers are 1.0 and `superseded` is 0.88.
-///
-/// The feature is ON by default. That reverses the original design, which
-/// shipped it inert, and the reversal is deliberate: measured on the live index
-/// on 2026-09-05, the superseded decision record sits at 0.7420 against a 0.66 hook
-/// gate, so it is injected into prompts as if current. 0.88 removes it.
-///
-/// The window is NARROW and measured: `0.880 < m < 0.889`. Below it a history
-/// question about the retired record loses it from its top five;
-/// above it the superseded record stays above the gate and keeps being
-/// injected. 0.88 is one of very few values inside, and both bounds were
-/// verified by running the binary eight to twelve times, not by arithmetic —
-/// a third case that appeared to bound this turned out to return the superseded
-/// record in only 8 of 12 identical runs at m = 1.0, so a single measurement of it was
-/// worthless.
+/// The shipped posture: every lifecycle multiplier is 1.0. A superseded
+/// record is labelled with its replacement instead of hidden; see
+/// `Weights::superseded` for the gemma measurement behind that.
 #[test]
-fn superseded_ships_on_at_zero_point_88_and_the_rest_stay_inert() {
+fn every_lifecycle_multiplier_ships_inert() {
     let w = rhebok::config::Config::default().weights;
     assert_eq!(w.lifecycle_weight(Lifecycle::Current), 1.0);
     assert_eq!(w.lifecycle_weight(Lifecycle::Investigating), 1.0);
@@ -708,11 +696,8 @@ fn superseded_ships_on_at_zero_point_88_and_the_rest_stay_inert() {
     );
     assert_eq!(
         w.lifecycle_weight(Lifecycle::Superseded),
-        0.88,
-        "the ONLY multiplier that is not 1.0. Changing it is a retrieval change \
-         for every user on upgrade: re-measure both bounds on the live index \
-         before touching it, because the design's original window is already \
-         closed and a number that looks reasonable can cost a golden case"
+        1.0,
+        "a superseded record is labelled, not demoted, unless the user lowers this"
     );
 }
 
@@ -752,6 +737,7 @@ fn name_record(chunk_id: &str, text: &str) -> rhebok::pack::records::Record {
         lifecycle: Default::default(),
         last_used: None,
         memory: None,
+        superseded_by: None,
     }
 }
 

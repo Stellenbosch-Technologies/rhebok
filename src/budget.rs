@@ -134,7 +134,7 @@ fn entry_for(h: &Hit) -> String {
         None => String::new(),
     };
     escape_reserved_tags(&format!(
-        "\n[{}{}{}]({})\n{}{}\n",
+        "\n[{}{}{}]({})\n{}{}{}\n",
         one_line(&h.title),
         if h.heading_path.is_empty() {
             String::new()
@@ -143,9 +143,30 @@ fn entry_for(h: &Hit) -> String {
         },
         page,
         one_line(&h.uri),
+        superseded_line(h),
         quote_lines(&h.text),
         memory_line
     ))
+}
+
+pub fn superseded_label(h: &Hit) -> Option<String> {
+    if !h.is_superseded() {
+        return None;
+    }
+    Some(match &h.superseded_by {
+        Some(s) => format!(
+            "(superseded by [{}]({}))",
+            one_line(&s.title),
+            one_line(&s.uri)
+        ),
+        None => "(superseded)".to_string(),
+    })
+}
+
+fn superseded_line(h: &Hit) -> String {
+    superseded_label(h)
+        .map(|label| format!("{label}\n"))
+        .unwrap_or_default()
 }
 
 /// Walk `hits` in order under a `max_tokens` budget (4 bytes to the token),
@@ -217,6 +238,7 @@ mod tests {
             last_used: None,
             memory: None,
             mount: None,
+            superseded_by: None,
         }
     }
 
@@ -273,6 +295,46 @@ mod tests {
                 ymd(1_700_000_000)
             )
         );
+    }
+
+    #[test]
+    fn a_superseded_hit_names_its_successor_between_the_link_and_the_excerpt() {
+        let mut h = base_hit("file:///n/old.md");
+        h.lifecycle = crate::pack::status::Lifecycle::Superseded;
+        h.superseded_by = Some(crate::pack::records::Successor {
+            title: "New\npooling".into(),
+            uri: "file:///n/new.md".into(),
+        });
+        let (body, _) = fit_to_budget(&[h], 10_000);
+        assert_eq!(
+            body,
+            "\n[Never comment code unless asked](file:///n/old.md)\n\
+             (superseded by [New pooling](file:///n/new.md))\n\
+             > Never comment code unless asked.\n"
+        );
+    }
+
+    #[test]
+    fn a_superseded_hit_with_no_known_successor_is_still_marked() {
+        let mut h = base_hit("file:///n/old.md");
+        h.lifecycle = crate::pack::status::Lifecycle::Superseded;
+        let (body, _) = fit_to_budget(&[h], 10_000);
+        assert_eq!(
+            body,
+            "\n[Never comment code unless asked](file:///n/old.md)\n\
+             (superseded)\n\
+             > Never comment code unless asked.\n"
+        );
+    }
+
+    #[test]
+    fn the_label_survives_a_budget_that_cuts_the_excerpt() {
+        let mut h = base_hit("file:///n/old.md");
+        h.lifecycle = crate::pack::status::Lifecycle::Superseded;
+        h.text = "x ".repeat(5_000);
+        let (body, admitted) = fit_to_budget(&[h], 200);
+        assert_eq!(admitted, 1);
+        assert!(body.contains("(superseded)\n> x"), "{body}");
     }
 
     #[test]
