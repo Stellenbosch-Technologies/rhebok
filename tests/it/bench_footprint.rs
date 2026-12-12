@@ -22,6 +22,7 @@ fn record(chunk_id: &str, doc_id: &str, source_type: &str, text: &str) -> Record
         lifecycle: Default::default(),
         last_used: None,
         memory: None,
+        superseded_by: None,
     }
 }
 

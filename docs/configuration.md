@@ -492,33 +492,39 @@ binary, has no entity arm in its graph. `link` then changes nothing until
 `rhebok index --compact` rebuilds the graph from the database, with no
 embedding.
 
-### Superseded decision records are demoted — ON by default
+### Superseded decision records are labelled, not hidden
 
-If a note's frontmatter says `status: superseded`, its chunks are multiplied by
-`superseded` before the gate. This is the one weight here that does NOT ship at
-1.0:
+If a note's frontmatter says `status: superseded`, every hit from it says so,
+and names the note that replaced it when its `superseded-by:` (or the other
+note's `supersedes:`) resolves:
+
+```text
+[Ant for the build](file:///notes/0004-ant.md)
+(superseded by [Gradle for the build](file:///notes/0005-gradle.md))
+> Ant builds our code and defines the machines.
+```
+
+The prompt hook, `rhebok search` and the MCP tools all carry the label; in
+JSON it is `superseded` and `superseded_by`. Claude reads the old record as
+history and can open the replacement.
+
+The `superseded` weight still exists and ships at 1.0:
 
 ```toml
 [weights]
-superseded    = 0.88   # ON by default. Set to 1.0 to switch it off.
+superseded    = 1.0    # lower it to hide superseded records from prompts
 current       = 1.0
 proposed      = 1.0    # keep at 1.0 — see below
 investigating = 1.0
 ```
 
-The problem it solves: a decision record you replaced still matches a
-present-tense question about as well as its replacement does, so both were
-being injected. Measured on one live vault, a present-tense question about
-build tooling returned the superseded record at 0.7420 — above the
-0.66 hook gate — directly beneath the record that replaced it. At 0.88 it
-reads 0.6530 and is cut.
-
-**The useful range is narrow: roughly 0.880 to 0.889 on that vault.** Below it,
-questions that are genuinely about history stop finding the old record. Above
-it, the old record stays above the gate. Both bounds were measured by running
-the binary 8-12 times per case, and they are corpus-specific — if you change
-this number, measure your own with `rhebok bench` and `expect_absent` rather
-than trusting these.
+It used to ship at 0.88, to keep a replaced record out of the hook for
+present-tense questions. That only worked inside a narrow window measured on
+qwen3 (0.880 to 0.889). On embeddinggemma-2 the window does not exist: any value
+low enough to drop the old record under the gate also drops it out of the top
+five for a question that is really about its history. Lowering it is still
+supported, if you would rather lose those history questions than see the old
+record at all; measure your own vault with `rhebok bench` before you do.
 
 **Leave `proposed` at 1.0.** Most notes carry no `status:` key at all and land
 there — 99.9% of chunks on the vault this was measured against. Anything below

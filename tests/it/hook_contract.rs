@@ -88,6 +88,7 @@ fn context_block_is_tagged_and_carries_sources() {
         last_used: None,
         memory: None,
         mount: None,
+        superseded_by: None,
     };
     let ctx = build_context(&[h], 1500).unwrap();
     assert!(ctx.starts_with("<rhebok-context>"));
@@ -113,6 +114,7 @@ fn note(title: &str, text: &str, uri: &str) -> Hit {
         last_used: None,
         memory: None,
         mount: None,
+        superseded_by: None,
     }
 }
 
@@ -227,6 +229,7 @@ fn context_respects_the_token_budget() {
         last_used: None,
         memory: None,
         mount: None,
+        superseded_by: None,
     };
     let ctx = build_context(&[big], 200).unwrap();
     assert!(
@@ -462,6 +465,7 @@ fn publish_a_refused_pack(db: &std::path::Path) {
                     lifecycle: Default::default(),
                     last_used: None,
                     memory: None,
+                    superseded_by: None,
                 },
                 v,
             )

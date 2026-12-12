@@ -50,6 +50,13 @@ pub struct Hit {
     pub last_used: Option<i64>,
     pub memory: Option<crate::memory::MemoryFacts>,
     pub mount: Option<String>,
+    pub superseded_by: Option<crate::pack::records::Successor>,
+}
+
+impl Hit {
+    pub fn is_superseded(&self) -> bool {
+        self.superseded_by.is_some() || self.lifecycle == crate::pack::status::Lifecycle::Superseded
+    }
 }
 
 const HIT_RETURN: &str =
@@ -181,6 +188,7 @@ struct PackDocument {
     title: String,
     source_type: String,
     memory: Option<crate::memory::MemoryFacts>,
+    superseded_by: Option<crate::pack::records::Successor>,
 }
 
 impl Store {
@@ -968,6 +976,7 @@ impl Store {
                     lifecycle: Default::default(),
                     last_used: None,
                     memory: document.memory.clone(),
+                    superseded_by: document.superseded_by.clone(),
                 },
                 emb,
             ));
@@ -1012,10 +1021,44 @@ impl Store {
                     title: row.get(2).and_then(as_string).unwrap_or_default(),
                     source_type,
                     memory,
+                    superseded_by: None,
                 },
             );
         }
+        for (dead, successor) in self.successors()? {
+            if let Some(document) = documents.get_mut(&dead) {
+                document.superseded_by = Some(successor);
+            }
+        }
         Ok(documents)
+    }
+
+    fn successors(
+        &self,
+    ) -> Result<std::collections::HashMap<String, crate::pack::records::Successor>> {
+        let mut successors = std::collections::HashMap::new();
+        for query in [
+            "MATCH (dead:Document)-[r:LINKS_TO]->(live:Document) WHERE r.kind = 'superseded-by' \
+             RETURN dead.id, live.title, live.uri ORDER BY live.uri",
+            "MATCH (live:Document)-[r:LINKS_TO]->(dead:Document) WHERE r.kind = 'supersedes' \
+             RETURN dead.id, live.title, live.uri ORDER BY live.uri",
+        ] {
+            for row in self.exec(query, vec![])? {
+                let (Some(dead), Some(uri)) = (
+                    row.first().and_then(as_string),
+                    row.get(2).and_then(as_string),
+                ) else {
+                    continue;
+                };
+                successors
+                    .entry(dead)
+                    .or_insert_with(|| crate::pack::records::Successor {
+                        title: row.get(1).and_then(as_string).unwrap_or_default(),
+                        uri,
+                    });
+            }
+        }
+        Ok(successors)
     }
 
     /// The backlog phase 2 must drain: chunks published with no embedding at
@@ -1426,5 +1469,6 @@ fn hit_from_row(row: &[Value]) -> Option<Hit> {
         last_used: None,
         memory: None,
         mount: None,
+        superseded_by: None,
     })
 }

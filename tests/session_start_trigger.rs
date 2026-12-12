@@ -630,6 +630,7 @@ fn seed_lesson(s: &Scratch, id: &str, text: &str, project: Option<&str>) {
                 source_hash: None,
                 source_stamp: None,
             }),
+            superseded_by: None,
         },
         vec![0.5; 4],
     ));

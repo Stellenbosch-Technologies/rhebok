@@ -232,6 +232,7 @@ fn rec(i: usize) -> Record {
         lifecycle: Default::default(),
         last_used: None,
         memory: None,
+        superseded_by: None,
     }
 }
 
@@ -1863,6 +1864,7 @@ fn a_record_without_memory_facts_serializes_exactly_as_before() {
         lifecycle: Default::default(),
         last_used: None,
         memory: None,
+        superseded_by: None,
     };
     let j = serde_json::to_string(&r).unwrap();
     assert!(
@@ -1898,6 +1900,7 @@ fn memory_facts_round_trip_through_the_record() {
         lifecycle: Default::default(),
         last_used: None,
         memory: Some(facts.clone()),
+        superseded_by: None,
     };
     let back: rhebok::pack::records::Record =
         serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
@@ -2524,6 +2527,7 @@ fn entity_record(chunk_id: &str) -> Record {
         lifecycle: Default::default(),
         last_used: None,
         memory: None,
+        superseded_by: None,
     }
 }
 

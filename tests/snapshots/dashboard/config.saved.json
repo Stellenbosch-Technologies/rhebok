@@ -128,7 +128,7 @@
         "pdf": 1.0,
         "proposed": 1.0,
         "rare_word": 0.0,
-        "superseded": 0.88,
+        "superseded": 1.0,
         "transcript": 0.45,
         "web": 1.0
       }
@@ -261,7 +261,7 @@
         "pdf": 1.0,
         "proposed": 1.0,
         "rare_word": 0.0,
-        "superseded": 0.88,
+        "superseded": 1.0,
         "transcript": 0.45,
         "web": 1.0
       }
@@ -331,7 +331,7 @@
         "pdf": 1.0,
         "proposed": 1.0,
         "rare_word": 0.0,
-        "superseded": 0.88,
+        "superseded": 1.0,
         "transcript": 0.45,
         "web": 1.0
       },
@@ -350,7 +350,7 @@
         "pdf": 1.0,
         "proposed": 1.0,
         "rare_word": 0.0,
-        "superseded": 0.88,
+        "superseded": 1.0,
         "transcript": 0.85,
         "web": 1.0
       }

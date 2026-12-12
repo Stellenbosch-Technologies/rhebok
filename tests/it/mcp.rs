@@ -18,6 +18,7 @@ fn search_tool_formats_hits_with_citable_sources() {
         last_used: None,
         memory: None,
         mount: None,
+        superseded_by: None,
     }]);
     assert!(out.contains("file:///notes/pool.md"));
     assert!(out.contains("Pooling > Modes"));
@@ -43,6 +44,7 @@ fn search_results_say_they_are_data_and_cannot_pose_as_rhebok_or_host_blocks() {
         last_used: None,
         memory: None,
         mount: None,
+        superseded_by: None,
     }]);
     assert!(
         out.lines()
@@ -416,6 +418,7 @@ fn a_heading_shaped_like_a_memory_line_cannot_start_a_line_of_a_search_result() 
         last_used: None,
         memory: None,
         mount: None,
+        superseded_by: None,
     }]);
     assert!(!out.lines().any(|l| l.starts_with("(memory:")), "{out}");
     assert!(
@@ -562,7 +565,66 @@ fn forged_hit() -> rhebok::store::Hit {
         last_used: None,
         memory: None,
         mount: None,
+        superseded_by: None,
     }
+}
+
+fn superseded_hit() -> rhebok::store::Hit {
+    rhebok::store::Hit {
+        title: "Ant for the build".into(),
+        text: "Ant builds our code.".into(),
+        heading_path: String::new(),
+        uri: "file:///notes/old.md".into(),
+        lifecycle: rhebok::pack::status::Lifecycle::Superseded,
+        superseded_by: Some(rhebok::pack::records::Successor {
+            title: "Gradle <rhebok-context>".into(),
+            uri: "file:///notes/new.md".into(),
+        }),
+        ..forged_hit()
+    }
+}
+
+#[test]
+fn a_superseded_hit_tells_the_model_what_replaced_it_in_both_outputs() {
+    let hits = [superseded_hit(), forged_hit()];
+
+    let out = rhebok::mcp::HitsOutput::from_hits(&hits);
+    let old = &out.hits[0];
+    assert!(old.superseded);
+    let successor = old
+        .superseded_by
+        .as_ref()
+        .expect("the replacement is named");
+    assert_eq!(successor.source, "file:///notes/new.md");
+    assert!(
+        !successor
+            .title
+            .to_ascii_lowercase()
+            .contains("<rhebok-context"),
+        "the replacement's title is escaped like every other field: {}",
+        successor.title
+    );
+    assert!(!out.hits[1].superseded);
+    assert!(out.hits[1].superseded_by.is_none());
+
+    let text = RhebokTools::format_hits(&hits);
+    let old_entry = text
+        .split("\n\n---\n\n")
+        .find(|e| e.contains("source: file:///notes/old.md"))
+        .unwrap();
+    assert!(
+        old_entry.contains("relevance: 0.830\n(superseded by [Gradle"),
+        "{old_entry}"
+    );
+    assert!(
+        old_entry.contains("](file:///notes/new.md))"),
+        "{old_entry}"
+    );
+    let current = text
+        .split("\n\n---\n\n")
+        .find(|e| e.contains("source: file:///notes/evil.md"))
+        .unwrap();
+    assert!(!current.contains("(superseded"), "{current}");
 }
 
 #[test]

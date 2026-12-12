@@ -231,8 +231,20 @@ pub struct HitOutput {
     pub page: Option<i64>,
     /// 0 to 1, higher is closer to the query. Always 0 from rhebok_list_related, whose hits are found by link.
     pub relevance: f32,
+    /// True when the document says it was replaced. Read it as history, not as the current answer.
+    pub superseded: bool,
+    /// The document that replaced it, when the index knows. Null when `superseded` is false or the replacement is unknown.
+    pub superseded_by: Option<SuccessorOutput>,
     /// The excerpt itself.
     pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, schemars::JsonSchema)]
+pub struct SuccessorOutput {
+    /// The replacement's title.
+    pub title: String,
+    /// The replacement's uri. Pass it to rhebok_read_document as `uri` for the current answer.
+    pub source: String,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, schemars::JsonSchema)]
@@ -358,6 +370,11 @@ impl HitsOutput {
                     heading: (!h.heading_path.is_empty()).then(|| safe(&h.heading_path)),
                     page: h.page_no,
                     relevance: h.relevance,
+                    superseded: h.is_superseded(),
+                    superseded_by: h.superseded_by.as_ref().map(|s| SuccessorOutput {
+                        title: safe(&s.title),
+                        source: safe(&s.uri),
+                    }),
                     text: safe(&h.text),
                 })
                 .collect(),
@@ -1268,13 +1285,17 @@ impl RhebokTools {
                 // exporting the ordinal/cardinal confusion the rest of the
                 // system was built to avoid. `relevance` is a [0,1] cosine that
                 // means the same thing here as it does at the gate.
+                let superseded = crate::budget::superseded_label(h)
+                    .map(|label| format!("\n{label}"))
+                    .unwrap_or_default();
                 format!(
-                    "## {}{}{}\nsource: {}\nrelevance: {:.3}\n\n{}",
+                    "## {}{}{}\nsource: {}\nrelevance: {:.3}{}\n\n{}",
                     crate::budget::one_line(&h.title),
                     page,
                     heading,
                     crate::budget::one_line(&h.uri),
                     h.relevance,
+                    superseded,
                     crate::budget::quote_lines(&h.text)
                 )
             })

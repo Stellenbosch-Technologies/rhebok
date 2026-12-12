@@ -246,6 +246,7 @@ fn publish_a_refused_pack(db: &std::path::Path) {
                     lifecycle: Default::default(),
                     last_used: None,
                     memory: None,
+                    superseded_by: None,
                 },
                 v,
             )
@@ -380,6 +381,7 @@ fn publish_a_pack_with_a_mismatched_status_file(db: &std::path::Path) -> (String
                     lifecycle: Default::default(),
                     last_used: None,
                     memory: None,
+                    superseded_by: None,
                 },
                 v,
             )
@@ -447,6 +449,7 @@ fn publish_a_pack_with_a_corrupt_status_file(db: &std::path::Path) -> (String, u
                     lifecycle: Default::default(),
                     last_used: None,
                     memory: None,
+                    superseded_by: None,
                 },
                 v,
             )
@@ -843,10 +846,10 @@ fn the_pack_rows_lifecycle_byte_demotes_a_superseded_document() {
         "index_transcripts = false\nsources = [\"{}\"]\n\n[embed]\nollama_url = \"{ollama}\"\n",
         notes.display()
     );
-    let cfg_on = t.path().join("config.toml"); // shipped default: 0.88
-    std::fs::write(&cfg_on, &base).unwrap();
+    let cfg_on = t.path().join("config.toml");
+    std::fs::write(&cfg_on, format!("{base}\n[weights]\nsuperseded = 0.88\n")).unwrap();
     let cfg_off = t.path().join("off.toml");
-    std::fs::write(&cfg_off, format!("{base}\n[weights]\nsuperseded = 1.0\n")).unwrap();
+    std::fs::write(&cfg_off, &base).unwrap();
 
     rhebok(t.path()).arg("index").assert().success();
 
@@ -877,8 +880,8 @@ fn the_pack_rows_lifecycle_byte_demotes_a_superseded_document() {
         "the pack row's lifecycle byte must demote this hit; \
          got {on} with the feature on against {off} with it off"
     );
-    // By the shipped amount, not merely "less": a token difference would pass
-    // the line above while leaving the record above the gate.
+    // By the configured amount, not merely "less": a token difference would
+    // pass the line above while leaving the record above the gate.
     let expected = off * 0.88;
     assert!(
         (on - expected).abs() < 1e-4,
@@ -1271,6 +1274,8 @@ fn json_search_output_escapes_reserved_tags_and_keeps_its_shape() {
             "page",
             "relevance",
             "score",
+            "superseded",
+            "superseded_by",
             "text",
             "title",
             "uri"

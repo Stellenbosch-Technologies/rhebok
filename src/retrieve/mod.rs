@@ -1175,6 +1175,7 @@ fn hit_from_record(r: crate::pack::records::Record, score: f32, relevance: f32) 
         last_used: r.last_used,
         memory: r.memory,
         mount: None,
+        superseded_by: r.superseded_by,
     }
 }
 
@@ -1224,6 +1225,7 @@ mod tests {
                 source_hash: None,
                 source_stamp: None,
             }),
+            superseded_by: None,
         };
         let hit = mounted_hit("team", record, 0.5, 0.5);
         assert_eq!(hit.mount.as_deref(), Some("team"));
@@ -1327,6 +1329,7 @@ mod tests {
         use crate::pack::status::Lifecycle;
 
         let mut r = weighting_retriever();
+        r.weights.superseded = 0.88;
         let mut h = hit("c1", 0.80);
         // Exactly what `Store::expand` produces: no row, so no byte.
         assert_eq!(
@@ -1352,12 +1355,12 @@ mod tests {
             "the store's map must demote a hit whose own byte says Current; \
              got {demoted} against {undemoted}"
         );
-        // And by the shipped amount, not merely "less" — a token demotion
+        // And by the configured amount, not merely "less" — a token demotion
         // would satisfy the line above while changing nothing that matters.
-        let expected = undemoted * crate::config::Config::default().weights.superseded;
+        let expected = undemoted * 0.88;
         assert!(
             (demoted - expected).abs() < 1e-6,
-            "expected {expected} (undemoted x the shipped superseded weight), got {demoted}"
+            "expected {expected} (undemoted x the configured 0.88), got {demoted}"
         );
 
         // A document ABSENT from the map keeps its own byte. `all_lifecycles`
@@ -1395,6 +1398,7 @@ mod tests {
             last_used: None,
             memory: None,
             mount: None,
+            superseded_by: None,
         }
     }
 
@@ -1599,6 +1603,7 @@ mod tests {
             lifecycle: Default::default(),
             last_used: None,
             memory: None,
+            superseded_by: None,
         }
     }
 

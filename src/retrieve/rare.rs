@@ -247,6 +247,7 @@ pub(crate) mod fixtures {
                     lifecycle: Default::default(),
                     last_used: None,
                     memory: None,
+                    superseded_by: None,
                 };
                 (record, crate::embed::normalize(v))
             })
@@ -472,6 +473,7 @@ mod tests {
             lifecycle: Default::default(),
             last_used: None,
             memory: None,
+            superseded_by: None,
         }
     }
 

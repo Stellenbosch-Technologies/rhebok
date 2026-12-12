@@ -187,6 +187,7 @@ pub fn generate(spec: &Spec) -> Corpus {
                 lifecycle: Default::default(),
                 last_used: None,
                 memory: None,
+                superseded_by: None,
             };
             rows.push((record, rng.unit_vector(spec.dims)));
         }

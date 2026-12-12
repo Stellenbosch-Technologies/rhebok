@@ -49,6 +49,14 @@ pub struct Record {
     pub last_used: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory: Option<crate::memory::MemoryFacts>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub superseded_by: Option<Successor>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Successor {
+    pub title: String,
+    pub uri: String,
 }
 
 /// Write rows in ordinal order, plus a u64 offset table.

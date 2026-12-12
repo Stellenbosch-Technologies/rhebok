@@ -84,6 +84,7 @@ mod setup_plugin;
 mod shell_path;
 mod slices;
 mod store;
+mod superseded_label;
 mod surface_weights;
 mod update;
 mod usage;

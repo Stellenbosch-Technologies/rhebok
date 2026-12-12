@@ -59,7 +59,7 @@ S3 bucket or Google Drive.
   memories. The automatic prompt context prefers your notes and keeps raw
   transcripts out by default.
 - **Retrieval you can inspect.** Vector, keyword and link-graph results are
-  fused, superseded decision records are demoted, and the dashboard shows
+  fused, superseded decision records name their replacement, and the dashboard shows
   exactly what each stage found and what reached the prompt.
 - **Local and simple.** One Rust binary, embeddings through Ollama on your
   machine, no cloud API, no telemetry and no server to run.
