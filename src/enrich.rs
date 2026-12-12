@@ -1,8 +1,9 @@
 use crate::config::{EmbedConfig, KeepAlive};
-use crate::model::{Chunk, Document, SourceType};
+use crate::model::{Chunk, Document};
 use anyhow::Result;
 
 const SUMMARY_EXCERPT_CHARS: usize = 6000;
+const SUMMARY_CONTEXT: u32 = 4096;
 
 pub fn build_prompt(title: &str, doc_excerpt: &str, chunk: &str) -> String {
     format!(
@@ -23,22 +24,41 @@ pub fn build_summary_prompt(title: &str, doc_excerpt: &str) -> String {
     )
 }
 
-pub struct Enriched {
-    pub summarized: bool,
+fn whole_sentences(reply: &Generated) -> String {
+    let text = reply.text.trim();
+    if !reply.hit_token_limit {
+        return text.to_string();
+    }
+    text.rfind(['.', '!', '?'])
+        .map(|end| text[..=end].trim().to_string())
+        .unwrap_or_default()
 }
 
-pub fn chat_model_available(cfg: &EmbedConfig) -> bool {
+pub fn chat_model_answers(cfg: &EmbedConfig) -> bool {
     let Ok(client) = reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(5))
+        .timeout(std::time::Duration::from_secs(60))
         .build()
     else {
         return false;
     };
-    client
-        .post(format!("{}/api/show", cfg.ollama_url.trim_end_matches('/')))
-        .json(&serde_json::json!({ "model": cfg.enrich_model }))
-        .send()
-        .is_ok_and(|r| r.status().is_success())
+    let opts = GenerateOpts {
+        num_predict: 1,
+        num_ctx: Some(SUMMARY_CONTEXT),
+        keep_alive: cfg.keep_alive.clone(),
+        temperature: 0.0,
+    };
+    generate_reply(
+        &client,
+        &cfg.ollama_url,
+        &cfg.enrich_model,
+        "Reply with OK.",
+        &opts,
+    )
+    .is_ok()
+}
+
+pub struct Enriched {
+    pub summarized: bool,
 }
 
 pub struct Enricher {
@@ -46,10 +66,14 @@ pub struct Enricher {
     model: String,
     keep_alive: KeepAlive,
     contextual: bool,
-    summarize_pdfs: bool,
-    summaries_stopped: std::sync::Mutex<bool>,
-    // `None` when both features are off, so a disabled feature never builds a
-    // `reqwest::Client` it will not use, nor trips its `.expect()`.
+    summaries: EmbedConfig,
+    summaries_stopped: std::sync::atomic::AtomicBool,
+    summary_failed: std::sync::atomic::AtomicBool,
+    // `None` when `cfg.contextual` is false, and absence of the client IS the
+    // disabled state (no separate `enabled` flag to drift out of sync).
+    // Building a `reqwest::Client` a disabled feature will never use is
+    // wasted work, and this also removes the `.expect()` panic path from a
+    // constructor that a disabled feature should never be able to trip.
     client: Option<reqwest::blocking::Client>,
 }
 
@@ -123,15 +147,26 @@ impl Enricher {
             model: cfg.enrich_model.clone(),
             keep_alive: cfg.keep_alive.clone(),
             contextual: cfg.contextual,
-            summarize_pdfs: cfg.summarize_pdfs,
-            summaries_stopped: std::sync::Mutex::new(false),
-            client: (cfg.contextual || cfg.summarize_pdfs).then(|| {
+            summaries: cfg.clone(),
+            summaries_stopped: std::sync::atomic::AtomicBool::new(false),
+            summary_failed: std::sync::atomic::AtomicBool::new(false),
+            client: (cfg.contextual || cfg.summarize_long_documents).then(|| {
                 reqwest::blocking::Client::builder()
                     .timeout(std::time::Duration::from_secs(60))
                     .build()
                     .expect("build http client")
             }),
         }
+    }
+
+    pub fn summaries_failed(&self) -> bool {
+        self.summary_failed
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub fn pause_summaries(&self) {
+        self.summaries_stopped
+            .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     pub fn enrich(&self, doc: &Document, chunks: &mut [Chunk]) -> Result<Enriched> {
@@ -141,8 +176,8 @@ impl Enricher {
         if self.contextual {
             self.add_blurbs(client, doc, chunks);
         }
-        let summarized = self.summarize_pdfs
-            && doc.source_type == SourceType::Pdf
+        let summarized = doc.source_type.can_carry_a_summary()
+            && crate::model::wants_a_summary(&self.summaries, chunks.len())
             && self.add_summary(client, doc, chunks);
         Ok(Enriched { summarized })
     }
@@ -153,39 +188,41 @@ impl Enricher {
         doc: &Document,
         chunks: &mut [Chunk],
     ) -> bool {
-        let mut stopped = self
+        if self
             .summaries_stopped
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if *stopped {
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
             return false;
         }
         let excerpt: String = doc.text.chars().take(SUMMARY_EXCERPT_CHARS).collect();
         let opts = GenerateOpts {
             num_predict: 120,
-            num_ctx: Some(4096),
+            num_ctx: Some(SUMMARY_CONTEXT),
             keep_alive: self.keep_alive.clone(),
             temperature: 0.0,
         };
         let prompt = build_summary_prompt(&doc.title, &excerpt);
-        match generate(client, &self.url, &self.model, &prompt, &opts) {
-            Ok(summary) if !summary.trim().is_empty() => {
-                for c in chunks.iter_mut() {
-                    c.embed_text = format!("{}\n\n{}", summary.trim(), c.embed_text);
+        match generate_reply(client, &self.url, &self.model, &prompt, &opts) {
+            Ok(reply) => {
+                let summary = whole_sentences(&reply);
+                if summary.is_empty() {
+                    eprintln!(
+                        "rhebok: {} came back with no usable summary; indexed without one",
+                        doc.uri
+                    );
+                } else {
+                    for c in chunks.iter_mut() {
+                        c.embed_text = format!("{summary}\n\n{}", c.embed_text);
+                    }
                 }
                 true
             }
-            Ok(_) => {
-                eprintln!(
-                    "rhebok: {} came back with an empty summary; indexed without one",
-                    doc.uri
-                );
-                true
-            }
             Err(e) => {
-                *stopped = true;
+                self.summary_failed
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                self.pause_summaries();
                 eprintln!(
-                    "rhebok: no summary for {} ({e:#}); no more PDFs are summarized in this run",
+                    "rhebok: no summary for {} ({e:#}); no more files are summarized in this run",
                     doc.uri
                 );
                 false

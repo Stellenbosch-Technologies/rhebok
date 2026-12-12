@@ -408,6 +408,32 @@ pub struct Indexer {
     yields_to_queries: bool,
     entities: Option<Extractor>,
     live_db: Option<std::path::PathBuf>,
+    summaries: SummaryOutcome,
+    summaries_paused: bool,
+}
+
+#[derive(Default)]
+pub struct SummaryOutcome {
+    failed: std::sync::atomic::AtomicBool,
+    made: std::sync::atomic::AtomicUsize,
+}
+
+impl SummaryOutcome {
+    fn record(&self, failed: bool, made: usize) {
+        use std::sync::atomic::Ordering;
+        if failed {
+            self.failed.store(true, Ordering::SeqCst);
+        }
+        self.made.fetch_add(made, Ordering::SeqCst);
+    }
+
+    pub fn failed(&self) -> bool {
+        self.failed.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub fn made(&self) -> usize {
+        self.made.load(std::sync::atomic::Ordering::SeqCst)
+    }
 }
 
 pub const EXTRACTOR_STAMP: &str = "entities_extractor";
@@ -442,7 +468,18 @@ impl Indexer {
             yields_to_queries: true,
             entities,
             live_db: None,
+            summaries: SummaryOutcome::default(),
+            summaries_paused: false,
         }
+    }
+
+    pub fn pausing_summaries(mut self, paused: bool) -> Self {
+        self.summaries_paused = paused;
+        self
+    }
+
+    pub fn summary_outcome(&self) -> &SummaryOutcome {
+        &self.summaries
     }
 
     pub fn writing_the_live_store(mut self, db: std::path::PathBuf) -> Self {
@@ -552,6 +589,9 @@ impl Indexer {
         let target = self.config.embed.chunk_tokens.max(64);
         let chunker = Chunker::new(target, target / 2);
         let enricher = Enricher::new(&self.config.embed);
+        if self.summaries_paused {
+            enricher.pause_summaries();
+        }
         let mut stats = IndexStats::default();
 
         // Indexing embeds every chunk of every changed document, which is slow
@@ -576,15 +616,16 @@ impl Indexer {
         // every worker back onto this thread for a lookup that is a single
         // query for the whole corpus.
         let known = self.store.all_doc_hashes()?;
-        let pdf_summaries = self.store.pdf_summaries()?;
-        let summarize_pdfs = self.config.embed.summarize_pdfs;
+        let summary_flags = self.store.summary_flags()?;
+        let summary_cfg = &self.config.embed;
+        let summaries_paused = self.summaries_paused;
         let needs_work = |doc: &crate::model::Document| {
             let unchanged = known.get(&doc.id).is_some_and(|h| *h == doc.content_hash);
             let summary_differs = embed
-                && doc.source_type == crate::model::SourceType::Pdf
-                && pdf_summaries
-                    .get(&doc.id)
-                    .is_some_and(|p| p.summarized != summarize_pdfs);
+                && summary_flags.get(&doc.id).is_some_and(|f| {
+                    let wanted = crate::model::wants_a_summary(summary_cfg, f.chunks);
+                    f.summarized != wanted && !(wanted && summaries_paused)
+                });
             !unchanged || summary_differs
         };
         let needs_work = &needs_work;
@@ -623,6 +664,7 @@ impl Indexer {
         // in memory while the writer catches up.
         let (tx, rx) = std::sync::mpsc::sync_channel::<Result<Built>>(workers * 2);
         let mut unsummarized = 0usize;
+        let mut summarized_now = 0usize;
 
         std::thread::scope(|scope| -> Result<()> {
             for _ in 0..workers {
@@ -644,10 +686,7 @@ impl Indexer {
 
                     let mut chunks = chunker.chunk(doc);
                     if chunks.is_empty() {
-                        if tx
-                            .send(Ok((i, Vec::new(), Vec::new(), embed && summarize_pdfs)))
-                            .is_err()
-                        {
+                        if tx.send(Ok((i, Vec::new(), Vec::new(), false))).is_err() {
                             break;
                         }
                         continue;
@@ -745,26 +784,28 @@ impl Indexer {
             for msg in rx {
                 let (i, chunks, vecs, summarized) = msg?;
                 let flagged;
-                let doc = if docs[i].source_type == crate::model::SourceType::Pdf {
+                let doc = if docs[i].source_type.can_carry_a_summary() {
                     flagged = docs[i].with_summary_flag(summarized);
                     &flagged
                 } else {
                     &docs[i]
                 };
                 if embed
-                    && summarize_pdfs
                     && !summarized
-                    && !chunks.is_empty()
-                    && doc.source_type == crate::model::SourceType::Pdf
+                    && doc.source_type.can_carry_a_summary()
+                    && crate::model::wants_a_summary(summary_cfg, chunks.len())
                 {
                     unsummarized += 1;
+                }
+                if summarized {
+                    summarized_now += 1;
                 }
 
                 if chunks.is_empty() {
                     // Either unchanged, or it produced no chunks at all. Both
                     // still upsert the Document node so a later run sees it as
                     // indexed rather than re-adding it forever; the unchanged
-                    // case is the one `needs_work` turns away.
+                    // case is distinguished by the hash we already looked up.
                     if !needs_work(doc) {
                         stats.skipped += 1;
                     } else {
@@ -813,10 +854,12 @@ impl Indexer {
         })?;
         if unsummarized > 0 {
             eprintln!(
-                "rhebok: {unsummarized} PDF(s) were indexed without a summary; the next \
+                "rhebok: {unsummarized} file(s) were indexed without a summary; a later \
                  `rhebok index` tries them again"
             );
         }
+        self.summaries
+            .record(enricher.summaries_failed(), summarized_now);
         if extraction == Extraction::Everything {
             stats.chunks_extracted += self.extract_everything(&mut progress)?;
         }
@@ -1659,7 +1702,42 @@ fn extraction_settled(extractor: &Extractor, stamp: Option<ExtractionStamp>) -> 
     }
 }
 
-fn reread_pdfs_whose_summary_differs(
+const SUMMARY_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+pub fn summary_retry_path(db: &std::path::Path) -> std::path::PathBuf {
+    db.with_extension("summaries-failed")
+}
+
+fn summaries_failed_recently(db: &std::path::Path) -> Option<std::time::Duration> {
+    let failed_at: u64 = std::fs::read_to_string(summary_retry_path(db))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()?;
+    let ago = unix_now().saturating_sub(failed_at);
+    (ago < SUMMARY_RETRY_AFTER.as_secs()).then(|| std::time::Duration::from_secs(ago))
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn note_summary_failure(db: &std::path::Path) {
+    let _ = std::fs::write(summary_retry_path(db), unix_now().to_string());
+}
+
+fn record_summary_outcome(db: &std::path::Path, outcome: &SummaryOutcome) {
+    if outcome.failed() {
+        note_summary_failure(db);
+    } else if outcome.made() > 0 {
+        let _ = std::fs::remove_file(summary_retry_path(db));
+    }
+}
+
+fn reread_files_whose_summary_differs(
     cfg: &Config,
     live: &std::path::Path,
     stamps: &mut std::collections::HashMap<String, String>,
@@ -1667,29 +1745,55 @@ fn reread_pdfs_whose_summary_differs(
     let Ok(store) = Store::open_existing(live, cfg.embed.dimensions) else {
         return;
     };
-    let Ok(pdfs) = store.pdf_summaries() else {
+    let Ok(flags) = store.summary_flags() else {
         return;
     };
     drop(store);
-    let differing: Vec<String> = pdfs
-        .into_values()
-        .filter(|p| p.summarized != cfg.embed.summarize_pdfs)
-        .map(|p| p.uri)
-        .collect();
-    if differing.is_empty() {
+    let mut to_summarize = Vec::new();
+    let mut to_strip = Vec::new();
+    for flag in flags.into_values() {
+        let wanted = crate::model::wants_a_summary(&cfg.embed, flag.chunks);
+        if flag.summarized == wanted {
+            continue;
+        }
+        if wanted {
+            to_summarize.push(flag.uri);
+        } else {
+            to_strip.push(flag.uri);
+        }
+    }
+    for uri in to_strip {
+        stamps.remove(&uri);
+    }
+    if to_summarize.is_empty() {
         return;
     }
-    if cfg.embed.summarize_pdfs && !crate::enrich::chat_model_available(&cfg.embed) {
+    if let Some(ago) = summaries_failed_recently(live) {
+        let wait = SUMMARY_RETRY_AFTER
+            .saturating_sub(ago)
+            .as_secs()
+            .div_ceil(3600);
         eprintln!(
-            "rhebok: {} PDF(s) have no summary yet; `{}` is not available at {}, so they \
-             wait for a later `rhebok index`",
-            differing.len(),
+            "rhebok: {} file(s) have no summary yet; `{}` failed at the last attempt, so \
+             rhebok tries again in about {wait} hour(s)",
+            to_summarize.len(),
             cfg.embed.enrich_model,
-            cfg.embed.ollama_url
         );
         return;
     }
-    for uri in differing {
+    if !crate::enrich::chat_model_answers(&cfg.embed) {
+        note_summary_failure(live);
+        eprintln!(
+            "rhebok: {} file(s) have no summary yet; `{}` at {} did not answer, so rhebok \
+             tries again in {} hours",
+            to_summarize.len(),
+            cfg.embed.enrich_model,
+            cfg.embed.ollama_url,
+            SUMMARY_RETRY_AFTER.as_secs() / 3600
+        );
+        return;
+    }
+    for uri in to_summarize {
         stamps.remove(&uri);
     }
 }
@@ -2597,8 +2701,8 @@ fn reindex_swap_inner(
         std::collections::HashMap::new()
     } else {
         let mut stamps = load_stamps(&live);
-        if embed {
-            reread_pdfs_whose_summary_differs(cfg, &live, &mut stamps);
+        if embed && matches!(pass, OcrPass::Skip) {
+            reread_files_whose_summary_differs(cfg, &live, &mut stamps);
         }
         stamps
     };
@@ -2730,6 +2834,7 @@ fn reindex_swap_inner(
         let store = Store::open(&shadow, cfg.embed.dimensions)?;
         let idx = Indexer::new(store, embedder, cfg.clone())
             .with_progress(live.with_extension("progress"))
+            .pausing_summaries(summaries_failed_recently(&live).is_some())
             .in_phase(match pass {
                 OcrPass::Skip => IndexPhase::Index,
                 OcrPass::Run => IndexPhase::OcrIndex,
@@ -2740,6 +2845,7 @@ fn reindex_swap_inner(
         fresh_stamps = probe_stamps;
         let uris = found.live_uris();
         let mut stats = idx.index_documents_with(&found.docs, embed)?;
+        record_summary_outcome(&live, idx.summary_outcome());
         // Files the stat pass skipped never reach `index_documents`, so it
         // cannot count them. Without this the summary reports "0 skipped" on a
         // run that skipped hundreds.

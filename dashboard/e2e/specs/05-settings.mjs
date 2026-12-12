@@ -185,6 +185,32 @@ export const tests = {
     assert(merged.includes("max_tokens = 1234") && merged.includes("max_tokens = 900"), `both edits survive:\n${merged}`);
   },
 
+  "long-file summaries are switched on and their chunk threshold saved": async ({ page, sandbox }) => {
+    sandbox.writeConfig();
+    try {
+      await openSettings(page, "Embedding");
+      const shell = await page.$eval('[data-path="embed.long_document_chunks"]', (el) => el.innerText);
+      assert(/default 20/.test(shell), `the field names the shipped threshold:\n${shell}`);
+      const shown = await page.$eval('input[aria-label="embed.long_document_chunks"]', (el) => el.value);
+      assert(shown === "20", `the field shows the shipped threshold, got ${shown}`);
+      await page.click('[aria-label="embed.summarize_long_documents"]');
+      await fill(page, 'input[aria-label="embed.long_document_chunks"]', "8");
+      await saveThroughBar(page);
+      await page.waitForSelector("[data-testid=settings-notice]");
+      const { json } = await api(page, "/api/config");
+      assert(json.effective.embed.summarize_long_documents === true, `switch on disk: ${JSON.stringify(json.effective.embed)}`);
+      assert(json.effective.embed.long_document_chunks === 8, `threshold on disk: ${JSON.stringify(json.effective.embed)}`);
+      const text = readFileSync(sandbox.configPath, "utf8");
+      assert(/long_document_chunks = 8/.test(text) && /summarize_long_documents = true/.test(text), `config.toml:\n${text}`);
+      await page.reload({ waitUntil: "networkidle0" });
+      await openSettings(page, "Embedding");
+      const reloaded = await page.$eval('input[aria-label="embed.long_document_chunks"]', (el) => el.value);
+      assert(reloaded === "8", `the reloaded form shows the saved threshold, got ${reloaded}`);
+    } finally {
+      sandbox.writeConfig();
+    }
+  },
+
   "test connection reports the stub's dimensions": async ({ page, sandbox }) => {
     sandbox.writeConfig();
     await openSettings(page, "Embedding");

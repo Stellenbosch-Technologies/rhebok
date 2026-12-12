@@ -1,5 +1,5 @@
 use crate::config::{Config, EmbedConfig, KeepAlive};
-use crate::model::{Chunk, SourceType};
+use crate::model::Chunk;
 use crate::pack::{records, vectors};
 use anyhow::Result;
 
@@ -270,21 +270,38 @@ pub fn run(cfg: &Config) -> Result<bool> {
                 "no readable pack with vectors beside the database",
             ));
     };
-    let mut passed_over_a_pdf = false;
+    let summarized: std::collections::HashSet<String> =
+        match crate::store::Store::open_existing(&db, cfg.embed.dimensions)
+            .and_then(|store| store.summary_flags())
+        {
+            Ok(flags) => flags
+                .into_iter()
+                .filter(|(_, flag)| flag.summarized)
+                .map(|(id, _)| id)
+                .collect(),
+            Err(e) => {
+                skipped(
+                    "agreement",
+                    &format!("not checked — the index could not be read ({e:#})"),
+                );
+                return Ok(all);
+            }
+        };
+    let mut passed_over_a_summary = false;
     let found = (0..recs.len()).find_map(|r| {
         let rec = recs.get(r).ok()?;
-        if rec.source_type == SourceType::Pdf.as_str() {
-            passed_over_a_pdf = true;
+        if summarized.contains(&rec.doc_id) {
+            passed_over_a_summary = true;
             return None;
         }
         vecs.vector(r).ok().map(|v| (r, v, rec))
     });
     let Some((row, stored, rec)) = found else {
-        if passed_over_a_pdf {
+        if passed_over_a_summary {
             skipped(
                 "agreement",
-                "not checked — every row is a PDF, which may be embedded with a summary the \
-                 pack does not keep, so the embedded text cannot be rebuilt",
+                "not checked — no row without a document summary has a vector to compare, \
+                 and the pack does not keep the summaries",
             );
             return Ok(all);
         }

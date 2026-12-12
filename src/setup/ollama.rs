@@ -36,7 +36,7 @@ pub fn ollama_models(cfg: &Config) -> OllamaModels {
     if cfg.embed.remote.is_none() && cfg.embed.remote_error.is_none() {
         required.push(cfg.embed.model.clone());
     }
-    if cfg.embed.contextual || cfg.embed.summarize_pdfs {
+    if cfg.embed.contextual || cfg.embed.summarize_long_documents {
         required.push(cfg.embed.enrich_model.clone());
     }
     let mut optional = Vec::new();

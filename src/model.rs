@@ -37,6 +37,16 @@ impl SourceType {
 
 pub const SUMMARIZED_KEY: &str = "summarized";
 
+impl SourceType {
+    pub fn can_carry_a_summary(&self) -> bool {
+        !matches!(self, SourceType::Transcript | SourceType::Memory)
+    }
+}
+
+pub fn wants_a_summary(cfg: &crate::config::EmbedConfig, chunks: usize) -> bool {
+    cfg.summarize_long_documents && chunks > cfg.long_document_chunks
+}
+
 /// A loaded source, always normalized to Markdown in `text`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Document {

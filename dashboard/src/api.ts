@@ -204,7 +204,7 @@ export type EmbedSettings = {
   model: string; dimensions: number; ollama_url: string; keep_alive: number | string;
   concurrency: number; batch: number; chunk_tokens: number;
   prefix_scheme: "qwen3" | "nomic" | "e5" | "gemma" | "plain" | null;
-  contextual: boolean; enrich_model: string;
+  contextual: boolean; summarize_long_documents: boolean; long_document_chunks: number; enrich_model: string;
 };
 export type DecaySettings = { enabled: boolean; grace_days: number; half_life_days: number; floor: number };
 export type WeightSettings = {
