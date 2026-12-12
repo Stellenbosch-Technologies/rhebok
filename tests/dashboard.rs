@@ -2756,9 +2756,7 @@ fn an_index_run_is_visible_to_a_reader_that_did_not_start_it() {
 fn a_run_whose_process_died_unrecorded_reads_as_finished_and_unknown() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("db");
-    let mut child = std::process::Command::new("true").spawn().unwrap();
-    let pid = child.id();
-    child.wait().unwrap();
+    let pid = common::dead_pid();
     std::fs::write(
         db.with_extension("indexrun"),
         serde_json::json!({
