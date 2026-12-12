@@ -576,6 +576,18 @@ impl Indexer {
         // every worker back onto this thread for a lookup that is a single
         // query for the whole corpus.
         let known = self.store.all_doc_hashes()?;
+        let pdf_summaries = self.store.pdf_summaries()?;
+        let summarize_pdfs = self.config.embed.summarize_pdfs;
+        let needs_work = |doc: &crate::model::Document| {
+            let unchanged = known.get(&doc.id).is_some_and(|h| *h == doc.content_hash);
+            let summary_differs = embed
+                && doc.source_type == crate::model::SourceType::Pdf
+                && pdf_summaries
+                    .get(&doc.id)
+                    .is_some_and(|p| p.summarized != summarize_pdfs);
+            !unchanged || summary_differs
+        };
+        let needs_work = &needs_work;
         // The database path, not a single marker path: markers are per-reader
         // now, so yielding means "is ANY reader's marker fresh?" — see
         // `query_marker_path`.
@@ -595,8 +607,7 @@ impl Indexer {
         // so this side of the join hashes its own candidate text to match.
         let mut reusable: std::collections::HashMap<String, Vec<f32>> = Default::default();
         for doc in docs.iter() {
-            let unchanged = known.get(&doc.id).is_some_and(|h| *h == doc.content_hash);
-            if unchanged {
+            if !needs_work(doc) {
                 continue;
             }
             if let Ok(existing) = self.store.embeddings_by_hash(&doc.id) {
@@ -607,16 +618,16 @@ impl Indexer {
         let workers = self.config.embed.concurrency.max(1).min(docs.len().max(1));
         let next = std::sync::atomic::AtomicUsize::new(0);
 
-        type Built = (usize, Vec<crate::model::Chunk>, Vec<Vec<f32>>);
+        type Built = (usize, Vec<crate::model::Chunk>, Vec<Vec<f32>>, bool);
         // Bounded, so a fast pool cannot build an unbounded backlog of vectors
         // in memory while the writer catches up.
         let (tx, rx) = std::sync::mpsc::sync_channel::<Result<Built>>(workers * 2);
+        let mut unsummarized = 0usize;
 
         std::thread::scope(|scope| -> Result<()> {
             for _ in 0..workers {
                 let tx = tx.clone();
                 let next = &next;
-                let known = &known;
                 let chunker = &chunker;
                 let enricher = &enricher;
                 let embedder = &self.embedder;
@@ -624,8 +635,8 @@ impl Indexer {
                     let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let Some(doc) = docs.get(i) else { break };
 
-                    if known.get(&doc.id).is_some_and(|h| *h == doc.content_hash) {
-                        if tx.send(Ok((i, Vec::new(), Vec::new()))).is_err() {
+                    if !needs_work(doc) {
+                        if tx.send(Ok((i, Vec::new(), Vec::new(), false))).is_err() {
                             break;
                         }
                         continue;
@@ -633,15 +644,22 @@ impl Indexer {
 
                     let mut chunks = chunker.chunk(doc);
                     if chunks.is_empty() {
-                        if tx.send(Ok((i, Vec::new(), Vec::new()))).is_err() {
+                        if tx
+                            .send(Ok((i, Vec::new(), Vec::new(), embed && summarize_pdfs)))
+                            .is_err()
+                        {
                             break;
                         }
                         continue;
                     }
+                    let mut summarized = false;
                     if embed {
-                        if let Err(e) = enricher.enrich(doc, &mut chunks) {
-                            let _ = tx.send(Err(e));
-                            break;
+                        match enricher.enrich(doc, &mut chunks) {
+                            Ok(enriched) => summarized = enriched.summarized,
+                            Err(e) => {
+                                let _ = tx.send(Err(e));
+                                break;
+                            }
                         }
                     }
                     if !embed {
@@ -649,7 +667,7 @@ impl Indexer {
                         // gets the empty-vector sentinel `insert_chunks`
                         // reads as "no embedding yet" — see its doc comment.
                         let vecs = vec![Vec::new(); chunks.len()];
-                        if tx.send(Ok((i, chunks, vecs))).is_err() {
+                        if tx.send(Ok((i, chunks, vecs, false))).is_err() {
                             break;
                         }
                         continue;
@@ -710,7 +728,7 @@ impl Indexer {
                                 )));
                                 break;
                             }
-                            if tx.send(Ok((i, chunks, vecs))).is_err() {
+                            if tx.send(Ok((i, chunks, vecs, summarized))).is_err() {
                                 break;
                             }
                         }
@@ -725,15 +743,29 @@ impl Indexer {
             drop(tx);
 
             for msg in rx {
-                let (i, chunks, vecs) = msg?;
-                let doc = &docs[i];
+                let (i, chunks, vecs, summarized) = msg?;
+                let flagged;
+                let doc = if docs[i].source_type == crate::model::SourceType::Pdf {
+                    flagged = docs[i].with_summary_flag(summarized);
+                    &flagged
+                } else {
+                    &docs[i]
+                };
+                if embed
+                    && summarize_pdfs
+                    && !summarized
+                    && !chunks.is_empty()
+                    && doc.source_type == crate::model::SourceType::Pdf
+                {
+                    unsummarized += 1;
+                }
 
                 if chunks.is_empty() {
                     // Either unchanged, or it produced no chunks at all. Both
                     // still upsert the Document node so a later run sees it as
                     // indexed rather than re-adding it forever; the unchanged
-                    // case is distinguished by the hash we already looked up.
-                    if known.get(&doc.id).is_some_and(|h| *h == doc.content_hash) {
+                    // case is the one `needs_work` turns away.
+                    if !needs_work(doc) {
                         stats.skipped += 1;
                     } else {
                         if known.contains_key(&doc.id) {
@@ -779,6 +811,12 @@ impl Indexer {
             }
             Ok(())
         })?;
+        if unsummarized > 0 {
+            eprintln!(
+                "rhebok: {unsummarized} PDF(s) were indexed without a summary; the next \
+                 `rhebok index` tries them again"
+            );
+        }
         if extraction == Extraction::Everything {
             stats.chunks_extracted += self.extract_everything(&mut progress)?;
         }
@@ -1618,6 +1656,41 @@ fn extraction_settled(extractor: &Extractor, stamp: Option<ExtractionStamp>) -> 
     match stamp {
         Some(stamp) => stamp.extractor == extractor.configured_id(),
         None => false,
+    }
+}
+
+fn reread_pdfs_whose_summary_differs(
+    cfg: &Config,
+    live: &std::path::Path,
+    stamps: &mut std::collections::HashMap<String, String>,
+) {
+    let Ok(store) = Store::open_existing(live, cfg.embed.dimensions) else {
+        return;
+    };
+    let Ok(pdfs) = store.pdf_summaries() else {
+        return;
+    };
+    drop(store);
+    let differing: Vec<String> = pdfs
+        .into_values()
+        .filter(|p| p.summarized != cfg.embed.summarize_pdfs)
+        .map(|p| p.uri)
+        .collect();
+    if differing.is_empty() {
+        return;
+    }
+    if cfg.embed.summarize_pdfs && !crate::enrich::chat_model_available(&cfg.embed) {
+        eprintln!(
+            "rhebok: {} PDF(s) have no summary yet; `{}` is not available at {}, so they \
+             wait for a later `rhebok index`",
+            differing.len(),
+            cfg.embed.enrich_model,
+            cfg.embed.ollama_url
+        );
+        return;
+    }
+    for uri in differing {
+        stamps.remove(&uri);
     }
 }
 
@@ -2523,7 +2596,11 @@ fn reindex_swap_inner(
     let stamps = if from_scratch {
         std::collections::HashMap::new()
     } else {
-        load_stamps(&live)
+        let mut stamps = load_stamps(&live);
+        if embed {
+            reread_pdfs_whose_summary_differs(cfg, &live, &mut stamps);
+        }
+        stamps
     };
     // And for the same reason, `from_scratch` must not DEFER either. The empty
     // stamp map above makes every live transcript look changed; deferring one

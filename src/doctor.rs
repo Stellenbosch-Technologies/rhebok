@@ -1,5 +1,5 @@
 use crate::config::{Config, EmbedConfig, KeepAlive};
-use crate::model::Chunk;
+use crate::model::{Chunk, SourceType};
 use crate::pack::{records, vectors};
 use anyhow::Result;
 
@@ -270,11 +270,26 @@ pub fn run(cfg: &Config) -> Result<bool> {
                 "no readable pack with vectors beside the database",
             ));
     };
-    let Some((row, stored)) = (0..recs.len()).find_map(|r| vecs.vector(r).ok().map(|v| (r, v)))
-    else {
+    let mut passed_over_a_pdf = false;
+    let found = (0..recs.len()).find_map(|r| {
+        let rec = recs.get(r).ok()?;
+        if rec.source_type == SourceType::Pdf.as_str() {
+            passed_over_a_pdf = true;
+            return None;
+        }
+        vecs.vector(r).ok().map(|v| (r, v, rec))
+    });
+    let Some((row, stored, rec)) = found else {
+        if passed_over_a_pdf {
+            skipped(
+                "agreement",
+                "not checked — every row is a PDF, which may be embedded with a summary the \
+                 pack does not keep, so the embedded text cannot be rebuilt",
+            );
+            return Ok(all);
+        }
         return Ok(all & line(false, "agreement", "the pack has no row with a vector"));
     };
-    let rec = recs.get(row)?;
     let embedded = Chunk::plain_embed_text(&rec.title, &rec.heading_path, &rec.text);
     let fresh = match embedder.embed_documents(&[embedded]) {
         Ok(v) => v,

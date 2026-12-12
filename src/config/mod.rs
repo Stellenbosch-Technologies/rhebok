@@ -317,6 +317,8 @@ pub struct EmbedConfig {
     /// Opt-in LLM context blurb per chunk (Task 12).
     #[serde(default)]
     pub contextual: bool,
+    #[serde(default)]
+    pub summarize_pdfs: bool,
     #[serde(default = "default_enrich_model")]
     pub enrich_model: String,
     #[serde(skip)]
@@ -1078,6 +1080,7 @@ fn default_embed() -> EmbedConfig {
         ollama_url: default_ollama(),
         keep_alive: default_keep_alive(),
         contextual: false,
+        summarize_pdfs: false,
         enrich_model: default_enrich_model(),
         remote: None,
         remote_error: None,

@@ -29,7 +29,8 @@
         "keep_alive": "30m",
         "model": "qwen3-embedding:0.6b",
         "ollama_url": "http://localhost:11434",
-        "prefix_scheme": null
+        "prefix_scheme": null,
+        "summarize_pdfs": false
       },
       "entities": {
         "enabled": false,
@@ -162,7 +163,8 @@
         "keep_alive": "30m",
         "model": "qwen3-embedding:0.6b",
         "ollama_url": "http://127.0.0.1:<port>",
-        "prefix_scheme": null
+        "prefix_scheme": null,
+        "summarize_pdfs": false
       },
       "entities": {
         "enabled": false,

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **PDFs can carry a one-line summary into search.** With
+  `summarize_pdfs = true` under `[embed]`, rhebok asks the chat model in
+  `enrich_model` once per PDF what the document is and what it covers, and puts
+  that summary in front of every chunk of the PDF before it is embedded. On a
+  corpus of 390 PDFs and a 57-note vault it raised recall@5 from 0.81 to
+  0.86-0.88 at every tier, mostly because textbook pages stopped crowding notes
+  out of the top five. It is off by default. The next `rhebok index` after you switch it
+  on or off applies it to the PDFs already indexed, with no `--reindex`, and a
+  PDF whose summary failed is tried again at the next index. See
+  [Summaries for PDFs](docs/configuration.md#summaries-for-pdfs).
+
 - **rhebok connects Hermes Agent.** `rhebok connect hermes` and
   `rhebok disconnect hermes` register the MCP server with Hermes and install
   and enable the `rhebok` plugin, which injects the same relevant-context

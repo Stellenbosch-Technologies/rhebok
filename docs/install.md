@@ -515,8 +515,8 @@ qwen3-embedding:0.6b               # about 640 MB, required (the default)
 embeddinggemma-2:270m-bf16-text    # about 575 MB, if you chose it instead
 ```
 
-`rhebok install` downloads the one you chose after asking. With `contextual = true` in
-`[embed]`, rhebok also needs the enrichment model named in
+`rhebok install` downloads the one you chose after asking. With `contextual = true` or
+`summarize_pdfs = true` in `[embed]`, rhebok also needs the chat model named in
 `[embed] enrich_model`, and `rhebok install` downloads that too.
 
 A second model is optional. While sessions are indexed, memory is on and
@@ -556,9 +556,9 @@ Run `rhebok status` first. It names the problem.
 - **`curl` returns 404:** no release has been published yet;
   [build from source](#build-from-source).
 - **`ollama: unreachable`:** start Ollama (open the app, or run
-  `ollama serve`). With a remote embedding endpoint and `contextual` off,
-  Ollama is needed only for the optional session distillation, and the
-  message says so.
+  `ollama serve`). With a remote embedding endpoint and both `contextual` and
+  `summarize_pdfs` off, Ollama is needed only for the optional session
+  distillation, and the message says so.
 - **"the downloaded binary reports ... expected ...":** the release file
   doesn't match its version. Nothing was installed. Please report it.
 - **"will not execute on this machine":** the release build doesn't match
