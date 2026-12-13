@@ -960,14 +960,16 @@ fn a_model_that_fails_every_call_is_not_tried_on_every_index() {
 
 #[test]
 fn a_run_with_an_ocr_pass_says_once_that_summaries_wait() {
-    let s = Sandbox::with(&[
-        ("a-handbook.md", handbook_text(8).into_bytes()),
-        ("scanned.pdf", fixture("scanned.pdf")),
-    ]);
+    let s = Sandbox::with(&[("a-handbook.md", handbook_text(8).into_bytes())]);
     s.summaries(true);
     *s.fake.failures_left.lock().unwrap() = 1;
     s.index();
 
+    std::fs::write(
+        s.dir.path().join("corpus").join("scanned.pdf"),
+        fixture("scanned.pdf"),
+    )
+    .unwrap();
     let waiting = s.index();
     assert!(
         waiting.stderr.contains("still need recognition"),
