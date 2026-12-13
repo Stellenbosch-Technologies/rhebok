@@ -432,8 +432,8 @@ impl Integrations {
                 let last = missing.len().saturating_sub(1);
                 d.child(div().flex().flex_col().pt(px(8.)).children(
                     missing.iter().enumerate().map(|(ix, agent)| {
-                        let (gives, url) = agent_card::hint(&agent.id).unwrap_or(("", ""));
-                        let gives = format!("rhebok would give it {gives}.");
+                        let gives = format!("rhebok would give it {}.", agent.gives);
+                        let url = agent.homepage.clone();
                         div()
                             .id(missing_id(&agent.id))
                             .test_support()
@@ -473,7 +473,7 @@ impl Integrations {
                                 )
                                 .underline()
                                 .flex_none()
-                                .on_click(move |_, _, cx| cx.open_url(url)),
+                                .on_click(move |_, _, cx| cx.open_url(&url)),
                             )
                     }),
                 ))
@@ -714,6 +714,9 @@ mod tests {
                 "version": if installed { json!("1.2.3") } else { Value::Null },
                 "config_path": format!("/home/u/.{id}/config.json"),
             },
+            "gives": format!("{name}'s share of rhebok"),
+            "homepage": format!("https://example.com/{id}"),
+            "recommended": id == "claude-code",
             "status": { "state": state },
             "capabilities": {
                 "mcp": true,
@@ -1120,6 +1123,14 @@ mod tests {
         for (row, agent) in rows.iter().zip(&parsed.agents) {
             assert_eq!(Some(agent.id.clone()), text(&row["id"]));
             assert_eq!(Some(agent.name.clone()), text(&row["name"]));
+            assert_eq!(Some(agent.gives.clone()), text(&row["gives"]));
+            assert_eq!(Some(agent.homepage.clone()), text(&row["homepage"]));
+            assert_eq!(Some(agent.recommended), row["recommended"].as_bool());
+            assert!(
+                !agent.gives.is_empty() && !agent.homepage.is_empty(),
+                "{}",
+                agent.id
+            );
             assert_eq!(
                 Some(agent.detected.installed),
                 row["detected"]["installed"].as_bool()

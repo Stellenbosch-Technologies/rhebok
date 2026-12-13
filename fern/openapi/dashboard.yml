@@ -1141,6 +1141,9 @@ paths:
                 agents:
                   - id: claude-code
                     name: Claude Code
+                    gives: "the rhebok plugin: MCP tools, context on every prompt and at session start, and its sessions indexed"
+                    homepage: https://claude.com/claude-code
+                    recommended: true
                     detected:
                       installed: true
                       version: 2.1.0 (Claude Code)
@@ -1157,7 +1160,10 @@ paths:
                       claude plugin marketplace add "/Users/me/Library/Application Support/rhebok/plugin"
                       claude plugin install rhebok@rhebok
                   - id: codex
-                    name: Codex
+                    name: OpenAI Codex CLI
+                    gives: MCP tools, context on every prompt, and its sessions indexed
+                    homepage: https://github.com/openai/codex
+                    recommended: false
                     detected:
                       installed: true
                       version: codex-cli 0.157.1
@@ -2547,7 +2553,7 @@ components:
           description: Present only when `ok` is false.
     AgentId:
       type: string
-      enum: [claude-code, codex, claude-desktop, cursor, gemini]
+      enum: [claude-code, codex, claude-desktop, cursor, gemini, hermes]
     AgentDetected:
       type: object
       required: [installed, version, config_path]
@@ -2584,12 +2590,21 @@ components:
           type: boolean
     Agent:
       type: object
-      required: [id, name, detected, status, capabilities, snippet]
+      required: [id, name, gives, homepage, recommended, detected, status, capabilities, snippet]
       properties:
         id:
           $ref: "#/components/schemas/AgentId"
         name:
           type: string
+        gives:
+          type: string
+          description: What connecting rhebok gives this agent, as a phrase that follows "rhebok would give it".
+        homepage:
+          type: string
+          description: Where to get the agent.
+        recommended:
+          type: boolean
+          description: True for the agent that first-run setup highlights.
         detected:
           $ref: "#/components/schemas/AgentDetected"
         status:
@@ -2617,11 +2632,9 @@ components:
       properties:
         agents:
           type: array
-          description: 'One entry per supported agent. If probing one agent fails, its entry is `{"error": "agent probe panicked"}`.'
+          description: One entry per supported agent. If probing an agent panics, its entry still has every required field, with `detected.installed` false, `snippet` null and a `broken` status whose `reason` says the probe failed.
           items:
-            oneOf:
-              - $ref: "#/components/schemas/Agent"
-              - $ref: "#/components/schemas/Error"
+            $ref: "#/components/schemas/Agent"
         snippets:
           $ref: "#/components/schemas/AgentSnippets"
     AgentRequest:

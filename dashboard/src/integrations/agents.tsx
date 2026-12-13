@@ -19,21 +19,6 @@ export const CAPABILITIES: [keyof AgentCapabilities, string][] = [
   ["instructions", "instructions"],
 ];
 
-export const AGENT_HINTS: Record<AgentId, { gives: string; url: string }> = {
-  "claude-code": {
-    gives: "the rhebok plugin: MCP tools, context on every prompt and at session start, and its sessions indexed",
-    url: "https://claude.com/claude-code",
-  },
-  codex: { gives: "MCP tools, context on every prompt, and its sessions indexed", url: "https://github.com/openai/codex" },
-  "claude-desktop": { gives: "rhebok's MCP tools in chat", url: "https://claude.ai/download" },
-  cursor: { gives: "rhebok's MCP tools in the editor's agent", url: "https://cursor.com" },
-  gemini: { gives: "MCP tools and context on every prompt", url: "https://github.com/google-gemini/gemini-cli" },
-  hermes: {
-    gives: "the rhebok plugin: MCP tools, context on every prompt and at session start",
-    url: "https://hermesagent.com/docs",
-  },
-};
-
 export const primaryButton =
   "px-3.5 py-1.5 bg-accent text-white rounded-md text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed";
 export const secondaryButton =

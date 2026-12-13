@@ -24,46 +24,11 @@ pub const CAPABILITIES: [(&str, &str); 5] = [
     ("instructions", "instructions"),
 ];
 
-pub const AGENT_HINTS: [(&str, &str, &str); 5] = [
-    (
-        "claude-code",
-        "the rhebok plugin: MCP tools, context on every prompt and at session start, and its sessions indexed",
-        "https://claude.com/claude-code",
-    ),
-    (
-        "codex",
-        "MCP tools, context on every prompt, and its sessions indexed",
-        "https://github.com/openai/codex",
-    ),
-    (
-        "claude-desktop",
-        "rhebok's MCP tools in chat",
-        "https://claude.ai/download",
-    ),
-    (
-        "cursor",
-        "rhebok's MCP tools in the editor's agent",
-        "https://cursor.com",
-    ),
-    (
-        "gemini",
-        "MCP tools and context on every prompt",
-        "https://github.com/google-gemini/gemini-cli",
-    ),
-];
-
 pub const INSTRUCTIONS_LABEL: &str = "Also add guidance to AGENTS.md";
 pub const INSTRUCTIONS_ON: &str = "AGENTS.md carries rhebok's guidance block.";
 
 const PILL_LINE: f32 = 16.5;
 const CHIP_HEIGHT: f32 = 22.5;
-
-pub fn hint(id: &str) -> Option<(&'static str, &'static str)> {
-    AGENT_HINTS
-        .iter()
-        .find(|(agent, _, _)| *agent == id)
-        .map(|(_, gives, url)| (*gives, *url))
-}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AgentDetected {
@@ -111,6 +76,9 @@ impl AgentCapabilities {
 pub struct AgentRow {
     pub id: String,
     pub name: String,
+    pub gives: String,
+    pub homepage: String,
+    pub recommended: bool,
     pub detected: AgentDetected,
     pub status: AgentStatus,
     pub capabilities: AgentCapabilities,
@@ -188,6 +156,9 @@ impl AgentRow {
             Ok(AgentRow {
                 id: id.clone(),
                 name: need_text(v, &["name"])?,
+                gives: need_text(v, &["gives"])?,
+                homepage: need_text(v, &["homepage"])?,
+                recommended: need_flag(v, &["recommended"])?,
                 detected: AgentDetected {
                     installed: need_flag(v, &["detected", "installed"])?,
                     version: text_or_null(v, &["detected", "version"])?,

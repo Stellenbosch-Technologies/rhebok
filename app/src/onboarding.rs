@@ -55,7 +55,6 @@ pub const NO_AGENT: &str = "No coding agent was found on this machine. The Integ
 pub const LOOKING: &str = "Looking for coding agents on this machine…";
 pub const CONTINUE: &str = "Continue";
 pub const RECOMMENDED: &str = "recommended";
-pub const RECOMMENDED_AGENT: &str = "claude-code";
 pub const INDEX_INTRO: &str = "rhebok reads every file, splits it into chunks and embeds each one with the local model. Only new and changed files are read on later runs.";
 pub const PICKING: &str = "Picking a first search from your notes…";
 pub const TRY_AGAIN: &str = "Try again";
@@ -865,7 +864,7 @@ impl Onboarding {
     fn card(&self, agent: &AgentRow, cx: &mut Context<Onboarding>) -> AnyElement {
         let id = agent.id.clone();
         AgentCard::new(agent, &self.connect.actions)
-            .highlight((agent.id == RECOMMENDED_AGENT).then_some(RECOMMENDED))
+            .highlight(agent.recommended.then_some(RECOMMENDED))
             .on_event(
                 cx.listener(move |view, event: &CardEvent, _, cx| view.card_event(&id, *event, cx)),
             )

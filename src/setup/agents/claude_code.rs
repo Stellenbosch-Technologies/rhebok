@@ -1,10 +1,12 @@
-use super::{Agent, AgentEnv, AgentError, Capabilities, Change, ConnectOptions, Detected, Status};
+use super::{
+    Agent, AgentEnv, AgentError, AgentId, AgentMetadata, Capabilities, Change, ConnectOptions,
+    Detected, Status,
+};
 use crate::setup::install::{self, PLUGIN_ID};
 use anyhow::{Context, Result};
 
 pub struct ClaudeCode;
 
-pub const ID: &str = "claude-code";
 const CONNECTION_CHECKS: [&str; 3] = ["plugin", "marketplace", "registration"];
 
 fn plugin_version(env: &AgentEnv) -> Option<String> {
@@ -16,12 +18,23 @@ fn plugin_version(env: &AgentEnv) -> Option<String> {
 }
 
 impl Agent for ClaudeCode {
-    fn id(&self) -> &'static str {
-        ID
-    }
-
-    fn display_name(&self) -> &'static str {
-        "Claude Code"
+    fn metadata(&self) -> &'static AgentMetadata {
+        static META: AgentMetadata = AgentMetadata {
+            id: AgentId::ClaudeCode,
+            name: "Claude Code",
+            capabilities: Capabilities {
+                mcp: true,
+                prompt_hook: true,
+                session_hook: true,
+                transcripts: true,
+                instructions: false,
+            },
+            gives: "the rhebok plugin: MCP tools, context on every prompt and at session start, and its sessions indexed",
+            homepage: "https://claude.com/claude-code",
+            recommended: true,
+            managed_by_install: true,
+        };
+        &META
     }
 
     fn detect(&self, env: &AgentEnv) -> Detected {
@@ -101,16 +114,6 @@ impl Agent for ClaudeCode {
             notes,
             ..Change::default()
         })
-    }
-
-    fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            mcp: true,
-            prompt_hook: true,
-            session_hook: true,
-            transcripts: true,
-            instructions: false,
-        }
     }
 
     fn snippet(&self, env: &AgentEnv) -> Option<String> {

@@ -1,7 +1,7 @@
 use super::hermes_plugin;
 use super::{
-    program_version, Agent, AgentEnv, AgentError, Capabilities, Change, ConnectOptions, Detected,
-    Status,
+    program_version, Agent, AgentEnv, AgentError, AgentId, AgentMetadata, Capabilities, Change,
+    ConnectOptions, Detected, Status,
 };
 use anyhow::{anyhow, Context, Result};
 use std::collections::BTreeMap;
@@ -291,12 +291,23 @@ fn backup_plugin(env: &AgentEnv, change: &mut Change) -> Result<PathBuf> {
 }
 
 impl Agent for Hermes {
-    fn id(&self) -> &'static str {
-        ID
-    }
-
-    fn display_name(&self) -> &'static str {
-        "Hermes Agent"
+    fn metadata(&self) -> &'static AgentMetadata {
+        static META: AgentMetadata = AgentMetadata {
+            id: AgentId::Hermes,
+            name: "Hermes Agent",
+            capabilities: Capabilities {
+                mcp: true,
+                prompt_hook: true,
+                session_hook: true,
+                transcripts: false,
+                instructions: false,
+            },
+            gives: "the rhebok plugin: MCP tools, context on every prompt and at session start",
+            homepage: "https://hermesagent.com/docs",
+            recommended: false,
+            managed_by_install: false,
+        };
+        &META
     }
 
     fn detect(&self, env: &AgentEnv) -> Detected {
@@ -595,16 +606,6 @@ impl Agent for Hermes {
             .notes
             .push("restart Hermes so the MCP tools and plugin are gone".to_string());
         Ok(change)
-    }
-
-    fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            mcp: true,
-            prompt_hook: true,
-            session_hook: true,
-            transcripts: false,
-            instructions: false,
-        }
     }
 
     fn snippet(&self, env: &AgentEnv) -> Option<String> {
