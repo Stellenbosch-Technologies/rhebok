@@ -1,6 +1,8 @@
 use rhebok::config::{OcrEngineChoice, OcrMode, PdfConfig};
 use rhebok::loaders::pdf::{PdfError, PdfLoader};
 
+static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Text-layer extraction only.
 ///
 /// Every test below that asserts pre-OCR behaviour passes this explicitly. The
@@ -35,8 +37,16 @@ fn ocr_ready_with(ocr_engine: OcrEngineChoice) -> PdfConfig {
         ocr_engine,
         ..PdfConfig::default()
     };
-    rhebok::loaders::pdf::resolve_ocr_libraries(&cfg);
+    rhebok::loaders::pdf::resolve_ocr_libraries();
+    rhebok::onnx::resolve_runtime_path(&with_pdf(cfg.clone()));
     cfg
+}
+
+fn with_pdf(pdf: PdfConfig) -> rhebok::config::Config {
+    rhebok::config::Config {
+        pdf,
+        ..rhebok::config::Config::default()
+    }
 }
 
 fn engines_on_this_machine() -> Vec<OcrEngineChoice> {
@@ -242,12 +252,9 @@ fn ocr_enabled_mode_does_not_perturb_a_text_pdf() {
 /// The env write moved out of the loader and into `main`, because
 /// `std::env::set_var` races any concurrent `getenv` and the MCP server
 /// already runs indexing and search on different threads of one runtime.
-///
-/// Serialized against the other env test in this file by running them in one
-/// test: Rust runs tests in parallel threads, and two tests mutating the same
-/// variable are exactly the race under repair.
 #[test]
 fn resolve_ocr_libraries_sets_only_what_is_unset() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let fake = dir.path().join("libonnxruntime.dylib");
     std::fs::write(&fake, b"x").unwrap();
@@ -258,19 +265,21 @@ fn resolve_ocr_libraries_sets_only_what_is_unset() {
     // Unset: the explicit config path must win and be written.
     std::env::remove_var("ORT_DYLIB_PATH");
     std::env::remove_var("OAR_HOME");
-    let cfg = rhebok::config::PdfConfig {
+    let cfg = with_pdf(rhebok::config::PdfConfig {
         ocr_engine: OcrEngineChoice::Oar,
         ort_dylib_path: Some(fake.clone()),
         ..rhebok::config::PdfConfig::default()
-    };
-    rhebok::loaders::pdf::resolve_ocr_libraries(&cfg);
+    });
+    rhebok::loaders::pdf::resolve_ocr_libraries();
+    rhebok::onnx::resolve_runtime_path(&cfg);
     let wrote = std::env::var_os("ORT_DYLIB_PATH");
     let models = std::env::var_os("OAR_HOME");
 
     // Already set: an existing value must never be overwritten.
     std::env::set_var("ORT_DYLIB_PATH", "/set/by/the/user.dylib");
     std::env::set_var("OAR_HOME", "/set/by/the/user/models");
-    rhebok::loaders::pdf::resolve_ocr_libraries(&cfg);
+    rhebok::loaders::pdf::resolve_ocr_libraries();
+    rhebok::onnx::resolve_runtime_path(&cfg);
     let kept = std::env::var_os("ORT_DYLIB_PATH");
     let kept_models = std::env::var_os("OAR_HOME");
 
@@ -300,6 +309,41 @@ fn resolve_ocr_libraries_sets_only_what_is_unset() {
         kept_models.as_deref(),
         Some(std::ffi::OsStr::new("/set/by/the/user/models"))
     );
+}
+
+#[test]
+fn resolve_runtime_path_sets_the_variable_only_when_a_runtime_is_wanted() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let fake = dir.path().join("libonnxruntime.dylib");
+    std::fs::write(&fake, b"x").unwrap();
+    let prior = std::env::var_os("ORT_DYLIB_PATH");
+    let config = |backend| rhebok::config::Config {
+        pdf: rhebok::config::PdfConfig {
+            ocr_engine: OcrEngineChoice::Vision,
+            ort_dylib_path: Some(fake.clone()),
+            ..rhebok::config::PdfConfig::default()
+        },
+        embed: rhebok::config::EmbedConfig {
+            backend,
+            ..rhebok::config::Config::default().embed
+        },
+        ..rhebok::config::Config::default()
+    };
+
+    std::env::remove_var("ORT_DYLIB_PATH");
+    rhebok::onnx::resolve_runtime_path(&config(rhebok::config::EmbedBackend::Ollama));
+    let unwanted = std::env::var_os("ORT_DYLIB_PATH");
+    rhebok::onnx::resolve_runtime_path(&config(rhebok::config::EmbedBackend::Local));
+    let wanted = std::env::var_os("ORT_DYLIB_PATH");
+
+    match prior {
+        Some(v) => std::env::set_var("ORT_DYLIB_PATH", v),
+        None => std::env::remove_var("ORT_DYLIB_PATH"),
+    }
+
+    assert_eq!(unwanted, None, "Vision OCR with Ollama needs no runtime");
+    assert_eq!(wanted.as_deref(), Some(fake.as_os_str()));
 }
 
 /// Phase 1 loads with OCR off and has to know which PDFs still owe work. The

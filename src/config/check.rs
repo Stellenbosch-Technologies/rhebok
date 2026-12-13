@@ -1,5 +1,5 @@
 use super::schema::{config_schema, Node};
-use super::{Config, SurfaceConfig, WeightOverrides, Weights};
+use super::{Config, EmbedBackend, SurfaceConfig, WeightOverrides, Weights};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use toml_edit::{Document, Item, TableLike};
@@ -44,6 +44,17 @@ impl std::fmt::Display for FieldError {
 }
 
 const MAX_TYPE_ERRORS: usize = 64;
+
+const LOCAL_DIMENSIONS: usize = 768;
+
+pub const LOCAL_MACOS_ONLY: &str =
+    "\"local\" runs on macOS only for now; Linux is not yet supported";
+pub const LOCAL_GEMMA_ONLY: &str = "\"local\" runs EmbeddingGemma-2 only; set model = \"embeddinggemma-2:270m-bf16-text\" and re-index";
+pub const LOCAL_REMOTE_CONFLICT: &str =
+    "\"local\" and RHEBOK_EMBED_URL both choose the embedder; remove one";
+pub const LOCAL_DIMENSIONS_MESSAGE: &str = "EmbeddingGemma-2 has 768 dimensions";
+pub const LOCAL_KEEP_ALIVE: &str = "with backend = \"local\" the embed process must exit when idle; use a duration such as \"30m\"";
+pub const NO_LOCAL_EMBED_BUILD: &str = "this build of rhebok has no local embedding";
 
 pub fn entity_switch_conflicts(cfg: &Config) -> Vec<FieldError> {
     let entities = &cfg.entities;
@@ -498,6 +509,10 @@ impl Ranges<'_> {
     }
 
     fn embed(&mut self, cfg: &Config) {
+        self.embed_on(cfg, std::env::consts::OS);
+    }
+
+    fn embed_on(&mut self, cfg: &Config, os: &str) {
         let embed = &cfg.embed;
         self.not_blank("embed.model", &embed.model);
         self.not_blank("embed.enrich_model", &embed.enrich_model);
@@ -515,6 +530,31 @@ impl Ranges<'_> {
                     format!("`{scheme}` is not one of qwen3, nomic, e5, gemma, plain"),
                 );
             }
+        }
+        if embed.backend == EmbedBackend::Local {
+            self.local_backend(cfg, os);
+        }
+    }
+
+    fn local_backend(&mut self, cfg: &Config, os: &str) {
+        let embed = &cfg.embed;
+        if !cfg!(feature = "local-embed") {
+            self.fail("embed.backend", NO_LOCAL_EMBED_BUILD.into());
+        }
+        if os != "macos" {
+            self.fail("embed.backend", LOCAL_MACOS_ONLY.into());
+        }
+        if embed.model != crate::embed::choice::GEMMA.model {
+            self.fail("embed.backend", LOCAL_GEMMA_ONLY.into());
+        }
+        if embed.remote.is_some() {
+            self.fail("embed.backend", LOCAL_REMOTE_CONFLICT.into());
+        }
+        if embed.dimensions > LOCAL_DIMENSIONS {
+            self.fail("embed.dimensions", LOCAL_DIMENSIONS_MESSAGE.into());
+        }
+        if !matches!(embed.keep_alive.as_duration(), Ok(Some(_))) {
+            self.fail("embed.keep_alive", LOCAL_KEEP_ALIVE.into());
         }
     }
 
@@ -670,4 +710,114 @@ fn range_errors(cfg: &Config, unreadable: &[String]) -> Vec<FieldError> {
     ranges.sources(cfg);
     ranges.ignore(cfg);
     ranges.errors
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::KeepAlive;
+
+    fn local_config() -> Config {
+        let mut cfg = Config::default();
+        cfg.embed.backend = EmbedBackend::Local;
+        cfg.embed.model = crate::embed::choice::GEMMA.model.to_string();
+        cfg
+    }
+
+    fn embed_errors(cfg: &Config, os: &str) -> Vec<FieldError> {
+        let mut ranges = Ranges {
+            errors: Vec::new(),
+            unreadable: &[],
+        };
+        ranges.embed_on(cfg, os);
+        ranges.errors
+    }
+
+    fn backend_errors(cfg: &Config, os: &str) -> Vec<FieldError> {
+        embed_errors(cfg, os)
+            .into_iter()
+            .filter(|e| e.path.starts_with("embed.backend") || e.path == "embed.keep_alive")
+            .collect()
+    }
+
+    #[test]
+    fn local_backend_is_refused_off_macos() {
+        let errors = embed_errors(&local_config(), "linux");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.path == "embed.backend"
+                    && e.message.contains("Linux is not yet supported"))
+        );
+    }
+
+    #[test]
+    fn local_backend_is_refused_for_qwen3() {
+        let mut cfg = local_config();
+        cfg.embed.model = "qwen3-embedding:0.6b".into();
+        let errors = embed_errors(&cfg, "macos");
+        assert!(errors
+            .iter()
+            .any(|e| e.path == "embed.backend"
+                && e.message.contains("embeddinggemma-2:270m-bf16-text")));
+    }
+
+    #[test]
+    fn local_backend_refuses_a_keep_alive_of_forever() {
+        for forever in [
+            KeepAlive::Seconds(-1),
+            KeepAlive::from("-1m"),
+            KeepAlive::from("soon"),
+        ] {
+            let mut cfg = local_config();
+            cfg.embed.keep_alive = forever;
+            let errors = embed_errors(&cfg, "macos");
+            assert!(
+                errors.iter().any(|e| e.path == "embed.keep_alive"),
+                "{errors:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn local_backend_refuses_a_remote_and_too_many_dimensions() {
+        let mut cfg = local_config();
+        cfg.embed.remote = Some(crate::env_file::RemoteEmbed {
+            url: "http://example.test".into(),
+            model: "m".into(),
+            token: None,
+        });
+        cfg.embed.dimensions = 1024;
+        let errors = embed_errors(&cfg, "macos");
+        assert!(errors.iter().any(|e| e.message == LOCAL_REMOTE_CONFLICT));
+        assert!(errors
+            .iter()
+            .any(|e| e.path == "embed.dimensions" && e.message == LOCAL_DIMENSIONS_MESSAGE));
+    }
+
+    #[test]
+    #[cfg(feature = "local-embed")]
+    fn local_backend_with_gemma_on_macos_is_clean() {
+        assert_eq!(embed_errors(&local_config(), "macos"), Vec::new());
+    }
+
+    #[test]
+    #[cfg(not(feature = "local-embed"))]
+    fn a_build_without_local_embed_refuses_the_local_backend() {
+        let errors = embed_errors(&local_config(), "macos");
+        assert!(errors.iter().any(|e| e.message == NO_LOCAL_EMBED_BUILD));
+    }
+
+    #[test]
+    fn ollama_backend_ignores_every_local_rule() {
+        let mut cfg = Config::default();
+        cfg.embed.keep_alive = KeepAlive::Seconds(-1);
+        assert_eq!(backend_errors(&cfg, "linux"), Vec::new());
+    }
+
+    #[test]
+    fn the_backend_keys_are_known_to_config_check() {
+        let errors = check("[embed]\nbackend = \"ollama\"\nindex_backend = \"auto\"\n");
+        assert_eq!(errors, Vec::new());
+    }
 }

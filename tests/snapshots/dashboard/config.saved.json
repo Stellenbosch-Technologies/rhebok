@@ -20,12 +20,14 @@
         "thorough": 700
       },
       "embed": {
+        "backend": "ollama",
         "batch": 32,
         "chunk_tokens": 512,
         "concurrency": "<n>",
         "contextual": false,
         "dimensions": 512,
         "enrich_model": "qwen3:4b-instruct",
+        "index_backend": "auto",
         "keep_alive": "30m",
         "long_document_chunks": 20,
         "model": "qwen3-embedding:0.6b",
@@ -155,12 +157,14 @@
         "thorough": 700
       },
       "embed": {
+        "backend": "ollama",
         "batch": 32,
         "chunk_tokens": 512,
         "concurrency": "<n>",
         "contextual": false,
         "dimensions": 512,
         "enrich_model": "qwen3:4b-instruct",
+        "index_backend": "auto",
         "keep_alive": "30m",
         "long_document_chunks": 20,
         "model": "qwen3-embedding:0.6b",

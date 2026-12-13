@@ -71,7 +71,7 @@ objc2-core-video = { version = "0.3", default-features = false, features = ["std
 objc2-vision = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "objc2-core-video", "VNObservation", "VNRecognizeTextRequest", "VNRequest", "VNRequestHandler", "VNTypes"], optional = true }
 
 [features]
-default = ["backup", "ocr"]
+default = ["backup", "ocr", "local-embed"]
 backup = [
     "dep:aws-config",
     "dep:aws-sdk-s3",
@@ -85,7 +85,7 @@ backup = [
 ocr = [
     "pdf_oxide/rendering",
     "dep:oar-ocr",
-    "dep:ort",
+    "onnx",
     "dep:image",
     "dep:objc2",
     "dep:objc2-foundation",
@@ -93,6 +93,8 @@ ocr = [
     "dep:objc2-core-video",
     "dep:objc2-vision",
 ]
+onnx = ["dep:ort"]
+local-embed = ["onnx"]
 
 [[bin]]
 name = "rhebok"
@@ -117,6 +119,7 @@ rayon = "1.12"
 tempfile = "3"
 assert_cmd = "2"
 predicates = "3"
+tracing = "0.1"
 
 [[test]]
 name = "it"
