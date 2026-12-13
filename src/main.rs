@@ -849,7 +849,8 @@ fn main() -> Result<()> {
     // `Cmd::Hook` spawns the embedder warm-up. `std::env::set_var` is only
     // sound while this process is single-threaded, and this is the last point
     // at which it is. See `resolve_ocr_libraries`.
-    rhebok::loaders::pdf::resolve_ocr_libraries(&cfg.pdf);
+    rhebok::loaders::pdf::resolve_ocr_libraries();
+    rhebok::onnx::resolve_runtime_path(&cfg);
 
     match cli.cmd {
         Cmd::Index {

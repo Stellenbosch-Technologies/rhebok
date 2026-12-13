@@ -1114,6 +1114,44 @@ fn index_lowers_its_own_priority_to_nice_ten() {
 }
 
 #[test]
+#[cfg(feature = "ocr")]
+fn a_missing_onnx_runtime_turns_ocr_off_instead_of_aborting_the_ocr_pass() {
+    let t = tempfile::tempdir().unwrap();
+    let pdfs = t.path().join("pdfs");
+    std::fs::create_dir_all(&pdfs).unwrap();
+    std::fs::copy(
+        "tests/fixtures/corpus/scanned.pdf",
+        pdfs.join("scanned.pdf"),
+    )
+    .unwrap();
+    std::fs::write(
+        t.path().join("config.toml"),
+        format!(
+            "index_transcripts = false\nsources = [\"{}\"]\n\n[pdf]\nocr = \"auto\"\nocr_engine = \"oar\"\n",
+            pdfs.display()
+        ),
+    )
+    .unwrap();
+
+    let out = rhebok(t.path())
+        .env("HOME", t.path())
+        .env("CODEX_HOME", t.path().join("codex"))
+        .env("OAR_HOME", t.path().join("ocr-models"))
+        .env("ORT_DYLIB_PATH", t.path().join("libonnxruntime.dylib"))
+        .args(["index", "--no-embed"])
+        .output()
+        .unwrap();
+
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{err}");
+    assert!(
+        err.contains("ONNX Runtime could not be loaded"),
+        "got: {err}"
+    );
+    assert!(!err.contains("panicked"), "got: {err}");
+}
+
+#[test]
 fn status_names_a_missing_vector_extension_and_where_it_was_looked_for() {
     let t = tempfile::tempdir().unwrap();
     drop(rhebok::store::Store::open(&t.path().join("db"), 4).unwrap());

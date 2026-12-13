@@ -273,8 +273,29 @@ fn default_max_tokens() -> usize {
     1500
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EmbedBackend {
+    #[default]
+    Ollama,
+    Local,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum IndexBackend {
+    #[default]
+    Auto,
+    Ollama,
+    Local,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EmbedConfig {
+    #[serde(default)]
+    pub backend: EmbedBackend,
+    #[serde(default)]
+    pub index_backend: IndexBackend,
     #[serde(default = "default_embed_model")]
     pub model: String,
     /// No upper bound is enforced here. A value above the model's native
@@ -369,6 +390,62 @@ impl From<&str> for KeepAlive {
     fn from(duration: &str) -> Self {
         KeepAlive::Duration(duration.to_string())
     }
+}
+
+impl KeepAlive {
+    pub fn as_duration(&self) -> Result<Option<std::time::Duration>, String> {
+        match self {
+            KeepAlive::Seconds(seconds) if *seconds < 0 => Ok(None),
+            KeepAlive::Seconds(seconds) => {
+                Ok(Some(std::time::Duration::from_secs(*seconds as u64)))
+            }
+            KeepAlive::Duration(text) => parse_go_duration(text),
+        }
+    }
+}
+
+fn parse_go_duration(text: &str) -> Result<Option<std::time::Duration>, String> {
+    let invalid = || format!("`{text}` is not a duration such as \"30m\" or \"1h30m\"");
+    let trimmed = text.trim();
+    let (negative, rest) = match trimmed.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, trimmed.strip_prefix('+').unwrap_or(trimmed)),
+    };
+    if rest == "0" {
+        return Ok(Some(std::time::Duration::ZERO));
+    }
+    if rest.is_empty() {
+        return Err(invalid());
+    }
+    let mut total = 0.0_f64;
+    let mut remaining = rest;
+    while !remaining.is_empty() {
+        let digits = remaining
+            .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .ok_or_else(invalid)?;
+        let amount: f64 = remaining[..digits].parse().map_err(|_| invalid())?;
+        remaining = &remaining[digits..];
+        let unit_end = remaining
+            .find(|c: char| c.is_ascii_digit() || c == '.')
+            .unwrap_or(remaining.len());
+        let unit = match &remaining[..unit_end] {
+            "ns" => 1e-9,
+            "us" | "µs" | "μs" => 1e-6,
+            "ms" => 1e-3,
+            "s" => 1.0,
+            "m" => 60.0,
+            "h" => 3600.0,
+            _ => return Err(invalid()),
+        };
+        total += amount * unit;
+        remaining = &remaining[unit_end..];
+    }
+    if negative {
+        return Ok(None);
+    }
+    std::time::Duration::try_from_secs_f64(total)
+        .map(Some)
+        .map_err(|_| invalid())
 }
 
 impl std::fmt::Display for KeepAlive {
@@ -1077,6 +1154,8 @@ fn default_mcp() -> SurfaceConfig {
 }
 fn default_embed() -> EmbedConfig {
     EmbedConfig {
+        backend: EmbedBackend::default(),
+        index_backend: IndexBackend::default(),
         model: default_embed_model(),
         dimensions: default_dimensions(),
         concurrency: default_concurrency(),
@@ -1252,7 +1331,8 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::{
-        concurrency_for_cores, Config, OcrEngineChoice, OcrMode, PdfConfig, Profile, Surface,
+        concurrency_for_cores, Config, EmbedBackend, IndexBackend, KeepAlive, OcrEngineChoice,
+        OcrMode, PdfConfig, Profile, Surface,
     };
 
     const EVERY_SURFACE: [Surface; 2] = [Surface::Hook, Surface::Mcp];
@@ -1696,6 +1776,54 @@ mod tests {
             assert_eq!(c.pdf.ocr_min_confidence, 0.5);
             assert_eq!(c.pdf.model_dir, None);
             assert_eq!(c.pdf.ort_dylib_path, None);
+        }
+    }
+
+    #[test]
+    fn embed_backend_defaults_to_ollama_and_index_backend_to_auto() {
+        let empty: Config = toml::from_str("").unwrap();
+        for c in [Config::default(), empty] {
+            assert_eq!(c.embed.backend, EmbedBackend::Ollama);
+            assert_eq!(c.embed.index_backend, IndexBackend::Auto);
+        }
+    }
+
+    #[test]
+    fn embed_backend_reads_local_from_toml() {
+        let c: Config =
+            toml::from_str("[embed]\nbackend = \"local\"\nindex_backend = \"ollama\"\n").unwrap();
+        assert_eq!(c.embed.backend, EmbedBackend::Local);
+        assert_eq!(c.embed.index_backend, IndexBackend::Ollama);
+    }
+
+    #[test]
+    fn keep_alive_durations() {
+        use std::time::Duration;
+        assert_eq!(
+            KeepAlive::from("30m").as_duration(),
+            Ok(Some(Duration::from_secs(1800)))
+        );
+        assert_eq!(
+            KeepAlive::from("1h30m").as_duration(),
+            Ok(Some(Duration::from_secs(5400)))
+        );
+        assert_eq!(
+            KeepAlive::from("45s").as_duration(),
+            Ok(Some(Duration::from_secs(45)))
+        );
+        assert_eq!(KeepAlive::from("0").as_duration(), Ok(Some(Duration::ZERO)));
+        assert_eq!(
+            KeepAlive::Seconds(0).as_duration(),
+            Ok(Some(Duration::ZERO))
+        );
+        assert_eq!(
+            KeepAlive::Seconds(90).as_duration(),
+            Ok(Some(Duration::from_secs(90)))
+        );
+        assert_eq!(KeepAlive::Seconds(-1).as_duration(), Ok(None));
+        assert_eq!(KeepAlive::from("-1m").as_duration(), Ok(None));
+        for bad in ["soon", "", "30", "m", "1x"] {
+            assert!(KeepAlive::from(bad).as_duration().is_err(), "{bad}");
         }
     }
 

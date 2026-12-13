@@ -96,108 +96,7 @@ static OCR_GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[cfg(feature = "ocr")]
 static ANNOUNCED: std::sync::Once = std::sync::Once::new();
 
-/// Where a native library usually lives when a package manager put it there.
-///
-/// Probing is the NORMAL path on macOS, not a fallback: `ort` loads ONNX
-/// Runtime with a bare `dlopen`, and `/opt/homebrew/lib` is not on its search
-/// path. Without this, OCR would look enabled
-/// and never once run.
-fn probe(explicit: Option<&Path>, stem: &str) -> Option<std::path::PathBuf> {
-    match explicit {
-        Some(p) if p.exists() => Some(p.to_path_buf()),
-        _ => find_library(
-            std::env::consts::OS,
-            &library_dirs(std::env::consts::OS),
-            stem,
-        ),
-    }
-}
-
-pub fn library_dirs(os: &str) -> Vec<std::path::PathBuf> {
-    let dirs: &[&str] = match os {
-        "macos" => &["/opt/homebrew/lib", "/usr/local/lib", "/usr/lib"],
-        _ => &[
-            "/usr/local/lib",
-            "/usr/lib",
-            "/usr/lib/x86_64-linux-gnu",
-            "/usr/lib/aarch64-linux-gnu",
-            "/usr/lib64",
-        ],
-    };
-    dirs.iter().map(std::path::PathBuf::from).collect()
-}
-
-fn shared_library_suffix(os: &str) -> &'static str {
-    match os {
-        "macos" => "dylib",
-        _ => "so",
-    }
-}
-
-pub fn find_library(
-    os: &str,
-    dirs: &[std::path::PathBuf],
-    stem: &str,
-) -> Option<std::path::PathBuf> {
-    let unversioned = format!("lib{stem}.{}", shared_library_suffix(os));
-    dirs.iter().find_map(|dir| {
-        let plain = dir.join(&unversioned);
-        if plain.exists() {
-            return Some(plain);
-        }
-        if os == "macos" {
-            return None;
-        }
-        highest_versioned_soname(dir, &unversioned)
-    })
-}
-
-fn highest_versioned_soname(dir: &Path, unversioned: &str) -> Option<std::path::PathBuf> {
-    let prefix = format!("{unversioned}.");
-    std::fs::read_dir(dir)
-        .ok()?
-        .filter_map(|entry| entry.ok())
-        .filter_map(|entry| {
-            let name = entry.file_name().into_string().ok()?;
-            let version: Vec<u64> = name
-                .strip_prefix(&prefix)?
-                .split('.')
-                .map(|part| part.parse().ok())
-                .collect::<Option<_>>()?;
-            Some((version, entry.path()))
-        })
-        .filter(|(_, path)| path.exists())
-        .max_by(|a, b| a.0.cmp(&b.0))
-        .map(|(_, path)| path)
-}
-
-/// The libraries OCR needs, as (env var, library stem, configured override).
-fn libraries(cfg: &PdfConfig) -> Vec<(&'static str, &'static str, Option<&Path>)> {
-    if EngineKind::for_choice(cfg.ocr_engine).needs_onnx_runtime() {
-        vec![(
-            "ORT_DYLIB_PATH",
-            "onnxruntime",
-            cfg.ort_dylib_path.as_deref(),
-        )]
-    } else {
-        Vec::new()
-    }
-}
-
-/// Where a library will be loaded from, if anywhere. An environment variable
-/// always wins, exactly as `resolve_ocr_libraries` honours it.
-fn locate(var: &str, explicit: Option<&Path>, stem: &str) -> Option<std::path::PathBuf> {
-    if let Some(set) = std::env::var_os(var) {
-        // Existence is checked even here. Reporting a variable's value back as
-        // "found" would turn a typo'd path into a confident lie, which is the
-        // failure this whole line of output exists to prevent.
-        let set = std::path::PathBuf::from(set);
-        return set.exists().then_some(set);
-    }
-    probe(explicit, stem)
-}
-
-/// Point the OCR loaders at their libraries. CALL THIS ONCE, FROM `main`,
+/// Point oar-ocr at its model cache. CALL THIS ONCE, FROM `main`,
 /// BEFORE ANY THREAD IS SPAWNED.
 ///
 /// This used to live in the loader, behind a `Once`, which put
@@ -210,25 +109,17 @@ fn locate(var: &str, explicit: Option<&Path>, stem: &str) -> Option<std::path::P
 /// worker. The `Once` did not help: it serializes the WRITERS against each
 /// other and against nothing else in the process.
 ///
-/// `ORT_DYLIB_PATH` stays an environment variable because `ort` has no
-/// path-taking API at all, and `OAR_HOME`, where oar-ocr caches its models,
-/// because oar-ocr reads only that.
+/// `OAR_HOME`, where oar-ocr caches its models, stays an environment variable
+/// because oar-ocr reads only that. ONNX Runtime's path is resolved by
+/// `crate::onnx::resolve_runtime_path`, under the same rule.
 ///
 /// A variable the user already set always wins, exactly as before.
 ///
 /// Library consumers that bypass `main` must call this themselves, while
 /// single-threaded, or OCR sees only what the environment already carries.
-pub fn resolve_ocr_libraries(cfg: &PdfConfig) {
+pub fn resolve_ocr_libraries() {
     if std::env::var_os("OAR_HOME").is_none() {
         std::env::set_var("OAR_HOME", ocr_model_cache());
-    }
-    for (var, stem, explicit) in libraries(cfg) {
-        if std::env::var_os(var).is_some() {
-            continue;
-        }
-        if let Some(found) = probe(explicit, stem) {
-            std::env::set_var(var, found);
-        }
     }
 }
 
@@ -242,10 +133,14 @@ pub fn ocr_model_cache() -> std::path::PathBuf {
 /// a version mismatch, say — so this must never be phrased as "OCR works".
 /// Finding nothing, on the other hand, is conclusive.
 pub fn ocr_library_paths(cfg: &PdfConfig) -> Vec<(&'static str, Option<std::path::PathBuf>)> {
-    libraries(cfg)
-        .into_iter()
-        .map(|(var, stem, explicit)| (stem, locate(var, explicit, stem)))
-        .collect()
+    if EngineKind::for_choice(cfg.ocr_engine).needs_onnx_runtime() {
+        vec![(
+            "onnxruntime",
+            crate::onnx::locate_runtime(cfg.ort_dylib_path.as_deref()),
+        )]
+    } else {
+        Vec::new()
+    }
 }
 
 pub fn describe_ocr(mode: &str, cfg: &PdfConfig, missing: &[&str]) -> String {
@@ -649,6 +544,13 @@ impl PdfLoader {
             return (Some(text_layer(pages)), true);
         }
 
+        if engine.needs_onnx_runtime() {
+            if let Err(e) = crate::onnx::environment() {
+                disable_ocr(path, engine, &e);
+                return (None, true);
+            }
+        }
+
         // The first recognition on a cold cache spends ~20 seconds fetching a
         // model with nothing on stderr. Silence there is indistinguishable
         // from a hang.
@@ -994,64 +896,6 @@ mod tests {
         assert_eq!(seen, None, "a non-existent path must not count as found");
     }
 
-    #[test]
-    fn linux_probes_the_multiarch_dirs_and_macos_probes_homebrew() {
-        let linux = library_dirs("linux");
-        for dir in [
-            "/usr/lib/x86_64-linux-gnu",
-            "/usr/lib/aarch64-linux-gnu",
-            "/usr/local/lib",
-            "/usr/lib64",
-        ] {
-            assert!(
-                linux.contains(&std::path::PathBuf::from(dir)),
-                "{dir}: {linux:?}"
-            );
-        }
-        let mac = library_dirs("macos");
-        assert!(
-            mac.contains(&std::path::PathBuf::from("/opt/homebrew/lib")),
-            "{mac:?}"
-        );
-    }
-
-    #[test]
-    fn a_linux_dir_holding_only_versioned_sonames_yields_the_highest_version() {
-        let dir = tempfile::tempdir().unwrap();
-        for name in [
-            "libonnxruntime.so.1.9.0",
-            "libonnxruntime.so.1.16.3",
-            "libonnxruntime.so.1.16.3.bak",
-            "libonnxruntime_providers_shared.so",
-        ] {
-            std::fs::write(dir.path().join(name), b"x").unwrap();
-        }
-        let dirs = vec![dir.path().to_path_buf()];
-        assert_eq!(
-            find_library("linux", &dirs, "onnxruntime"),
-            Some(dir.path().join("libonnxruntime.so.1.16.3"))
-        );
-        assert_eq!(find_library("macos", &dirs, "onnxruntime"), None);
-    }
-
-    #[test]
-    fn an_unversioned_library_wins_over_its_versioned_sonames() {
-        let dir = tempfile::tempdir().unwrap();
-        for name in ["libonnxruntime.so", "libonnxruntime.so.7"] {
-            std::fs::write(dir.path().join(name), b"x").unwrap();
-        }
-        let dirs = vec![dir.path().to_path_buf()];
-        assert_eq!(
-            find_library("linux", &dirs, "onnxruntime"),
-            Some(dir.path().join("libonnxruntime.so"))
-        );
-        std::fs::write(dir.path().join("libonnxruntime.dylib"), b"x").unwrap();
-        assert_eq!(
-            find_library("macos", &dirs, "onnxruntime"),
-            Some(dir.path().join("libonnxruntime.dylib"))
-        );
-    }
-
     fn with_engine(ocr_engine: crate::config::OcrEngineChoice) -> PdfConfig {
         PdfConfig {
             ocr_engine,
@@ -1118,20 +962,6 @@ mod tests {
             ..with_engine(Http)
         };
         assert!(describe_ocr_on("auto", &wrong, &[], "linux").contains("ocr_url is not set"));
-    }
-
-    #[test]
-    fn probe_prefers_an_explicit_path_over_the_usual_prefixes() {
-        let dir = tempfile::tempdir().unwrap();
-        let explicit = dir.path().join("libonnxruntime.dylib");
-        std::fs::write(&explicit, b"x").unwrap();
-
-        assert_eq!(
-            probe(Some(&explicit), "onnxruntime"),
-            Some(explicit.clone())
-        );
-        // A name that exists in no prefix must not be invented.
-        assert_eq!(probe(None, "not-a-real-library"), None);
     }
 
     #[test]
