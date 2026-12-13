@@ -1,5 +1,5 @@
 use super::agents::{
-    self, codex, files, json_config, AgentEnv, ConnectOptions, LEGACY_SERVER_NAME,
+    self, codex, files, json_config, AgentEnv, AgentId, ConnectOptions, LEGACY_SERVER_NAME,
 };
 use super::claude::ClaudeCli;
 use super::Paths;
@@ -464,9 +464,10 @@ fn remove_legacy_links(paths: &Paths, r: &mut MigrationReport) {
     }
 }
 
-struct LegacyAgent {
+struct LegacyRemoval {
     instructions: bool,
     files: Vec<PathBuf>,
+    note: Option<&'static str>,
 }
 
 fn reconnect_legacy_agents(env: &AgentEnv, r: &mut MigrationReport) {
@@ -474,12 +475,12 @@ fn reconnect_legacy_agents(env: &AgentEnv, r: &mut MigrationReport) {
         if agent.blocked(env).is_some() {
             continue;
         }
-        let found = match remove_legacy_entries(agent.id(), env) {
+        let found = match remove_legacy(agent.metadata().id, env) {
             Ok(found) => found,
             Err(e) => {
                 r.warnings.push(format!(
                     "{}: could not remove the old br8n entries: {e:#}",
-                    agent.id()
+                    agent.metadata().id.as_str()
                 ));
                 continue;
             }
@@ -490,16 +491,14 @@ fn reconnect_legacy_agents(env: &AgentEnv, r: &mut MigrationReport) {
         let opts = ConnectOptions {
             instructions: found.instructions,
         };
-        if agent.id() == "claude-desktop" {
-            r.warnings.push(format!(
-                "claude-desktop: {}",
-                agents::claude_desktop::CHAT_INSTRUCTIONS_NOTE
-            ));
+        if let Some(note) = found.note {
+            r.warnings
+                .push(format!("{}: {note}", agent.metadata().id.as_str()));
         }
         match agents::connect(agent.as_ref(), env, &opts) {
             Ok(change) => r.lines.push(format!(
                 "agent:    {} moved from br8n to rhebok ({})",
-                agent.id(),
+                agent.metadata().id.as_str(),
                 found
                     .files
                     .iter()
@@ -512,23 +511,29 @@ fn reconnect_legacy_agents(env: &AgentEnv, r: &mut MigrationReport) {
             )),
             Err(e) => r.warnings.push(format!(
                 "{}: the old br8n entry was removed, but connecting rhebok failed: {e:#}; run `rhebok connect {}`",
-                agent.id(),
-                agent.id()
+                agent.metadata().id.as_str(),
+                agent.metadata().id.as_str()
             )),
         }
     }
 }
 
-fn remove_legacy_entries(id: &str, env: &AgentEnv) -> Result<Option<LegacyAgent>> {
-    match id {
-        "codex" => remove_legacy_codex(env),
-        "cursor" => remove_legacy_json(&agents::cursor::Cursor::config_file(env)),
-        "gemini" => remove_legacy_json(&agents::gemini::Gemini::config_file(env)),
-        "claude-desktop" => {
-            remove_legacy_json(&agents::claude_desktop::ClaudeDesktop::config_file(env))
+fn remove_legacy(id: AgentId, env: &AgentEnv) -> Result<Option<LegacyRemoval>> {
+    let mut found = match id {
+        AgentId::Codex => remove_legacy_codex(env)?,
+        AgentId::Cursor => remove_legacy_json(&agents::cursor::Cursor::config_file(env))?,
+        AgentId::Gemini => remove_legacy_json(&agents::gemini::Gemini::config_file(env))?,
+        AgentId::ClaudeDesktop => {
+            remove_legacy_json(&agents::claude_desktop::ClaudeDesktop::config_file(env))?
         }
-        _ => Ok(None),
+        AgentId::ClaudeCode | AgentId::Hermes => None,
+    };
+    if id == AgentId::ClaudeDesktop {
+        if let Some(found) = found.as_mut() {
+            found.note = Some(agents::claude_desktop::CHAT_INSTRUCTIONS_NOTE);
+        }
     }
+    Ok(found)
 }
 
 pub fn adopt_legacy_backup(file: &Path) {
@@ -541,7 +546,7 @@ pub fn adopt_legacy_backup(file: &Path) {
     }
 }
 
-fn remove_legacy_json(file: &Path) -> Result<Option<LegacyAgent>> {
+fn remove_legacy_json(file: &Path) -> Result<Option<LegacyRemoval>> {
     if !file.is_file() {
         return Ok(None);
     }
@@ -552,13 +557,14 @@ fn remove_legacy_json(file: &Path) -> Result<Option<LegacyAgent>> {
     adopt_legacy_backup(file);
     let mut change = agents::Change::default();
     json_config::save(file, &loaded, &mut change)?;
-    Ok(Some(LegacyAgent {
+    Ok(Some(LegacyRemoval {
         instructions: false,
         files: change.files,
+        note: None,
     }))
 }
 
-fn remove_legacy_codex(env: &AgentEnv) -> Result<Option<LegacyAgent>> {
+fn remove_legacy_codex(env: &AgentEnv) -> Result<Option<LegacyRemoval>> {
     for file in [
         codex::Codex::config_file(env),
         codex::Codex::hooks_file(env),
@@ -584,9 +590,10 @@ fn remove_legacy_codex(env: &AgentEnv) -> Result<Option<LegacyAgent>> {
             instructions = true;
         }
     }
-    Ok((!written.is_empty()).then_some(LegacyAgent {
+    Ok((!written.is_empty()).then_some(LegacyRemoval {
         instructions,
         files: written,
+        note: None,
     }))
 }
 

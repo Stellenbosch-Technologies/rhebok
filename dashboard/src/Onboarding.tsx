@@ -168,7 +168,7 @@ function Connect({ onNext }: { onNext: () => void }) {
       {detected.length === 0 && <p className="text-sm">No coding agent was found on this machine. The Integrations tab has a snippet for any MCP client.</p>}
       <div className="grid grid-cols-2 gap-4 items-start">
         {detected.map((a) => (
-          <AgentCard key={a.id} agent={a} actions={actions} highlight={a.id === "claude-code" ? "recommended" : undefined} />
+          <AgentCard key={a.id} agent={a} actions={actions} highlight={a.recommended ? "recommended" : undefined} />
         ))}
       </div>
       <div>

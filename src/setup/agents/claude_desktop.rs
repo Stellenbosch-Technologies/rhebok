@@ -1,7 +1,7 @@
 use super::json_config::{self, McpJsonAgent};
 use super::{
-    Agent, AgentEnv, AgentError, Capabilities, Change, ConnectOptions, Detected, Status,
-    LEGACY_SERVER_NAME, SERVER_NAME,
+    Agent, AgentEnv, AgentError, AgentId, AgentMetadata, Capabilities, Change, ConnectOptions,
+    Detected, Status, LEGACY_SERVER_NAME, SERVER_NAME,
 };
 use anyhow::Result;
 use std::path::{Path, PathBuf};
@@ -99,12 +99,23 @@ impl ClaudeDesktop {
 }
 
 impl Agent for ClaudeDesktop {
-    fn id(&self) -> &'static str {
-        "claude-desktop"
-    }
-
-    fn display_name(&self) -> &'static str {
-        "Claude Desktop"
+    fn metadata(&self) -> &'static AgentMetadata {
+        static META: AgentMetadata = AgentMetadata {
+            id: AgentId::ClaudeDesktop,
+            name: "Claude Desktop",
+            capabilities: Capabilities {
+                mcp: true,
+                prompt_hook: false,
+                session_hook: false,
+                transcripts: false,
+                instructions: false,
+            },
+            gives: "rhebok's MCP tools in chat",
+            homepage: "https://claude.ai/download",
+            recommended: false,
+            managed_by_install: false,
+        };
+        &META
     }
 
     fn detect(&self, env: &AgentEnv) -> Detected {
@@ -148,13 +159,6 @@ impl Agent for ClaudeDesktop {
             .into());
         }
         Self::file_agent(&Self::config_file(env)).disconnect()
-    }
-
-    fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            mcp: true,
-            ..Capabilities::default()
-        }
     }
 
     fn snippet(&self, env: &AgentEnv) -> Option<String> {

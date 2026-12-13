@@ -1,10 +1,11 @@
+use clap::ValueEnum;
 use rhebok::dashboard::core::agents::{self as core_agents, AgentChanged, AgentRequest};
 use rhebok::dashboard::core::{AgentRefusal, DashboardError};
 use rhebok::hook::PromptAgent;
 use rhebok::setup::agents::files::{backup_path, Unparseable};
 use rhebok::setup::agents::{
     self, api, claude_desktop, claude_desktop::ClaudeDesktop, codex, codex::Codex, cursor::Cursor,
-    gemini::Gemini, hermes::Hermes, Agent, AgentEnv, AgentError, ConnectOptions, Status,
+    gemini::Gemini, hermes::Hermes, Agent, AgentEnv, AgentError, AgentId, ConnectOptions, Status,
 };
 use rhebok::setup::Paths;
 use std::path::{Path, PathBuf};
@@ -437,6 +438,9 @@ fn instructions_are_refused_for_an_agent_that_has_no_instructions_file() {
         err.downcast_ref::<AgentError>(),
         Some(AgentError::BadOption(_))
     ));
+    let message = format!("{err:#}");
+    assert!(message.contains("takes no instructions file"), "{message}");
+    assert!(message.contains("codex"), "{message}");
     assert!(!Cursor::config_file(&fx.env).exists());
 }
 
@@ -463,6 +467,9 @@ fn the_api_lists_every_agent_and_round_trips_a_connect() {
     );
     for a in v["agents"].as_array().unwrap() {
         assert!(a["name"].is_string());
+        assert!(a["gives"].is_string());
+        assert!(a["homepage"].is_string());
+        assert!(a["recommended"].is_boolean());
         assert!(a["detected"]["installed"].is_boolean());
         assert!(a["status"]["state"].is_string());
         assert!(a["capabilities"]["mcp"].as_bool().unwrap());
@@ -1690,4 +1697,24 @@ fn connecting_hermes_without_the_binary_is_an_error() {
         "{err:#}"
     );
     assert!(format!("{err}").contains("hermes"), "{err:#}");
+}
+
+#[test]
+fn every_agent_metadata_names_its_own_id() {
+    for id in AgentId::value_variants() {
+        let agent = agents::find(*id);
+        assert_eq!(agent.metadata().id, *id, "{id:?}");
+    }
+}
+
+#[test]
+fn every_agent_id_is_listed_and_parsed_under_one_name() {
+    for id in AgentId::value_variants() {
+        assert_eq!(AgentId::parse(id.as_str()), Some(*id), "{id:?}");
+        assert_eq!(
+            AgentId::from_str(id.as_str(), false),
+            Ok(*id),
+            "the command line spells {id:?} differently from `as_str`"
+        );
+    }
 }

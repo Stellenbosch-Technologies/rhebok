@@ -1,5 +1,7 @@
 use super::json_config::McpJsonAgent;
-use super::{Agent, AgentEnv, Capabilities, Change, ConnectOptions, Detected, Status};
+use super::{
+    Agent, AgentEnv, AgentId, AgentMetadata, Capabilities, Change, ConnectOptions, Detected, Status,
+};
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 
@@ -22,12 +24,23 @@ impl Cursor {
 }
 
 impl Agent for Cursor {
-    fn id(&self) -> &'static str {
-        "cursor"
-    }
-
-    fn display_name(&self) -> &'static str {
-        "Cursor"
+    fn metadata(&self) -> &'static AgentMetadata {
+        static META: AgentMetadata = AgentMetadata {
+            id: AgentId::Cursor,
+            name: "Cursor",
+            capabilities: Capabilities {
+                mcp: true,
+                prompt_hook: false,
+                session_hook: false,
+                transcripts: false,
+                instructions: false,
+            },
+            gives: "rhebok's MCP tools in the editor's agent",
+            homepage: "https://cursor.com",
+            recommended: false,
+            managed_by_install: false,
+        };
+        &META
     }
 
     fn detect(&self, env: &AgentEnv) -> Detected {
@@ -49,13 +62,6 @@ impl Agent for Cursor {
 
     fn disconnect(&self, env: &AgentEnv) -> Result<Change> {
         Self::file_agent(&Self::config_file(env)).disconnect()
-    }
-
-    fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            mcp: true,
-            ..Capabilities::default()
-        }
     }
 
     fn snippet(&self, env: &AgentEnv) -> Option<String> {

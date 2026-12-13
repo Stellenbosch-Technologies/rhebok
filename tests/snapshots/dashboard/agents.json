@@ -14,8 +14,11 @@
           "installed": false,
           "version": null
         },
+        "gives": "the rhebok plugin: MCP tools, context on every prompt and at session start, and its sessions indexed",
+        "homepage": "https://claude.com/claude-code",
         "id": "claude-code",
         "name": "Claude Code",
+        "recommended": true,
         "snippet": "claude plugin marketplace add \"<root>/home/rhebok/plugin\"\nclaude plugin install rhebok@rhebok\n",
         "status": {
           "state": "not_connected"
@@ -34,9 +37,12 @@
           "installed": false,
           "version": null
         },
+        "gives": "MCP tools, context on every prompt, and its sessions indexed",
+        "homepage": "https://github.com/openai/codex",
         "id": "codex",
         "instructions": false,
         "name": "OpenAI Codex CLI",
+        "recommended": false,
         "snippet": "[mcp_servers.rhebok]\ncommand = \"<root>/home/rhebok/bin/rhebok\"\nargs = [\"mcp\"]\n",
         "status": {
           "state": "not_connected"
@@ -55,8 +61,11 @@
           "installed": false,
           "version": null
         },
+        "gives": "rhebok's MCP tools in chat",
+        "homepage": "https://claude.ai/download",
         "id": "claude-desktop",
         "name": "Claude Desktop",
+        "recommended": false,
         "snippet": "{\n  \"mcpServers\": {\n    \"rhebok\": {\n      \"command\": \"<root>/home/rhebok/bin/rhebok\",\n      \"args\": [\n        \"mcp\"\n      ]\n    }\n  }\n}\n",
         "status": {
           "state": "not_connected"
@@ -75,8 +84,11 @@
           "installed": false,
           "version": null
         },
+        "gives": "rhebok's MCP tools in the editor's agent",
+        "homepage": "https://cursor.com",
         "id": "cursor",
         "name": "Cursor",
+        "recommended": false,
         "snippet": "{\n  \"mcpServers\": {\n    \"rhebok\": {\n      \"command\": \"<root>/home/rhebok/bin/rhebok\",\n      \"args\": [\n        \"mcp\"\n      ]\n    }\n  }\n}\n",
         "status": {
           "state": "not_connected"
@@ -95,8 +107,11 @@
           "installed": false,
           "version": null
         },
+        "gives": "MCP tools and context on every prompt",
+        "homepage": "https://github.com/google-gemini/gemini-cli",
         "id": "gemini",
         "name": "Gemini CLI",
+        "recommended": false,
         "snippet": "{\n  \"mcpServers\": {\n    \"rhebok\": {\n      \"command\": \"<root>/home/rhebok/bin/rhebok\",\n      \"args\": [\n        \"mcp\"\n      ]\n    }\n  }\n}\n",
         "status": {
           "state": "not_connected"
@@ -115,8 +130,11 @@
           "installed": false,
           "version": null
         },
+        "gives": "the rhebok plugin: MCP tools, context on every prompt and at session start",
+        "homepage": "https://hermesagent.com/docs",
         "id": "hermes",
         "name": "Hermes Agent",
+        "recommended": false,
         "snippet": "hermes mcp add rhebok -- <root>/home/rhebok/bin/rhebok mcp\nhermes plugins enable rhebok\n\nThen restart Hermes.",
         "status": {
           "state": "not_connected"

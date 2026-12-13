@@ -25,6 +25,9 @@ export const tests = {
     for (const a of json.agents) {
       assert(typeof a.status.state === "string", `${a.id} has no status`);
       assert(a.capabilities.mcp === true, `${a.id} lacks mcp`);
+      assert(typeof a.gives === "string" && a.gives.length > 0, `${a.id} has no gives`);
+      assert(typeof a.homepage === "string" && a.homepage.length > 0, `${a.id} has no homepage`);
+      assert(typeof a.recommended === "boolean", `${a.id} has no recommended`);
     }
     assert(json.snippets.mcp_json.includes('"mcpServers"'), "no JSON snippet");
     assert(json.snippets.codex_toml.includes("[mcp_servers.rhebok]"), "no TOML snippet");

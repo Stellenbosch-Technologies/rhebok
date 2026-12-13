@@ -71,6 +71,9 @@ fn agent(id: &str, name: &str, installed: bool) -> Value {
             "version": if installed { json!("1.0.0") } else { Value::Null },
             "config_path": format!("/home/u/.{id}/config.json"),
         },
+        "gives": format!("{name}'s share of rhebok"),
+        "homepage": format!("https://example.com/{id}"),
+        "recommended": id == "claude-code",
         "status": { "state": "not_connected" },
         "capabilities": {
             "mcp": true,
