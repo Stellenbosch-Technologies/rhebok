@@ -1334,6 +1334,7 @@ pub fn run(
     })?;
     let mut golden: Golden = parse_golden(&golden_text)
         .with_context(|| format!("could not parse `{}` as TOML", golden_file.display()))?;
+    crate::embed::ready_for_cli(cfg)?;
     let golden_queries: Vec<String> = golden.case.iter().map(|c| c.query.clone()).collect();
     let projects = crate::project::all_projects(cfg);
     let unmeasured: Vec<&String> = projects

@@ -164,12 +164,27 @@ fn run_load(cfg: &Config) {
 pub(crate) const REMOTE_LOAD_WINDOW: Duration = Duration::from_secs(120);
 
 pub(crate) fn spawn_remote_load(log: &std::path::Path) -> std::io::Result<Option<u32>> {
-    let marker = log.with_extension("rload");
+    spawn_detached(log, "rload", &["hook", "load"], REMOTE_LOAD_WINDOW)
+}
+
+pub(crate) const EMBED_START_WINDOW: Duration = Duration::from_secs(30);
+
+pub(crate) fn spawn_embed_server(log: &std::path::Path) -> std::io::Result<Option<u32>> {
+    spawn_detached(log, "eload", &["embed-serve"], EMBED_START_WINDOW)
+}
+
+pub(crate) fn spawn_detached(
+    log: &std::path::Path,
+    marker_ext: &str,
+    args: &[&str],
+    window: Duration,
+) -> std::io::Result<Option<u32>> {
+    let marker = log.with_extension(marker_ext);
     let in_flight = std::fs::metadata(&marker)
         .and_then(|m| m.modified())
         .ok()
         .and_then(|t| t.elapsed().ok())
-        .is_some_and(|age| age < REMOTE_LOAD_WINDOW);
+        .is_some_and(|age| age < window);
     if in_flight {
         return Ok(None);
     }
@@ -180,12 +195,14 @@ pub(crate) fn spawn_remote_load(log: &std::path::Path) -> std::io::Result<Option
             .unwrap_or_else(|_| std::process::Stdio::null())
     };
     let exe = std::env::current_exe()?;
-    let child = std::process::Command::new(exe)
-        .args(["hook", "load"])
+    let mut command = std::process::Command::new(exe);
+    command
+        .args(args)
         .stdin(std::process::Stdio::null())
         .stdout(sink())
-        .stderr(sink())
-        .spawn()?;
+        .stderr(sink());
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let child = command.spawn()?;
     Ok(Some(child.id()))
 }
 
@@ -441,6 +458,32 @@ fn log_line(log: &std::path::Path, line: &str) {
     }
 }
 
+fn start_local_embed_process(cfg: &Config, log: &std::path::Path) -> String {
+    if let Err(e) = crate::embed::for_config(&cfg.embed) {
+        return format!("rhebok: SessionStart cannot embed — {e:#}");
+    }
+    if std::os::unix::net::UnixStream::connect(crate::local::socket::socket_path()).is_ok() {
+        return "rhebok: SessionStart found the local embed process already running".to_string();
+    }
+    match crate::embed::local::start_server(log) {
+        Ok(Some(pid)) => format!(
+            "rhebok: SessionStart starting the local embed process in the background — pid {pid}"
+        ),
+        Ok(None) => format!(
+            "rhebok: SessionStart skipped starting the local embed process — one started in the \
+             last {}s is still loading",
+            EMBED_START_WINDOW.as_secs()
+        ),
+        Err(e) if crate::embed::local::files_missing(&e) => {
+            crate::embed::local::MODEL_FILES_MISSING_NOTE.to_string()
+        }
+        Err(e) => match crate::embed::local::failed_to_load(&e) {
+            Some(reason) => crate::embed::local::load_failed_note(&reason),
+            None => format!("rhebok: SessionStart could not start the local embed process — {e:#}"),
+        },
+    }
+}
+
 fn run_session_start(cfg: &Config) {
     let paths = crate::setup::Paths::from_env();
     let log_path = paths.db.with_extension("log");
@@ -469,7 +512,9 @@ fn run_session_start(cfg: &Config) {
     // Spike 2 measured, and nothing can exceed 4s. Joining against the old 120s
     // client would have traded a crash for a two-minute stall in session
     // startup, which `SessionStart` treats as the worse failure of the two.
-    if cfg.embed.remote.is_some() {
+    if cfg.embed.backend == crate::config::EmbedBackend::Local {
+        log_line(&log_path, &start_local_embed_process(cfg, &log_path));
+    } else if cfg.embed.remote.is_some() {
         match spawn_remote_load(&log_path) {
             Ok(Some(pid)) => log_line(
                 &log_path,
@@ -629,4 +674,79 @@ fn session_update_check(
     }
     let updating = Status::running(&paths.update_status).is_some();
     update_notice(cached.as_ref(), updating, env!("CARGO_PKG_VERSION"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reap(pid: u32) {
+        let mut status = 0;
+        unsafe { libc::waitpid(pid as libc::pid_t, &mut status, 0) };
+    }
+
+    #[test]
+    fn a_fresh_start_marker_suppresses_a_second_spawn() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("db.log");
+        let first = spawn_detached(&log, "eload", &["--list"], EMBED_START_WINDOW).unwrap();
+        let pid = first.expect("the first start spawns");
+        reap(pid);
+        assert!(dir.path().join("db.eload").exists());
+        let second = spawn_detached(&log, "eload", &["--list"], EMBED_START_WINDOW).unwrap();
+        assert_eq!(second, None);
+    }
+
+    #[test]
+    #[ignore]
+    fn a_child_that_holds_still_for_a_process_group_check() {
+        std::thread::sleep(Duration::from_secs(30));
+    }
+
+    #[test]
+    fn a_detached_child_runs_in_its_own_process_group() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("db.log");
+        let args = [
+            "--exact",
+            "hook::tests::a_child_that_holds_still_for_a_process_group_check",
+            "--ignored",
+        ];
+        let pid = spawn_detached(&log, "eload", &args, EMBED_START_WINDOW)
+            .unwrap()
+            .expect("the first start spawns");
+        let group = unsafe { libc::getpgid(pid as libc::pid_t) };
+        unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+        reap(pid);
+        assert_eq!(group, pid as libc::pid_t);
+    }
+
+    #[test]
+    fn the_embed_server_starts_behind_its_own_marker() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("db.log");
+        let pid = spawn_embed_server(&log)
+            .unwrap()
+            .expect("the first start spawns");
+        reap(pid);
+        assert!(dir.path().join("db.eload").exists());
+        assert_eq!(spawn_embed_server(&log).unwrap(), None);
+    }
+
+    #[test]
+    fn a_stale_start_marker_allows_a_spawn() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("db.log");
+        let marker = dir.path().join("db.eload");
+        std::fs::write(&marker, "1").unwrap();
+        let stale = std::time::SystemTime::now() - Duration::from_secs(31);
+        std::fs::File::options()
+            .write(true)
+            .open(&marker)
+            .unwrap()
+            .set_modified(stale)
+            .unwrap();
+        let spawned = spawn_detached(&log, "eload", &["--list"], EMBED_START_WINDOW).unwrap();
+        reap(spawned.expect("a stale marker does not block a start"));
+    }
 }

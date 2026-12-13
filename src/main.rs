@@ -158,6 +158,8 @@ enum Cmd {
         #[arg(long, value_parser = ["claude-code", "codex", "gemini"], default_value = "claude-code")]
         agent: String,
     },
+    #[command(hide = true)]
+    EmbedServe,
     /// Serve the local web dashboard (graph, search, health)
     Dashboard {
         /// Port to bind (default: OS-assigned)
@@ -895,7 +897,8 @@ fn main() -> Result<()> {
             // is answering "why didn't the hook inject X". Silently returning
             // vector-only results here would hide the answer from the one
             // place a user would look for it.
-            let hits = match build_retriever(&cfg, &profile)
+            let hits = match rhebok::embed::ready_for_cli(&cfg)
+                .and_then(|()| build_retriever(&cfg, &profile))
                 .and_then(|r| r.search_with_report(&q, &profile))
             {
                 Ok((hits, report)) => {
@@ -1431,6 +1434,7 @@ fn main() -> Result<()> {
             }
         }
         Cmd::Mcp => rhebok::mcp::serve(cfg)?,
+        Cmd::EmbedServe => std::process::exit(rhebok::local::serve_cmd::run(&cfg)),
         Cmd::Hook { which, agent } => rhebok::hook::run_for(
             &which,
             rhebok::hook::PromptAgent::parse(&agent)

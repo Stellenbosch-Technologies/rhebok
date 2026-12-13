@@ -1106,6 +1106,7 @@ impl RhebokTools {
         let embedder = match &cache.embedder {
             Some(held) => Arc::clone(held),
             None => {
+                crate::embed::ready_for_cli(&self.config)?;
                 let fresh: Arc<dyn Embedder> =
                     Arc::from(crate::embed::for_config(&self.config.embed)?);
                 cache.embedder = Some(Arc::clone(&fresh));

@@ -1,5 +1,6 @@
 pub mod calibrate;
 pub mod choice;
+pub mod local;
 pub mod ollama;
 pub use ollama::OllamaEmbedder;
 pub mod openai;
@@ -89,10 +90,23 @@ pub(crate) fn decode_vectors(
         .collect()
 }
 
+pub fn any_cause(
+    e: &anyhow::Error,
+    matches: impl Fn(&(dyn std::error::Error + 'static)) -> bool,
+) -> bool {
+    e.chain().any(|c| {
+        matches(c)
+            || c.downcast_ref::<crate::retrieve::EmbedUnavailable>()
+                .is_some_and(|inner| inner.0.chain().any(&matches))
+    })
+}
+
 pub fn timed_out(e: &anyhow::Error) -> bool {
-    e.chain()
-        .filter_map(|c| c.downcast_ref::<reqwest::Error>())
-        .any(reqwest::Error::is_timeout)
+    any_cause(e, |c| {
+        c.is::<local::LocalTimedOut>()
+            || c.downcast_ref::<reqwest::Error>()
+                .is_some_and(reqwest::Error::is_timeout)
+    })
 }
 
 pub fn unreachable(e: &anyhow::Error) -> bool {
@@ -192,9 +206,47 @@ fn jittered_backoff(failed_attempt: u32) -> std::time::Duration {
     std::time::Duration::from_millis((ceiling_ms as f64 * fraction) as u64)
 }
 
+pub const CLI_READY_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+pub fn ready_for_cli(cfg: &crate::config::Config) -> Result<()> {
+    if cfg.embed.backend != crate::config::EmbedBackend::Local {
+        return Ok(());
+    }
+    let model_id = for_config(&cfg.embed)?.model_id();
+    if !query_will_embed(cfg, &model_id) {
+        return Ok(());
+    }
+    local::LocalEmbedder::new(&cfg.embed).wait_ready(CLI_READY_LIMIT)
+}
+
+fn query_will_embed(cfg: &crate::config::Config, model_id: &str) -> bool {
+    let db = crate::config::Config::db_path();
+    let main = crate::pack::open_pack_beside(&db, model_id, cfg.embed.dimensions)
+        .ok()
+        .flatten()
+        .map(|pack| pack.has_vectors());
+    let memory = crate::memory::open_pack(cfg, model_id)
+        .ok()
+        .flatten()
+        .map(|pack| pack.has_vectors());
+    crate::retrieve::needs_query_embed(main, memory)
+}
+
 pub fn for_config(cfg: &crate::config::EmbedConfig) -> Result<Box<dyn Embedder>> {
     if let Some(e) = &cfg.remote_error {
         anyhow::bail!("{e}");
+    }
+    if cfg.backend == crate::config::EmbedBackend::Local {
+        if cfg.remote.is_some() {
+            anyhow::bail!("{}", crate::config::check::LOCAL_REMOTE_CONFLICT);
+        }
+        if !cfg!(feature = "local-embed") {
+            anyhow::bail!("{}", crate::config::check::NO_LOCAL_EMBED_BUILD);
+        }
+        if cfg.model != choice::GEMMA.model {
+            anyhow::bail!("{}", crate::config::check::LOCAL_GEMMA_ONLY);
+        }
+        return Ok(Box::new(local::LocalEmbedder::new(cfg)));
     }
     match &cfg.remote {
         Some(r) => Ok(Box::new(OpenAiEmbedder::new(cfg, r))),
