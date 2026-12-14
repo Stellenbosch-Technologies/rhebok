@@ -96,6 +96,10 @@ fn write_stamp(dir: &Path, files: &[FileSpec]) {
     }
 }
 
+pub fn all_present(dir: &Path) -> bool {
+    FILES.iter().all(|file| dir.join(file.local).is_file())
+}
+
 pub fn verify(dir: &Path) -> Result<(), FilesProblem> {
     verify_against(dir, &FILES)
 }

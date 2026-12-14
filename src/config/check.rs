@@ -54,6 +54,7 @@ pub const LOCAL_REMOTE_CONFLICT: &str =
     "\"local\" and RHEBOK_EMBED_URL both choose the embedder; remove one";
 pub const LOCAL_DIMENSIONS_MESSAGE: &str = "EmbeddingGemma-2 has 768 dimensions";
 pub const LOCAL_KEEP_ALIVE: &str = "with backend = \"local\" the embed process must exit when idle; use a duration such as \"30m\"";
+pub const LOCAL_KEEP_ALIVE_ZERO: &str = "with backend = \"local\" a keep_alive of 0 would make the embed process exit after every prompt; use a duration such as \"30m\"";
 pub const NO_LOCAL_EMBED_BUILD: &str = "this build of rhebok has no local embedding";
 
 pub fn entity_switch_conflicts(cfg: &Config) -> Vec<FieldError> {
@@ -553,8 +554,12 @@ impl Ranges<'_> {
         if embed.dimensions > LOCAL_DIMENSIONS {
             self.fail("embed.dimensions", LOCAL_DIMENSIONS_MESSAGE.into());
         }
-        if !matches!(embed.keep_alive.as_duration(), Ok(Some(_))) {
-            self.fail("embed.keep_alive", LOCAL_KEEP_ALIVE.into());
+        match embed.keep_alive.as_duration() {
+            Ok(Some(limit)) if limit.is_zero() => {
+                self.fail("embed.keep_alive", LOCAL_KEEP_ALIVE_ZERO.into());
+            }
+            Ok(Some(_)) => {}
+            _ => self.fail("embed.keep_alive", LOCAL_KEEP_ALIVE.into()),
         }
     }
 
@@ -777,6 +782,28 @@ mod tests {
                 "{errors:?}"
             );
         }
+    }
+
+    #[test]
+    fn local_backend_refuses_a_keep_alive_of_zero() {
+        for zero in [KeepAlive::from("0"), KeepAlive::Seconds(0)] {
+            let mut cfg = local_config();
+            cfg.embed.keep_alive = zero;
+            let errors = embed_errors(&cfg, "macos");
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.path == "embed.keep_alive" && e.message == LOCAL_KEEP_ALIVE_ZERO),
+                "{errors:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ollama_backend_accepts_a_keep_alive_of_zero() {
+        let mut cfg = Config::default();
+        cfg.embed.keep_alive = KeepAlive::from("0");
+        assert_eq!(backend_errors(&cfg, "macos"), Vec::new());
     }
 
     #[test]

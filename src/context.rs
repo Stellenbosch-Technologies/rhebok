@@ -1,4 +1,4 @@
-use crate::config::{Config, Profile, Surface};
+use crate::config::{Config, EmbedBackend, Profile, Surface};
 use crate::hook::{spawn_remote_load, REMOTE_LOAD_WINDOW};
 use crate::retrieve::Retriever;
 use crate::store::Hit;
@@ -283,6 +283,38 @@ fn gather(
         // exits 0 and never blocks the prompt; stderr is the only channel
         // left to say this happened, since stdout carries the hook's JSON
         // contract.
+        Err(e) if crate::embed::local::files_missing(&e) => {
+            notes.push(crate::embed::local::MODEL_FILES_MISSING_NOTE.to_string());
+            return Context {
+                notes,
+                ..Context::default()
+            };
+        }
+        Err(e) if crate::embed::local::failed_to_load(&e).is_some() => {
+            let reason = crate::embed::local::failed_to_load(&e).unwrap_or_default();
+            notes.push(crate::embed::local::load_failed_note(&reason));
+            return Context {
+                notes,
+                ..Context::default()
+            };
+        }
+        Err(e) if crate::embed::local::starting(&e) => {
+            notes.push(crate::embed::local::LOADING_NOTE.to_string());
+            return Context {
+                notes,
+                ..Context::default()
+            };
+        }
+        Err(e) if cfg.embed.backend == EmbedBackend::Local && crate::embed::timed_out(&e) => {
+            notes.push(format!(
+                "rhebok: retrieval unavailable — the local embed process did not answer in time; \
+                 see db.log ({e:#})"
+            ));
+            return Context {
+                notes,
+                ..Context::default()
+            };
+        }
         Err(e) if cfg.embed.remote.is_some() && crate::embed::timed_out(&e) => {
             let log = Config::db_path().with_extension("log");
             notes.push(match spawn_remote_load(&log) {

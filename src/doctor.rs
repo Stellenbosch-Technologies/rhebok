@@ -221,6 +221,9 @@ pub fn run(cfg: &Config) -> Result<bool> {
         },
     }
 
+    if let Err(e) = crate::embed::ready_for_cli(cfg) {
+        all &= line(false, "local embed", &format!("{e:#}"));
+    }
     let embedder = crate::embed::for_config(&cfg.embed)?;
     let started = std::time::Instant::now();
     match embedder.embed_documents(&["dimension probe".to_string()]) {

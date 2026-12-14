@@ -54,7 +54,10 @@ mod loaders_transcript;
 mod loaders_web;
 mod local_files;
 #[cfg(feature = "local-embed")]
+mod local_hook;
+#[cfg(feature = "local-embed")]
 mod local_model;
+mod local_serve;
 mod mcp;
 mod mcp_bundle;
 mod memory;

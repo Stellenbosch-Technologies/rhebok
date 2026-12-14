@@ -1,0 +1,862 @@
+use crate::config::{Config, EmbedConfig};
+use crate::embed::Embedder;
+use crate::local::protocol::{Kind, Request, Response, PROTOCOL_VERSION};
+use anyhow::{bail, Context, Result};
+use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+pub const LOADING_NOTE: &str =
+    "rhebok: local embedding model is loading \u{2014} this prompt got no context";
+pub const LOAD_FAILED_PREFIX: &str = "rhebok: the local embedding model failed to load \u{2014} ";
+pub const MODEL_FILES_MISSING_NOTE: &str = "rhebok: local embedding model files are missing \u{2014} run rhebok install --embed-backend local";
+
+const QUERY_LIMIT: Duration = Duration::from_secs(4);
+const DOCUMENT_LIMIT: Duration = Duration::from_secs(120);
+const READY_POLL: Duration = Duration::from_millis(100);
+const EXIT_LIMIT: Duration = Duration::from_millis(250);
+const MAX_REPLY_BYTES: u64 = 64 * 1024 * 1024;
+
+type Spawner = Box<dyn Fn() -> Result<Option<u32>> + Send + Sync>;
+
+#[derive(Debug)]
+pub struct EmbedServerStarting {
+    pub pid: Option<u32>,
+}
+
+impl std::fmt::Display for EmbedServerStarting {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.pid {
+            Some(pid) => write!(
+                f,
+                "the local embed process was not running; started it as pid {pid}, and it answers once its model has loaded"
+            ),
+            None => f.write_str(
+                "the local embed process is starting; it answers once its model has loaded",
+            ),
+        }
+    }
+}
+
+impl std::error::Error for EmbedServerStarting {}
+
+#[derive(Debug)]
+pub struct LocalTimedOut {
+    pub limit: Duration,
+}
+
+impl std::fmt::Display for LocalTimedOut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the local embed process did not answer within {:.1}s",
+            self.limit.as_secs_f64()
+        )
+    }
+}
+
+impl std::error::Error for LocalTimedOut {}
+
+#[derive(Debug)]
+pub struct ModelFilesMissing;
+
+impl std::fmt::Display for ModelFilesMissing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(
+            "the local embedding model files are missing \u{2014} run rhebok install --embed-backend local",
+        )
+    }
+}
+
+impl std::error::Error for ModelFilesMissing {}
+
+#[derive(Debug)]
+pub struct EmbedServerFailed {
+    pub reason: String,
+}
+
+impl std::fmt::Display for EmbedServerFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the local embed process failed to load its model: {}",
+            self.reason
+        )
+    }
+}
+
+impl std::error::Error for EmbedServerFailed {}
+
+pub fn load_failed_note(reason: &str) -> String {
+    format!("{LOAD_FAILED_PREFIX}{reason}; see db.log")
+}
+
+pub fn failed_to_load(e: &anyhow::Error) -> Option<String> {
+    let in_chain = |chain: anyhow::Chain| {
+        chain
+            .filter_map(|cause| cause.downcast_ref::<EmbedServerFailed>())
+            .map(|failed| failed.reason.clone())
+            .next()
+    };
+    in_chain(e.chain()).or_else(|| {
+        e.chain()
+            .filter_map(|cause| cause.downcast_ref::<crate::retrieve::EmbedUnavailable>())
+            .find_map(|wrapped| in_chain(wrapped.0.chain()))
+    })
+}
+
+pub fn starting(e: &anyhow::Error) -> bool {
+    crate::embed::any_cause(e, |cause| cause.is::<EmbedServerStarting>())
+}
+
+pub fn files_missing(e: &anyhow::Error) -> bool {
+    crate::embed::any_cause(e, |cause| cause.is::<ModelFilesMissing>())
+}
+
+pub(crate) fn start_server(log: &Path) -> Result<Option<u32>> {
+    if !crate::local::files::all_present(&crate::local::files::model_dir()) {
+        return Err(ModelFilesMissing.into());
+    }
+    match crate::hook::spawn_embed_server(log)? {
+        Some(pid) => Ok(Some(pid)),
+        None => match failure_of_the_current_start(log) {
+            Some(reason) => Err(EmbedServerFailed { reason }.into()),
+            None => Ok(None),
+        },
+    }
+}
+
+fn failure_of_the_current_start(log: &Path) -> Option<String> {
+    let failure = crate::local::socket::load_failure_path();
+    let failed_at = std::fs::metadata(&failure).ok()?.modified().ok()?;
+    let started_at = std::fs::metadata(log.with_extension("eload"))
+        .ok()?
+        .modified()
+        .ok()?;
+    let fresh = failed_at
+        .elapsed()
+        .is_ok_and(|age| age < crate::hook::EMBED_START_WINDOW);
+    if !fresh || failed_at < started_at {
+        return None;
+    }
+    let reason = std::fs::read_to_string(&failure).ok()?;
+    Some(reason.trim().to_string())
+}
+
+enum Reach {
+    Answered(Response),
+    NoServer,
+}
+
+struct Deadline<'a> {
+    stream: &'a UnixStream,
+    until: Instant,
+}
+
+impl Deadline<'_> {
+    fn open(stream: &UnixStream, limit: Duration) -> io::Result<Deadline<'_>> {
+        stream.set_nonblocking(true)?;
+        Ok(Deadline {
+            stream,
+            until: Instant::now() + limit,
+        })
+    }
+
+    fn wait(&self, events: libc::c_short) -> io::Result<()> {
+        loop {
+            let left = self.until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(ErrorKind::TimedOut.into());
+            }
+            let mut fds = libc::pollfd {
+                fd: self.stream.as_raw_fd(),
+                events,
+                revents: 0,
+            };
+            let millis = left.as_millis().clamp(1, i32::MAX as u128) as i32;
+            match unsafe { libc::poll(&mut fds, 1, millis) } {
+                0 => {}
+                ready if ready > 0 => return Ok(()),
+                _ => {
+                    let error = io::Error::last_os_error();
+                    if error.kind() != ErrorKind::Interrupted {
+                        return Err(error);
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Read for Deadline<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        loop {
+            let mut stream = self.stream;
+            match stream.read(buf) {
+                Err(e) if e.kind() == ErrorKind::WouldBlock => self.wait(libc::POLLIN)?,
+                outcome => return outcome,
+            }
+        }
+    }
+}
+
+impl Write for Deadline<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        loop {
+            let mut stream = self.stream;
+            match stream.write(buf) {
+                Err(e) if e.kind() == ErrorKind::WouldBlock => self.wait(libc::POLLOUT)?,
+                outcome => return outcome,
+            }
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn request_line(kind: Kind, texts: &[String]) -> Result<Vec<u8>> {
+    let request = Request {
+        v: PROTOCOL_VERSION,
+        kind,
+        texts: texts.to_vec(),
+    };
+    let mut line = serde_json::to_vec(&request)?;
+    line.push(b'\n');
+    Ok(line)
+}
+
+pub struct LocalEmbedder {
+    model: String,
+    dims: usize,
+    batch: usize,
+    socket: PathBuf,
+    spawn: Spawner,
+}
+
+impl LocalEmbedder {
+    pub fn new(cfg: &EmbedConfig) -> LocalEmbedder {
+        let log = Config::db_path().with_extension("log");
+        let spawn = Box::new(move || start_server(&log));
+        LocalEmbedder::with_parts(cfg, crate::local::socket::socket_path(), spawn)
+    }
+
+    pub fn with_parts(cfg: &EmbedConfig, socket: PathBuf, spawn: Spawner) -> LocalEmbedder {
+        LocalEmbedder {
+            model: cfg.model.clone(),
+            dims: cfg.dimensions,
+            batch: cfg.batch.max(1),
+            socket,
+            spawn,
+        }
+    }
+
+    pub fn wait_ready(&self, limit: Duration) -> Result<()> {
+        let begun = Instant::now();
+        let mut started = false;
+        loop {
+            let left = limit.saturating_sub(begun.elapsed());
+            if left.is_zero() {
+                bail!(
+                    "the local embed process did not answer within {:.1}s",
+                    limit.as_secs_f64()
+                );
+            }
+            match self.exchange(Kind::Stats, &[], left) {
+                Ok(Reach::Answered(response)) => {
+                    return self.checked(response, begun + limit).map(|_| ());
+                }
+                Ok(Reach::NoServer) if !started => {
+                    started = true;
+                    (self.spawn)().with_context(|| self.start_failure())?;
+                }
+                Ok(Reach::NoServer) => {}
+                Err(e) if crate::embed::timed_out(&e) => {}
+                Err(e) => return Err(e),
+            }
+            std::thread::sleep(READY_POLL.min(limit.saturating_sub(begun.elapsed())));
+        }
+    }
+
+    fn embed(&self, kind: Kind, texts: &[String], limit: Duration) -> Result<Vec<Vec<f32>>> {
+        let until = Instant::now() + limit;
+        let response = match self.exchange(kind, texts, limit)? {
+            Reach::Answered(response) => self.checked(response, until)?,
+            Reach::NoServer => return Err(self.start()),
+        };
+        let raw = response
+            .vectors
+            .context("the local embed process answered without vectors")?;
+        crate::embed::decode_vectors(raw, texts.len(), self.dims)
+    }
+
+    fn start(&self) -> anyhow::Error {
+        match (self.spawn)() {
+            Ok(pid) => EmbedServerStarting { pid }.into(),
+            Err(e) => e.context(self.start_failure()),
+        }
+    }
+
+    fn start_failure(&self) -> String {
+        format!(
+            "could not start the local embed process for {}",
+            self.socket.display()
+        )
+    }
+
+    fn checked(&self, response: Response, until: Instant) -> Result<Response> {
+        if response.v > PROTOCOL_VERSION {
+            bail!(
+                "the local embed process speaks protocol {} and this rhebok speaks protocol {PROTOCOL_VERSION}",
+                response.v
+            );
+        }
+        if response.model != self.model {
+            let left = until.saturating_duration_since(Instant::now());
+            if !left.is_zero() {
+                let _ = self.exchange(Kind::Exit, &[], left.min(EXIT_LIMIT));
+            }
+            bail!(
+                "the embed process was serving {}; it has been asked to exit and the next request starts one for {}",
+                response.model,
+                self.model
+            );
+        }
+        if let Some(error) = response.error {
+            bail!("the local embed process failed: {error}");
+        }
+        Ok(response)
+    }
+
+    fn connect(&self) -> Result<Option<UnixStream>> {
+        match UnixStream::connect(&self.socket) {
+            Ok(stream) => Ok(Some(stream)),
+            Err(e) if matches!(e.kind(), ErrorKind::ConnectionRefused | ErrorKind::NotFound) => {
+                Ok(None)
+            }
+            Err(e) => Err(e).with_context(|| {
+                format!(
+                    "could not connect to the local embed process at {}",
+                    self.socket.display()
+                )
+            }),
+        }
+    }
+
+    fn exchange(&self, kind: Kind, texts: &[String], limit: Duration) -> Result<Reach> {
+        let Some(stream) = self.connect()? else {
+            return Ok(Reach::NoServer);
+        };
+        let line = request_line(kind, texts)?;
+        let mut deadline = Deadline::open(&stream, limit).map_err(|e| self.lost(e, limit))?;
+        deadline.write_all(&line).map_err(|e| self.lost(e, limit))?;
+        let mut reply = String::new();
+        BufReader::new(deadline)
+            .take(MAX_REPLY_BYTES)
+            .read_line(&mut reply)
+            .map_err(|e| self.lost(e, limit))?;
+        if reply.is_empty() {
+            bail!(
+                "the local embed process at {} closed the connection without answering",
+                self.socket.display()
+            );
+        }
+        let response = serde_json::from_str(reply.trim_end())
+            .context("the local embed process answered with a line that is not a response")?;
+        Ok(Reach::Answered(response))
+    }
+
+    fn lost(&self, e: io::Error, limit: Duration) -> anyhow::Error {
+        if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) {
+            return LocalTimedOut { limit }.into();
+        }
+        anyhow::Error::new(e).context(format!(
+            "lost the connection to the local embed process at {}",
+            self.socket.display()
+        ))
+    }
+}
+
+impl Embedder for LocalEmbedder {
+    fn embed_documents(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
+        let mut out = Vec::with_capacity(texts.len());
+        for batch in texts.chunks(self.batch) {
+            out.extend(self.embed(Kind::Doc, batch, DOCUMENT_LIMIT)?);
+        }
+        Ok(out)
+    }
+
+    fn embed_query(&self, text: &str) -> Result<Vec<f32>> {
+        let mut vectors = self.embed(Kind::Query, &[text.to_string()], QUERY_LIMIT)?;
+        Ok(vectors.remove(0))
+    }
+
+    fn warm(&self) -> Result<()> {
+        let Some(stream) = self.connect()? else {
+            (self.spawn)().with_context(|| self.start_failure())?;
+            return Ok(());
+        };
+        let line = request_line(Kind::Stats, &[])?;
+        let _ = Deadline::open(&stream, QUERY_LIMIT).and_then(|mut d| d.write_all(&line));
+        Ok(())
+    }
+
+    fn model_id(&self) -> String {
+        format!(
+            "{}@{}+{}",
+            self.model,
+            self.dims,
+            crate::embed::ollama::PrefixScheme::Gemma.tag()
+        )
+    }
+
+    fn dimensions(&self) -> usize {
+        self.dims
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::EmbedBackend;
+    use crate::local::model::{LocalModel, NATIVE_DIMS};
+    use crate::local::server::{serve, ExitReason, ServeOptions};
+    use std::os::unix::net::UnixListener;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::thread::JoinHandle;
+
+    const GEMMA: &str = crate::embed::choice::GEMMA.model;
+
+    struct FakeModel;
+
+    impl LocalModel for FakeModel {
+        fn embed_one(&mut self, _prefixed: &str) -> anyhow::Result<Vec<f32>> {
+            Ok((0..NATIVE_DIMS).map(|i| 1.0 + i as f32).collect())
+        }
+    }
+
+    fn short_dir() -> tempfile::TempDir {
+        tempfile::Builder::new()
+            .prefix("r")
+            .tempdir_in("/tmp")
+            .unwrap()
+    }
+
+    fn config() -> EmbedConfig {
+        let mut cfg = crate::config::Config::default().embed;
+        cfg.backend = EmbedBackend::Local;
+        cfg.model = GEMMA.to_string();
+        cfg.dimensions = 512;
+        cfg
+    }
+
+    fn serve_at(path: &Path, model_id: &str) -> JoinHandle<anyhow::Result<ExitReason>> {
+        let listener = UnixListener::bind(path).unwrap();
+        let opts = ServeOptions {
+            model_id: model_id.to_string(),
+            idle: Duration::from_secs(30),
+        };
+        std::thread::spawn(move || serve(listener, Box::new(FakeModel), opts))
+    }
+
+    fn stop(path: &Path, handle: JoinHandle<anyhow::Result<ExitReason>>) {
+        let mut stream = UnixStream::connect(path).unwrap();
+        stream
+            .write_all(&request_line(Kind::Exit, &[]).unwrap())
+            .unwrap();
+        let mut reply = String::new();
+        BufReader::new(stream).read_line(&mut reply).unwrap();
+        assert_eq!(handle.join().unwrap().unwrap(), ExitReason::Asked);
+    }
+
+    fn answer_once(path: &Path, reply: &'static str) -> JoinHandle<()> {
+        let listener = UnixListener::bind(path).unwrap();
+        std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut request = String::new();
+            BufReader::new(&stream).read_line(&mut request).unwrap();
+            let mut stream = stream;
+            stream.write_all(reply.as_bytes()).unwrap();
+            stream.write_all(b"\n").unwrap();
+        })
+    }
+
+    fn socket_nobody_listens_on(dir: &Path) -> PathBuf {
+        for attempt in 0..20 {
+            let path = dir.join(format!("s{attempt}"));
+            drop(UnixListener::bind(&path).unwrap());
+            let probe = UnixStream::connect(&path);
+            if probe.is_err_and(|e| e.kind() == ErrorKind::ConnectionRefused) {
+                return path;
+            }
+        }
+        panic!("every stale socket was kept listening by a child that inherited it");
+    }
+
+    fn counting_spawner(pid: Option<u32>) -> (Arc<AtomicUsize>, Spawner) {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = calls.clone();
+        let spawn = Box::new(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+            Ok(pid)
+        });
+        (calls, spawn)
+    }
+
+    fn embedder_at(path: PathBuf) -> (Arc<AtomicUsize>, LocalEmbedder) {
+        let (calls, spawn) = counting_spawner(Some(4242));
+        (calls, LocalEmbedder::with_parts(&config(), path, spawn))
+    }
+
+    #[test]
+    fn a_query_comes_back_fitted_to_the_configured_dimensions() {
+        let dir = short_dir();
+        let path = dir.path().join("s");
+        let server = serve_at(&path, GEMMA);
+        let (calls, embedder) = embedder_at(path.clone());
+        let vector = embedder.embed_query("hello").unwrap();
+        assert_eq!(vector.len(), 512);
+        let norm: f32 = vector.iter().map(|x| x * x).sum::<f32>().sqrt();
+        assert!((norm - 1.0).abs() < 1e-5, "{norm}");
+        assert!(
+            vector[0] < vector[511],
+            "the prefix of the native vector is kept"
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        stop(&path, server);
+    }
+
+    #[test]
+    fn documents_are_embedded_in_batches_and_every_one_comes_back() {
+        let dir = short_dir();
+        let path = dir.path().join("s");
+        let server = serve_at(&path, GEMMA);
+        let mut cfg = config();
+        cfg.batch = 2;
+        let (_, spawn) = counting_spawner(None);
+        let embedder = LocalEmbedder::with_parts(&cfg, path.clone(), spawn);
+        let texts: Vec<String> = ["a", "b", "c", "d", "e"]
+            .iter()
+            .map(|t| t.to_string())
+            .collect();
+        let vectors = embedder.embed_documents(&texts).unwrap();
+        assert_eq!(vectors.len(), 5);
+        assert!(vectors.iter().all(|v| v.len() == 512));
+        let Reach::Answered(stats) = embedder.exchange(Kind::Stats, &[], QUERY_LIMIT).unwrap()
+        else {
+            panic!("the server stopped answering");
+        };
+        assert_eq!(stats.stats.unwrap().served, 3);
+        stop(&path, server);
+    }
+
+    #[test]
+    fn refused_connection_starts_a_server() {
+        let dir = short_dir();
+        let path = socket_nobody_listens_on(dir.path());
+        let (calls, embedder) = embedder_at(path);
+        let e = embedder.embed_query("hello").unwrap_err();
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "{e:#}");
+        assert!(starting(&e), "{e:#}");
+        let typed = e.downcast_ref::<EmbedServerStarting>().unwrap();
+        assert_eq!(typed.pid, Some(4242));
+    }
+
+    #[test]
+    fn a_missing_socket_file_starts_a_server() {
+        let dir = short_dir();
+        let (calls, embedder) = embedder_at(dir.path().join("s"));
+        let e = embedder.embed_documents(&["note".to_string()]).unwrap_err();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(starting(&e), "{e:#}");
+    }
+
+    #[test]
+    fn a_failed_spawn_is_a_plain_error() {
+        let dir = short_dir();
+        let spawn = Box::new(|| Err(std::io::Error::other("no binary").into()));
+        let embedder = LocalEmbedder::with_parts(&config(), dir.path().join("s"), spawn);
+        let e = embedder.embed_query("hello").unwrap_err();
+        assert!(!starting(&e));
+        assert!(format!("{e:#}").contains("no binary"), "{e:#}");
+    }
+
+    #[test]
+    fn a_socket_that_cannot_be_opened_is_named_and_starts_nothing() {
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let dir = short_dir();
+        let path = dir.path().join("s");
+        let _listener = UnixListener::bind(&path).unwrap();
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o000))
+            .unwrap();
+        let (calls, embedder) = embedder_at(path.clone());
+        let e = embedder.embed_query("hello").unwrap_err();
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert!(!starting(&e));
+        assert!(format!("{e:#}").contains(path.to_str().unwrap()), "{e:#}");
+    }
+
+    #[test]
+    fn a_silent_server_times_out_within_the_query_budget() {
+        let dir = short_dir();
+        let path = dir.path().join("s");
+        let _listener = UnixListener::bind(&path).unwrap();
+        let (calls, embedder) = embedder_at(path);
+        let begun = Instant::now();
+        let e = embedder.embed_query("hello").unwrap_err();
+        let elapsed = begun.elapsed();
+        assert!(elapsed < Duration::from_millis(4500), "{elapsed:?}");
+        assert!(elapsed >= Duration::from_millis(3900), "{elapsed:?}");
+        assert!(crate::embed::timed_out(&e), "{e:#}");
+        assert!(!starting(&e));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn an_error_that_is_not_a_timeout_is_not_reported_as_one() {
+        assert!(!crate::embed::timed_out(&anyhow::Error::new(
+            EmbedServerStarting { pid: None }
+        )));
+        assert!(crate::embed::timed_out(
+            &anyhow::Error::new(LocalTimedOut {
+                limit: Duration::from_secs(4)
+            })
+            .context("while embedding")
+        ));
+    }
+
+    #[test]
+    fn a_typed_cause_is_found_through_the_retrievers_embed_wrapper() {
+        let wrapped =
+            |inner: anyhow::Error| anyhow::Error::new(crate::retrieve::EmbedUnavailable(inner));
+        assert!(starting(&wrapped(EmbedServerStarting { pid: None }.into())));
+        assert!(files_missing(&wrapped(ModelFilesMissing.into())));
+        assert!(crate::embed::timed_out(&wrapped(
+            LocalTimedOut { limit: QUERY_LIMIT }.into()
+        )));
+        assert!(!starting(&wrapped(ModelFilesMissing.into())));
+        assert!(!files_missing(&wrapped(
+            EmbedServerStarting { pid: None }.into()
+        )));
+    }
+
+    #[test]
+    fn a_server_with_another_model_is_refused_and_asked_to_exit() {
+        let dir = short_dir();
+        let path = dir.path().join("s");
+        let server = serve_at(&path, "other");
+        let (calls, embedder) = embedder_at(path);
+        let e = embedder.embed_query("hello").unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            format!(
+                "the embed process was serving other; it has been asked to exit and the next request starts one for {GEMMA}"
+            )
+        );
+        assert_eq!(server.join().unwrap().unwrap(), ExitReason::Asked);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn a_mismatch_whose_exit_is_never_answered_stays_within_the_query_budget() {
+        let dir = short_dir();
+        let path = dir.path().join("s");
+        let listener = UnixListener::bind(&path).unwrap();
+        std::thread::spawn(move || {
+            let (query, _) = listener.accept().unwrap();
+            let mut request = String::new();
+            BufReader::new(&query).read_line(&mut request).unwrap();
+            std::thread::sleep(Duration::from_millis(3700));
+            let mut query = query;
+            query
+                .write_all(b"{\"v\":1,\"model\":\"other\",\"vectors\":[[1.0]]}\n")
+                .unwrap();
+            let held = listener.accept();
+            std::thread::sleep(Duration::from_secs(10));
+            drop(held);
+        });
+        let (_, embedder) = embedder_at(path);
+        let begun = Instant::now();
+        let e = embedder.embed_query("hello").unwrap_err();
+        let elapsed = begun.elapsed();
+        assert!(e.to_string().contains("serving other"), "{e:#}");
+        assert!(elapsed < Duration::from_millis(4500), "{elapsed:?}");
+    }
+
+    #[test]
+    fn a_document_mismatch_waits_only_briefly_for_an_exit_that_is_never_answered() {
+        let dir = short_dir();
+        let path = dir.path().join("s");
+        let listener = UnixListener::bind(&path).unwrap();
+        std::thread::spawn(move || {
+            let (query, _) = listener.accept().unwrap();
+            let mut request = String::new();
+            BufReader::new(&query).read_line(&mut request).unwrap();
+            let mut query = query;
+            query
+                .write_all(b"{\"v\":1,\"model\":\"other\",\"vectors\":[[1.0]]}\n")
+                .unwrap();
+            let held = listener.accept();
+            std::thread::sleep(Duration::from_secs(10));
+            drop(held);
+        });
+        let (_, embedder) = embedder_at(path);
+        let begun = Instant::now();
+        let e = embedder.embed_documents(&["note".to_string()]).unwrap_err();
+        let elapsed = begun.elapsed();
+        assert!(e.to_string().contains("serving other"), "{e:#}");
+        assert!(elapsed < Duration::from_secs(1), "{elapsed:?}");
+    }
+
+    #[test]
+    fn an_error_from_the_server_is_returned_with_its_text() {
+        let dir = short_dir();
+        let path = dir.path().join("s");
+        let server = answer_once(
+            &path,
+            r#"{"v":1,"model":"embeddinggemma-2:270m-bf16-text","error":"embedding failed: the model panicked"}"#,
+        );
+        let (_, embedder) = embedder_at(path);
+        let e = embedder.embed_query("hello").unwrap_err();
+        assert!(
+            format!("{e:#}").contains("embedding failed: the model panicked"),
+            "{e:#}"
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn a_newer_protocol_is_refused_naming_both_versions() {
+        let dir = short_dir();
+        let path = dir.path().join("s");
+        let server = answer_once(
+            &path,
+            r#"{"v":7,"model":"embeddinggemma-2:270m-bf16-text","vectors":[[1.0]]}"#,
+        );
+        let (_, embedder) = embedder_at(path);
+        let message = format!("{:#}", embedder.embed_query("hello").unwrap_err());
+        assert!(message.contains("protocol 7"), "{message}");
+        assert!(
+            message.contains(&format!("protocol {PROTOCOL_VERSION}")),
+            "{message}"
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn warm_never_waits() {
+        let dir = short_dir();
+        let (calls, embedder) = embedder_at(dir.path().join("s"));
+        let begun = Instant::now();
+        embedder.warm().unwrap();
+        assert!(begun.elapsed() < Duration::from_millis(50));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn warm_against_a_live_server_starts_nothing() {
+        let dir = short_dir();
+        let path = dir.path().join("s");
+        let server = serve_at(&path, GEMMA);
+        let (calls, embedder) = embedder_at(path.clone());
+        embedder.warm().unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        stop(&path, server);
+    }
+
+    #[test]
+    fn wait_ready_returns_once_a_server_answers() {
+        let dir = short_dir();
+        let path = dir.path().join("s");
+        let (calls, embedder) = embedder_at(path.clone());
+        let late = path.clone();
+        let server = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            serve_at(&late, GEMMA)
+        });
+        let begun = Instant::now();
+        embedder.wait_ready(Duration::from_secs(5)).unwrap();
+        assert!(begun.elapsed() >= Duration::from_millis(300));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        stop(&path, server.join().unwrap());
+    }
+
+    #[test]
+    fn wait_ready_gives_up_at_its_limit_and_names_it() {
+        let dir = short_dir();
+        let (_, embedder) = embedder_at(dir.path().join("s"));
+        let begun = Instant::now();
+        let e = embedder.wait_ready(Duration::from_millis(400)).unwrap_err();
+        let elapsed = begun.elapsed();
+        assert!(elapsed >= Duration::from_millis(400), "{elapsed:?}");
+        assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
+        assert!(format!("{e:#}").contains("0.4s"), "{e:#}");
+    }
+
+    #[test]
+    fn the_model_and_width_are_the_configured_ones() {
+        let (_, embedder) = embedder_at(PathBuf::from("/tmp/unused.sock"));
+        assert_eq!(embedder.model_id(), format!("{GEMMA}@512+gemma"));
+        assert_eq!(embedder.dimensions(), 512);
+    }
+
+    #[test]
+    fn an_index_stamped_by_ollama_opens_under_the_local_backend() {
+        let (_, embedder) = embedder_at(PathBuf::from("/tmp/unused.sock"));
+        let mut ollama = config();
+        ollama.backend = EmbedBackend::Ollama;
+        assert_eq!(
+            embedder.model_id(),
+            crate::embed::OllamaEmbedder::new(&ollama).model_id()
+        );
+    }
+
+    fn refusal(cfg: &EmbedConfig) -> String {
+        match crate::embed::for_config(cfg) {
+            Ok(_) => panic!("for_config accepted the configuration"),
+            Err(e) => e.to_string(),
+        }
+    }
+
+    #[test]
+    fn for_config_refuses_local_with_a_remote_endpoint() {
+        let mut cfg = config();
+        cfg.remote = Some(crate::env_file::RemoteEmbed {
+            url: "http://example.test".into(),
+            model: "m".into(),
+            token: None,
+        });
+        assert_eq!(refusal(&cfg), crate::config::check::LOCAL_REMOTE_CONFLICT);
+    }
+
+    #[test]
+    #[cfg(feature = "local-embed")]
+    fn for_config_refuses_local_with_a_model_other_than_gemma() {
+        let mut cfg = config();
+        cfg.model = crate::embed::choice::QWEN3.model.to_string();
+        assert_eq!(refusal(&cfg), crate::config::check::LOCAL_GEMMA_ONLY);
+    }
+
+    #[test]
+    #[cfg(feature = "local-embed")]
+    fn for_config_routes_the_local_backend_to_the_embed_process() {
+        let embedder = crate::embed::for_config(&config()).unwrap();
+        assert_eq!(embedder.model_id(), format!("{GEMMA}@512+gemma"));
+        assert_eq!(embedder.dimensions(), 512);
+    }
+
+    #[test]
+    #[cfg(not(feature = "local-embed"))]
+    fn for_config_refuses_local_in_a_build_without_it() {
+        assert_eq!(
+            refusal(&config()),
+            crate::config::check::NO_LOCAL_EMBED_BUILD
+        );
+    }
+}
