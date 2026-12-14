@@ -1297,6 +1297,23 @@ fn an_update_child_that_crashes_is_reaped_and_the_next_update_is_accepted() {
         );
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+    let settled = loop {
+        let status = rhebok::dashboard::core::update::status_now(&paths);
+        if let Some(status) = status.filter(|s| s.done) {
+            break status;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the crashed update never read as finished"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    assert_eq!(settled.ok, Some(false), "{settled:?}");
+    assert_eq!(settled.phase, "failed", "{settled:?}");
+    assert_eq!(
+        settled.message, "the update process ended with exit code 3 before it finished",
+        "{settled:?}"
+    );
     loop {
         match rhebok::dashboard::core::update::start(&paths, &cli) {
             Ok(_) => break,
@@ -1307,6 +1324,78 @@ fn an_update_child_that_crashes_is_reaped_and_the_next_update_is_accepted() {
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+}
+
+#[cfg(unix)]
+fn update_cli(dir: &std::path::Path, name: &str, body: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let cli = dir.join(name);
+    std::fs::write(&cli, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+    cli
+}
+
+#[cfg(unix)]
+#[test]
+fn a_second_update_is_refused_while_the_first_child_has_not_reported_yet() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = rhebok::setup::Paths::at(dir.path(), Vec::new(), dir.path().join("claude"));
+    let cli = update_cli(dir.path(), "slow-rhebok", "sleep 3");
+
+    let first =
+        rhebok::dashboard::core::update::start(&paths, &cli).expect("the first update starts");
+    let status = rhebok::dashboard::core::update::status_now(&paths)
+        .expect("a spawned update reads as running before it writes its status");
+    assert_eq!(status.pid, first.pid, "{status:?}");
+    assert!(!status.done, "{status:?}");
+    assert_eq!(status.phase, "starting", "{status:?}");
+    match rhebok::dashboard::core::update::start(&paths, &cli) {
+        Err(rhebok::dashboard::core::DashboardError::Conflict(why)) => {
+            assert!(why.contains("already running"), "{why}")
+        }
+        other => panic!("a second update started beside the first: {other:?}"),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_update_child_that_fails_before_it_reports_is_reported_as_failed() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = rhebok::setup::Paths::at(dir.path(), Vec::new(), dir.path().join("claude"));
+    let cli = update_cli(dir.path(), "refusing-rhebok", "exit 4");
+
+    let started = rhebok::dashboard::core::update::start(&paths, &cli).expect("the update starts");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let failed = loop {
+        let status = rhebok::dashboard::core::update::status_now(&paths);
+        if let Some(status) = status.filter(|s| s.done) {
+            break status;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "an update that exited 4 before it wrote its status was never reported"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    assert_eq!(failed.pid, started.pid, "{failed:?}");
+    assert_eq!(failed.ok, Some(false), "{failed:?}");
+    assert_eq!(failed.phase, "failed", "{failed:?}");
+    assert_eq!(
+        failed.message, "the update process ended with exit code 4 before it reported any progress",
+        "{failed:?}"
+    );
+
+    std::fs::write(
+        &paths.update_status,
+        serde_json::json!({ "pid": 9_999_999, "started_at": rhebok::update::now() + 5, "from": "0.1.0", "to": "0.2.0", "phase": "done", "message": "updated", "done": true, "ok": true }).to_string(),
+    )
+    .unwrap();
+    let later = rhebok::dashboard::core::update::status_now(&paths).unwrap();
+    assert_eq!(
+        (later.pid, later.ok),
+        (9_999_999, Some(true)),
+        "an update that ran after the failed one is the one to report: {later:?}"
+    );
 }
 
 #[test]

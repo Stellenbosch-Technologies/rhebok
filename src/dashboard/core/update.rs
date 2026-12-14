@@ -1,5 +1,7 @@
 use super::DashboardError;
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -8,34 +10,55 @@ pub struct UpdateStarted {
     pub pid: u32,
 }
 
-static UPDATE_RUN: Mutex<Option<UpdateRun>> = Mutex::new(None);
+static UPDATE_RUNS: Mutex<BTreeMap<PathBuf, UpdateRun>> = Mutex::new(BTreeMap::new());
+static NEXT_RUN: AtomicU64 = AtomicU64::new(0);
+
+type UpdateRuns = BTreeMap<PathBuf, UpdateRun>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct UpdateRun {
+    id: u64,
     pid: u32,
-    finished: bool,
+    started_at: u64,
+    ended: Option<Ended>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Ended {
+    at: u64,
     code: Option<i32>,
 }
 
-fn update_run() -> MutexGuard<'static, Option<UpdateRun>> {
-    UPDATE_RUN.lock().unwrap_or_else(|e| e.into_inner())
+fn update_runs() -> MutexGuard<'static, UpdateRuns> {
+    UPDATE_RUNS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn spawn_and_reap(mut command: std::process::Command) -> std::io::Result<u32> {
+fn spawn_and_reap(
+    runs: &mut UpdateRuns,
+    status: &Path,
+    mut command: std::process::Command,
+) -> std::io::Result<u32> {
     let mut child = command.spawn()?;
     let pid = child.id();
-    *update_run() = Some(UpdateRun {
-        pid,
-        finished: false,
-        code: None,
-    });
+    let id = NEXT_RUN.fetch_add(1, Ordering::Relaxed);
+    let status = status.to_path_buf();
+    runs.insert(
+        status.clone(),
+        UpdateRun {
+            id,
+            pid,
+            started_at: crate::update::now(),
+            ended: None,
+        },
+    );
     std::thread::spawn(move || {
         let code = child.wait().ok().and_then(|s| s.code());
-        *update_run() = Some(UpdateRun {
-            pid,
-            finished: true,
-            code,
-        });
+        if let Some(run) = update_runs().get_mut(&status).filter(|r| r.id == id) {
+            run.ended = Some(Ended {
+                at: crate::update::now(),
+                code,
+            });
+        }
     });
     Ok(pid)
 }
@@ -47,22 +70,89 @@ fn exit_code_text(code: Option<i32>) -> String {
     }
 }
 
-fn settle(mut status: crate::update::Status, log: &Path) -> crate::update::Status {
-    let exited = update_run().filter(|r| r.finished && r.pid == status.pid);
-    if let (Some(run), false) = (exited, status.done) {
+fn settle(
+    mut status: crate::update::Status,
+    run: Option<UpdateRun>,
+    pid_is_alive: bool,
+) -> crate::update::Status {
+    let crashed_run_that_wrote_it = run
+        .filter(|r| r.pid == status.pid)
+        .and_then(|r| r.ended)
+        .filter(|ended| ended.code != Some(0))
+        .filter(|ended| !pid_is_alive || status.started_at <= ended.at);
+    if let (Some(ended), false) = (crashed_run_that_wrote_it, status.done) {
         status.done = true;
         status.ok = Some(false);
+        status.phase = "failed".to_string();
         status.message = format!(
-            "the update process ended with {} before it finished; see {}",
-            exit_code_text(run.code),
-            log.display()
+            "the update process ended with {} before it finished",
+            exit_code_text(ended.code)
         );
     }
     status
 }
 
+fn unreported(run: UpdateRun, ended: Option<Ended>) -> crate::update::Status {
+    let (phase, message, done, ok) = match ended {
+        None => ("starting", String::new(), false, None),
+        Some(ended) => (
+            "failed",
+            format!(
+                "the update process ended with {} before it reported any progress",
+                exit_code_text(ended.code)
+            ),
+            true,
+            Some(false),
+        ),
+    };
+    crate::update::Status {
+        pid: run.pid,
+        started_at: run.started_at,
+        from: env!("CARGO_PKG_VERSION").to_string(),
+        to: None,
+        phase: phase.to_string(),
+        message,
+        done,
+        ok,
+    }
+}
+
+fn resolve(
+    file: Option<crate::update::Status>,
+    run: Option<UpdateRun>,
+) -> Option<crate::update::Status> {
+    let Some(run) = run else {
+        return file;
+    };
+    let alive = file
+        .as_ref()
+        .is_some_and(|s| crate::index::pid_is_alive(s.pid));
+    match file {
+        Some(s) if s.pid == run.pid => return Some(settle(s, Some(run), alive)),
+        Some(s) if alive && !s.done => return Some(s),
+        _ => {}
+    }
+    match run.ended {
+        None => Some(unreported(run, None)),
+        Some(ended)
+            if ended.code != Some(0) && file.as_ref().is_none_or(|s| s.started_at <= ended.at) =>
+        {
+            Some(unreported(run, Some(ended)))
+        }
+        Some(_) => file,
+    }
+}
+
+fn status_with(
+    paths: &crate::setup::Paths,
+    run: Option<UpdateRun>,
+) -> Option<crate::update::Status> {
+    resolve(crate::update::Status::read(&paths.update_status), run)
+}
+
 pub fn start(paths: &crate::setup::Paths, cli: &Path) -> Result<UpdateStarted, DashboardError> {
-    if let Some(why) = refusal(paths) {
+    let mut runs = update_runs();
+    if let Some(why) = refusal(paths, runs.get(&paths.update_status).copied()) {
         return Err(DashboardError::Conflict(why));
     }
     super::install::require_cli(cli)?;
@@ -77,27 +167,31 @@ pub fn start(paths: &crate::setup::Paths, cli: &Path) -> Result<UpdateStarted, D
         .args(["update", "--yes", "--quiet"])
         .stdout(sink())
         .stderr(sink());
-    let pid = spawn_and_reap(command).map_err(|e| DashboardError::Internal(e.to_string()))?;
+    let pid = spawn_and_reap(&mut runs, &paths.update_status, command)
+        .map_err(|e| DashboardError::Internal(e.to_string()))?;
     Ok(UpdateStarted { started: true, pid })
 }
 
 pub fn status_now(paths: &crate::setup::Paths) -> Option<crate::update::Status> {
-    let log = paths.db.with_extension("log");
-    crate::update::Status::read(&paths.update_status).map(|s| settle(s, &log))
+    let run_before_the_read = update_runs().get(&paths.update_status).copied();
+    status_with(paths, run_before_the_read)
 }
 
-fn running_now(paths: &crate::setup::Paths) -> Option<crate::update::Status> {
-    status_now(paths).filter(|s| !s.done && crate::index::pid_is_alive(s.pid))
+fn running_now(paths: &crate::setup::Paths, run: Option<UpdateRun>) -> Option<String> {
+    if let Some(s) =
+        status_with(paths, run).filter(|s| !s.done && crate::index::pid_is_alive(s.pid))
+    {
+        return Some(s.phase);
+    }
+    run.filter(|r| r.ended.is_none())
+        .map(|r| format!("pid {} has not exited", r.pid))
 }
 
-fn refusal(paths: &crate::setup::Paths) -> Option<String> {
+fn refusal(paths: &crate::setup::Paths, run: Option<UpdateRun>) -> Option<String> {
     if crate::index::IndexLock::is_held(&paths.db) {
         return Some("an index is running; wait for it to finish".to_string());
     }
-    if let Some(s) = running_now(paths) {
-        return Some(format!("an update is already running ({})", s.phase));
-    }
-    None
+    running_now(paths, run).map(|what| format!("an update is already running ({what})"))
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -108,10 +202,10 @@ pub struct RestartStarted {
 }
 
 pub fn restart(paths: &crate::setup::Paths) -> Result<RestartStarted, DashboardError> {
-    if let Some(s) = running_now(paths) {
+    let run = update_runs().get(&paths.update_status).copied();
+    if let Some(what) = running_now(paths, run) {
         return Err(DashboardError::Conflict(format!(
-            "an update is running ({}); restart once it finishes",
-            s.phase
+            "an update is running ({what}); restart once it finishes"
         )));
     }
     let cli =
@@ -146,15 +240,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn status_now_leaves_a_live_update_alone_when_its_pid_was_a_crashed_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = crate::setup::Paths::at(dir.path(), Vec::new(), dir.path().join("claude"));
+        let live = std::process::id();
+        std::fs::write(
+            &paths.update_status,
+            serde_json::to_string(&downloading(live, 1_001)).unwrap(),
+        )
+        .unwrap();
+        update_runs().insert(
+            paths.update_status.clone(),
+            ended(live, 1_000, Some(3)).unwrap(),
+        );
+        let status = status_now(&paths);
+        update_runs().remove(&paths.update_status);
+        let status = status.expect("the status file reads back");
+        assert!(!status.done, "{status:?}");
+        assert_eq!(status.phase, "downloading", "{status:?}");
+    }
+
+    #[test]
     fn an_update_child_is_reaped_and_its_exit_code_recorded() {
+        let dir = tempfile::tempdir().unwrap();
+        let status = dir.path().join("update.status");
         let mut command = std::process::Command::new("sh");
         command.args(["-c", "exit 3"]);
-        let pid = spawn_and_reap(command).unwrap();
+        let pid = spawn_and_reap(&mut update_runs(), &status, command).unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         loop {
-            let run = *update_run();
-            if let Some(run) = run.filter(|r| r.pid == pid && r.finished) {
-                assert_eq!(run.code, Some(3), "{run:?}");
+            let run = update_runs().get(&status).copied();
+            if let Some(ended) = run.filter(|r| r.pid == pid).and_then(|r| r.ended) {
+                assert_eq!(ended.code, Some(3), "{run:?}");
                 break;
             }
             assert!(
@@ -163,5 +280,161 @@ mod tests {
             );
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+    }
+
+    fn downloading(pid: u32, started_at: u64) -> crate::update::Status {
+        crate::update::Status {
+            pid,
+            started_at,
+            from: "0.1.0".to_string(),
+            to: Some("0.2.0".to_string()),
+            phase: "downloading".to_string(),
+            message: "rhebok.tar.gz".to_string(),
+            done: false,
+            ok: None,
+        }
+    }
+
+    fn ended(pid: u32, at: u64, code: Option<i32>) -> Option<UpdateRun> {
+        Some(UpdateRun {
+            id: 0,
+            pid,
+            started_at: 0,
+            ended: Some(Ended { at, code }),
+        })
+    }
+
+    fn spawned(pid: u32, started_at: u64, ended: Option<Ended>) -> Option<UpdateRun> {
+        Some(UpdateRun {
+            id: 0,
+            pid,
+            started_at,
+            ended,
+        })
+    }
+
+    #[test]
+    fn a_run_with_no_status_of_its_own_reads_as_starting_then_as_failed() {
+        let stale = downloading(9_999_999, 900);
+        let starting = resolve(Some(stale.clone()), spawned(42, 1_000, None)).unwrap();
+        assert_eq!(
+            (starting.pid, starting.phase.as_str(), starting.done),
+            (42, "starting", false),
+            "{starting:?}"
+        );
+        let early = Some(Ended {
+            at: 1_001,
+            code: Some(1),
+        });
+        let failed = resolve(Some(stale), spawned(42, 1_000, early)).unwrap();
+        assert_eq!(
+            (failed.pid, failed.phase.as_str(), failed.ok),
+            (42, "failed", Some(false)),
+            "{failed:?}"
+        );
+        assert_eq!(
+            failed.message,
+            "the update process ended with exit code 1 before it reported any progress"
+        );
+        assert!(resolve(None, spawned(42, 1_000, early)).unwrap().done);
+    }
+
+    #[test]
+    fn a_live_or_later_update_outranks_a_run_that_never_reported() {
+        let early = spawned(
+            42,
+            1_000,
+            Some(Ended {
+                at: 1_001,
+                code: Some(1),
+            }),
+        );
+        let live = downloading(std::process::id(), 900);
+        assert_eq!(resolve(Some(live), early).unwrap().pid, std::process::id());
+        let mut later = downloading(9_999_999, 1_002);
+        later.done = true;
+        later.ok = Some(true);
+        assert_eq!(resolve(Some(later), early).unwrap().pid, 9_999_999);
+        let clean = spawned(
+            42,
+            1_000,
+            Some(Ended {
+                at: 1_001,
+                code: Some(0),
+            }),
+        );
+        assert!(resolve(None, clean).is_none());
+    }
+
+    const DEAD: bool = false;
+    const ALIVE: bool = true;
+
+    fn assert_failed(settled: &crate::update::Status) {
+        assert!(settled.done, "{settled:?}");
+        assert_eq!(settled.ok, Some(false), "{settled:?}");
+        assert_eq!(settled.phase, "failed", "{settled:?}");
+        assert_eq!(
+            settled.message,
+            "the update process ended with exit code 3 before it finished"
+        );
+    }
+
+    #[test]
+    fn a_run_that_ended_without_finishing_reads_as_failed() {
+        assert_failed(&settle(
+            downloading(42, 1_000),
+            ended(42, 1_000, Some(3)),
+            DEAD,
+        ));
+    }
+
+    #[test]
+    fn a_crashed_run_whose_pid_an_unrelated_process_took_still_reads_as_failed() {
+        assert_failed(&settle(
+            downloading(42, 1_000),
+            ended(42, 1_000, Some(3)),
+            ALIVE,
+        ));
+    }
+
+    #[test]
+    fn a_crash_reads_as_failed_even_after_the_clock_stepped_back() {
+        assert_failed(&settle(
+            downloading(42, 1_005),
+            ended(42, 1_000, Some(3)),
+            DEAD,
+        ));
+    }
+
+    #[test]
+    fn a_live_status_started_after_the_run_ended_is_another_update_on_a_reused_pid() {
+        let settled = settle(downloading(42, 1_001), ended(42, 1_000, Some(3)), ALIVE);
+        assert!(!settled.done, "{settled:?}");
+        assert_eq!(settled.phase, "downloading", "{settled:?}");
+    }
+
+    #[test]
+    fn a_run_that_exited_zero_is_never_reported_as_failed() {
+        let settled = settle(downloading(42, 1_000), ended(42, 1_000, Some(0)), DEAD);
+        assert!(!settled.done, "{settled:?}");
+        assert_eq!(settled.ok, None, "{settled:?}");
+    }
+
+    #[test]
+    fn a_run_still_going_another_pid_or_a_finished_status_is_left_alone() {
+        let running = spawned(42, 0, None);
+        assert!(!settle(downloading(42, 1_000), running, ALIVE).done);
+        assert!(!settle(downloading(42, 1_000), ended(43, 1_000, Some(3)), DEAD).done);
+        assert!(!settle(downloading(42, 1_000), None, DEAD).done);
+        let mut finished = downloading(42, 1_000);
+        finished.done = true;
+        finished.ok = Some(true);
+        finished.phase = "done".to_string();
+        let settled = settle(finished, ended(42, 1_000, Some(3)), DEAD);
+        assert_eq!(
+            (settled.ok, settled.phase.as_str()),
+            (Some(true), "done"),
+            "{settled:?}"
+        );
     }
 }

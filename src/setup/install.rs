@@ -728,7 +728,11 @@ pub fn uninstall(paths: &Paths, opts: &UninstallOpts) -> Result<UninstallReport>
             }
         }
     }
-    for p in [&paths.update_json, &paths.update_status] {
+    for p in [
+        &paths.update_json,
+        &paths.update_status,
+        &paths.update_status.with_extension("lock"),
+    ] {
         let _ = std::fs::remove_file(p);
     }
     for kept in [opts.config_path.clone(), paths.db.clone()] {
