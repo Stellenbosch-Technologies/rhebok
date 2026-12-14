@@ -1274,6 +1274,41 @@ fn write_private(path: &std::path::Path, text: &str) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
 }
 
+#[cfg(unix)]
+#[test]
+fn an_update_child_that_crashes_is_reaped_and_the_next_update_is_accepted() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let paths = rhebok::setup::Paths::at(dir.path(), Vec::new(), dir.path().join("claude"));
+    let cli = dir.path().join("crashing-rhebok");
+    let script = format!(
+        "#!/bin/sh\nprintf '{{\"pid\":%s,\"started_at\":0,\"from\":\"0.1.0\",\"to\":\"0.2.0\",\"phase\":\"downloading\",\"message\":\"\",\"done\":false,\"ok\":null}}' \"$$\" > '{}'\nexit 3\n",
+        paths.update_status.display()
+    );
+    std::fs::write(&cli, script).unwrap();
+    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    rhebok::dashboard::core::update::start(&paths, &cli).expect("the first update starts");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !paths.update_status.exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the update child never wrote its status"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    loop {
+        match rhebok::dashboard::core::update::start(&paths, &cli) {
+            Ok(_) => break,
+            Err(why) => assert!(
+                std::time::Instant::now() < deadline,
+                "the crashed update still refuses the next one: {why:?}"
+            ),
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 #[test]
 fn the_config_view_shows_file_effective_and_defaults_and_never_a_secret() {
     let addr = server_over_temp_corpus();

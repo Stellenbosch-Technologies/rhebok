@@ -28,7 +28,7 @@ pub fn version(refresh: bool) -> Result<Version, DashboardError> {
         let _ = crate::update::check(&opts);
     }
     let check = crate::update::UpdateCheck::read(&paths.update_json);
-    let running = crate::update::Status::read(&paths.update_status)
+    let running = super::update::status_now(&paths)
         .filter(|s| s.done || crate::index::pid_is_alive(s.pid))
         .filter(|s| !(s.ok == Some(true) && s.to.as_deref() == Some(installed)));
     Ok(Version {
