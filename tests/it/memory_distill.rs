@@ -335,3 +335,60 @@ fn the_distill_model_is_optional_and_wanted_only_when_distillation_runs() {
         );
     }
 }
+
+#[test]
+fn a_declined_session_is_not_a_candidate_again_so_the_next_one_is_distilled() {
+    let (dir, path) = fixture_root();
+    let second = path.with_file_name("22222222-2222-3333-4444-555555555555.jsonl");
+    std::fs::copy(&path, &second).unwrap();
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(5 * 3600);
+    std::fs::File::options()
+        .write(true)
+        .open(&second)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    let root = dir.path().join("memory");
+    let url = common::fake_ollama_generate("NOTHING");
+    let report = distill_pending_at(&root, &cfg(&url), &roots(dir.path()), 1, false).unwrap();
+    assert_eq!(report.distilled, 0);
+
+    let url = common::fake_ollama_generate("- The second session summary.");
+    let report = distill_pending_at(&root, &cfg(&url), &roots(dir.path()), 1, false).unwrap();
+    assert_eq!(
+        report.candidates, 1,
+        "the declined session must not be a candidate again"
+    );
+    assert_eq!(report.distilled, 1);
+    let eps = list_at(
+        &root,
+        &Filter {
+            kind: Some(MemoryKind::Episode),
+            project: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(eps.len(), 1);
+    assert!(eps[0].text.contains("second session summary"));
+}
+
+#[test]
+fn a_connection_failure_is_not_recorded_so_the_next_run_retries_the_session() {
+    let (dir, _) = fixture_root();
+    let root = dir.path().join("memory");
+    let report = distill_pending_at(
+        &root,
+        &cfg("http://127.0.0.1:1"),
+        &roots(dir.path()),
+        1,
+        false,
+    )
+    .unwrap();
+    assert!(report.latched.is_some());
+    assert!(!root.join("distill-skipped.json").exists());
+
+    let url = common::fake_ollama_generate("- The session summary.");
+    let report = distill_pending_at(&root, &cfg(&url), &roots(dir.path()), 1, false).unwrap();
+    assert_eq!(report.candidates, 1);
+    assert_eq!(report.distilled, 1);
+}
