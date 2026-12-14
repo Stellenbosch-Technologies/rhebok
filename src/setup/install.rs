@@ -14,6 +14,7 @@ pub struct InstallOpts {
     pub ollama_url: String,
     pub models: super::ollama::OllamaModels,
     pub embed: Option<&'static crate::embed::choice::EmbedChoice>,
+    pub embed_backend: Option<crate::config::EmbedBackend>,
     pub confirm: fn(&str, bool) -> bool,
     pub pull: fn(&str, &str) -> Result<()>,
     pub app: Option<super::app::AppOpts>,
@@ -83,6 +84,12 @@ pub fn install(paths: &Paths, opts: &InstallOpts) -> Result<InstallReport> {
         link_onto_path(paths, opts.quiet, &mut r);
     }
 
+    let local = opts.embed_backend == Some(crate::config::EmbedBackend::Local);
+    let embed = if local {
+        Some(&crate::embed::choice::GEMMA)
+    } else {
+        opts.embed
+    };
     let fresh = !opts.config_path.is_file();
     if !fresh {
         r.lines
@@ -91,7 +98,7 @@ pub fn install(paths: &Paths, opts: &InstallOpts) -> Result<InstallReport> {
         if let Some(parent) = opts.config_path.parent() {
             std::fs::create_dir_all(parent).ok();
         }
-        let starter = match opts.embed {
+        let starter = match embed {
             Some(choice) if choice.model != crate::embed::choice::QWEN3.model => {
                 format!("{STARTER_CONFIG}{}", choice.starter_block())
             }
@@ -109,13 +116,53 @@ pub fn install(paths: &Paths, opts: &InstallOpts) -> Result<InstallReport> {
         }
     }
 
-    if let Some(choice) = opts.embed {
-        choose_embed_model(&opts.config_path, choice, &mut r);
+    let mut chosen_ok = true;
+    let mut chosen_warnings = Vec::new();
+    if let Some(choice) = embed {
+        let mut chosen = InstallReport::default();
+        chosen_ok = choose_embed_model(&opts.config_path, choice, local, &mut chosen);
+        if !local {
+            r.lines.extend(chosen.lines);
+        }
+        chosen_warnings = chosen.warnings.clone();
+        r.warnings.extend(chosen.warnings);
+    }
+    let mut local_not_switched_on = None;
+    match opts.embed_backend {
+        Some(crate::config::EmbedBackend::Local) if !chosen_ok => {
+            local_not_switched_on = Some(super::local::not_switched_on(
+                &opts.config_path,
+                &chosen_warnings,
+            ));
+        }
+        Some(crate::config::EmbedBackend::Local) => {
+            let mut switched = InstallReport::default();
+            let on = super::local::write_config(&opts.config_path, &mut switched);
+            r.lines.extend(switched.lines);
+            if on {
+                r.lines.push(super::local::indexing_line(
+                    &opts.ollama_url,
+                    crate::config::Config::load_from(&opts.config_path)
+                        .embed
+                        .index_backend,
+                ));
+            } else {
+                let mut all = chosen_warnings.clone();
+                all.extend(switched.warnings.iter().cloned());
+                local_not_switched_on =
+                    Some(super::local::not_switched_on(&opts.config_path, &all));
+            }
+            r.warnings.extend(switched.warnings);
+        }
+        Some(crate::config::EmbedBackend::Ollama) => {
+            super::local::switch_to_ollama(&opts.config_path, &mut r)
+        }
+        None => {}
     }
 
     register(paths, &opts.claude, &mut r);
 
-    if !opts.models.is_empty() {
+    if !local && !opts.models.is_empty() {
         let (lines, warnings) = super::ollama::preflight(
             &opts.ollama_url,
             &opts.models,
@@ -141,14 +188,18 @@ pub fn install(paths: &Paths, opts: &InstallOpts) -> Result<InstallReport> {
         r.lines.extend(placed.lines);
         r.warnings.extend(placed.warnings);
     }
-    Ok(r)
+    match local_not_switched_on {
+        Some(e) => Err(e),
+        None => Ok(r),
+    }
 }
 
-fn choose_embed_model(
+pub(super) fn choose_embed_model(
     config_path: &Path,
     choice: &crate::embed::choice::EmbedChoice,
+    with_local_backend: bool,
     r: &mut InstallReport,
-) {
+) -> bool {
     let chosen = format!(
         "embed:    {} ({}), hook gate {}, MCP gate {}",
         choice.label, choice.model, choice.hook_threshold, choice.mcp_threshold
@@ -170,9 +221,15 @@ fn choose_embed_model(
                 choice.mcp_threshold
             ));
         }
-        return;
+        return true;
     }
-    match crate::config::edit::update(config_path, None, &choice.patch()) {
+    let mut patch = choice.patch();
+    if with_local_backend {
+        patch
+            .set
+            .push(("embed.backend".into(), toml_edit::value("local")));
+    }
+    match crate::config::edit::update(config_path, None, &patch) {
         Ok(crate::config::edit::Outcome::Written { .. }) => {
             r.lines.push(chosen);
             r.warnings.push(format!(
@@ -180,21 +237,28 @@ fn choose_embed_model(
                  to embed everything again, because the existing index cannot be searched with it",
                 choice.model
             ));
+            true
         }
-        Ok(crate::config::edit::Outcome::Invalid(errors)) => r.warnings.push(format!(
-            "could not set the embedding model in {}: {}",
-            config_path.display(),
-            errors
-                .iter()
-                .map(|e| e.to_string())
-                .collect::<Vec<_>>()
-                .join("; ")
-        )),
-        Ok(crate::config::edit::Outcome::Conflict { .. }) => {}
-        Err(e) => r.warnings.push(format!(
-            "could not set the embedding model in {}: {e:#}",
-            config_path.display()
-        )),
+        Ok(crate::config::edit::Outcome::Invalid(errors)) => {
+            r.warnings.push(format!(
+                "could not set the embedding model in {}: {}",
+                config_path.display(),
+                errors
+                    .iter()
+                    .map(|e| e.to_string())
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            ));
+            false
+        }
+        Ok(crate::config::edit::Outcome::Conflict { .. }) => false,
+        Err(e) => {
+            r.warnings.push(format!(
+                "could not set the embedding model in {}: {e:#}",
+                config_path.display()
+            ));
+            false
+        }
     }
 }
 

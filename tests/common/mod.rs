@@ -206,6 +206,12 @@ fn fake_embedder_unavailable_for_first_embeds(
 }
 
 pub fn fake_ollama_embedding(embed: fn(&str) -> Vec<f32>) -> String {
+    fake_ollama_answering(move |inputs| inputs.iter().map(|t| embed(t)).collect())
+}
+
+pub fn fake_ollama_answering(
+    answer: impl Fn(&[String]) -> Vec<Vec<f32>> + Send + 'static,
+) -> String {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind fake ollama");
     let addr = listener.local_addr().expect("fake ollama addr");
     std::thread::spawn(move || {
@@ -250,7 +256,7 @@ pub fn fake_ollama_embedding(embed: fn(&str) -> Vec<f32>) -> String {
                     })
                 })
                 .unwrap_or_default();
-            let vectors: Vec<Vec<f32>> = inputs.iter().map(|t| embed(t)).collect();
+            let vectors = answer(&inputs);
             let body = serde_json::json!({ "embeddings": vectors }).to_string();
             let resp = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",

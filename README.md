@@ -111,6 +111,11 @@ model (about 2.5 GB). With [Homebrew](https://brew.sh), install it with
 Other ways to install, including building from source, are in the
 [install guide](docs/install.md).
 
+With no Ollama, install ONNX Runtime (`brew install onnxruntime` on a Mac),
+then run `rhebok install --embed-backend local`. See
+[Local embedding (no Ollama)](docs/configuration.md#local-embedding-no-ollama),
+which also covers Linux.
+
 ### Let your coding agent install it
 
 Paste this prompt into Claude Code, Codex or another coding agent that can run

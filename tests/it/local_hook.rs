@@ -413,3 +413,42 @@ fn search_waits_for_an_embed_process_that_is_still_loading() {
     );
     assert!(elapsed >= Duration::from_millis(1500), "{elapsed:?}");
 }
+
+#[test]
+fn a_memory_save_waits_for_an_embed_process_that_is_still_loading() {
+    let s = indexed("local");
+    s.place_model_files();
+    std::fs::write(s.marker(), "0").unwrap();
+    let socket = s.socket();
+    let server = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(1500));
+        let listener = UnixListener::bind(&socket).unwrap();
+        rhebok::local::server::serve(
+            listener,
+            Box::new(FakeGemma),
+            rhebok::local::server::ServeOptions {
+                model_id: GEMMA.to_string(),
+                idle: Duration::from_secs(30),
+            },
+        )
+    });
+    let begun = Instant::now();
+    let out = s.run(
+        &[
+            "memory", "add", "--kind", "lesson", "Never", "comment", "code", "unless", "asked.",
+        ],
+        "",
+    );
+    let elapsed = begun.elapsed();
+    wait_for(Duration::from_secs(5), || s.socket().exists());
+    ask_to_exit(&s.socket());
+    server.join().unwrap().unwrap();
+    let err = stderr(&out);
+    assert!(out.status.success(), "{err}");
+    assert!(
+        String::from_utf8_lossy(&out.stdout).starts_with("Saved lesson "),
+        "{out:?}"
+    );
+    assert!(!err.contains("started it as"), "{err}");
+    assert!(elapsed >= Duration::from_millis(1500), "{elapsed:?}");
+}

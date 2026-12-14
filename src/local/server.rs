@@ -57,7 +57,6 @@ pub fn serve(
                 if let Some(reason) = handle(stream, &model, &opts, &mut counters) {
                     return Ok(reason);
                 }
-                counters.last_request = Instant::now();
                 if opts.idle.is_zero() {
                     return Ok(ExitReason::Idle);
                 }
@@ -149,7 +148,9 @@ fn answer(
                     _ => scheme.doc(t),
                 })
                 .collect();
-            match embed_all(model, &prefixed) {
+            let outcome = embed_all(model, &prefixed);
+            counters.last_request = Instant::now();
+            match outcome {
                 Ok(vectors) => {
                     counters.served += 1;
                     (Response::vectors(&opts.model_id, vectors), false)
@@ -357,8 +358,8 @@ mod tests {
 
     #[test]
     fn the_server_exits_after_the_idle_limit() {
-        let h = start(Duration::from_millis(200), None);
         let begun = Instant::now();
+        let h = start(Duration::from_millis(200), None);
         assert_eq!(h.handle.join().unwrap().unwrap(), ExitReason::Idle);
         let elapsed = begun.elapsed();
         assert!(elapsed >= Duration::from_millis(200), "{elapsed:?}");
@@ -370,9 +371,47 @@ mod tests {
         let h = start(Duration::from_millis(400), None);
         let begun = Instant::now();
         std::thread::sleep(Duration::from_millis(250));
-        send(&h, Kind::Stats, &[]);
+        send(&h, Kind::Query, &["still in use"]);
+        send(&h, Kind::Doc, &[]);
         assert_eq!(h.handle.join().unwrap().unwrap(), ExitReason::Idle);
         assert!(begun.elapsed() >= Duration::from_millis(650));
+    }
+
+    #[test]
+    fn stats_probes_and_bad_requests_alone_do_not_keep_the_server_alive() {
+        let begun = Instant::now();
+        let h = start(Duration::from_millis(400), None);
+        let path = h.path.clone();
+        let stats = serde_json::to_string(&Request {
+            v: PROTOCOL_VERSION,
+            kind: Kind::Stats,
+            texts: Vec::new(),
+        })
+        .unwrap();
+        let prober = std::thread::spawn(move || {
+            let until = Instant::now() + Duration::from_secs(2);
+            let mut answered = 0;
+            while Instant::now() < until {
+                for line in [stats.as_str(), "{nope", ""] {
+                    let Ok(mut stream) = UnixStream::connect(&path) else {
+                        return answered;
+                    };
+                    let _ = stream.write_all(line.as_bytes());
+                    let _ = stream.write_all(b"\n");
+                    let mut reply = String::new();
+                    if BufReader::new(stream).read_line(&mut reply).is_ok() && !reply.is_empty() {
+                        answered += 1;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            answered
+        });
+        assert_eq!(h.handle.join().unwrap().unwrap(), ExitReason::Idle);
+        let elapsed = begun.elapsed();
+        assert!(prober.join().unwrap() > 0, "no probe was answered");
+        assert!(elapsed >= Duration::from_millis(400), "{elapsed:?}");
+        assert!(elapsed < Duration::from_millis(1500), "{elapsed:?}");
     }
 
     #[test]

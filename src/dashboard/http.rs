@@ -199,6 +199,14 @@ pub(super) fn handle(mut stream: TcpStream, source: &ConfigSource, agents: Optio
                     Err(_) => body_not_json(&mut stream),
                 };
             }
+            "/api/embed/local" => {
+                return accepted(
+                    &mut stream,
+                    running_cli().and_then(|cli| {
+                        core::embed::start_local_setup(&Config::db_path(), &source.path(), &cli)
+                    }),
+                );
+            }
             "/api/embed/test" => {
                 return json_status(
                     &mut stream,
@@ -268,6 +276,11 @@ pub(super) fn handle(mut stream: TcpStream, source: &ConfigSource, agents: Optio
             &mut stream,
             "200 OK",
             ok_json(&core::index::run_status(&Config::db_path())),
+        ),
+        "/api/embed/local" => json_status(
+            &mut stream,
+            "200 OK",
+            ok_json(&core::embed::local(&source.path())),
         ),
         "/api/install" => core_result(
             &mut stream,

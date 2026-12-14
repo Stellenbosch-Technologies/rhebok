@@ -3,7 +3,31 @@ use crate::loaders::ocr::EngineKind;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-pub const RUNTIME_FIX: &str = "brew install onnxruntime (or set ort_dylib_path under [pdf])";
+#[cfg(target_os = "macos")]
+macro_rules! runtime_install {
+    () => {
+        "brew install onnxruntime"
+    };
+}
+
+#[cfg(not(target_os = "macos"))]
+macro_rules! runtime_install {
+    () => {
+        "download onnxruntime-linux from github.com/microsoft/onnxruntime/releases and copy its lib/libonnxruntime.so* into /usr/local/lib"
+    };
+}
+
+pub const RUNTIME_INSTALL: &str = runtime_install!();
+pub const RUNTIME_FIX: &str = concat!(runtime_install!(), " (or set ort_dylib_path under [pdf])");
+pub const RUNTIME_NEEDED: &str = concat!(
+    "ONNX Runtime is needed for local embedding: ",
+    runtime_install!(),
+    ", then run this again"
+);
+pub const PROCESS_NEEDS_RUNTIME: &str = concat!(
+    "process cannot start \u{2014} ONNX Runtime is not installed: ",
+    runtime_install!()
+);
 
 const RUNTIME_VAR: &str = "ORT_DYLIB_PATH";
 const RUNTIME_STEM: &str = "onnxruntime";

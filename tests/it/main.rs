@@ -26,6 +26,8 @@ mod backup_s3;
 #[cfg(feature = "backup")]
 mod backup_snapshot;
 mod bench_footprint;
+#[cfg(feature = "local-embed")]
+mod bulk_backend;
 mod chunk;
 mod cli;
 mod compact_backlog;
@@ -46,6 +48,7 @@ mod hook_contract;
 mod imports;
 mod incremental_index;
 mod index_graph;
+mod install_local;
 mod install_sh;
 mod links;
 mod loaders_codex;
@@ -58,6 +61,8 @@ mod local_hook;
 #[cfg(feature = "local-embed")]
 mod local_model;
 mod local_serve;
+#[cfg(feature = "local-embed")]
+mod local_status;
 mod mcp;
 mod mcp_bundle;
 mod memory;

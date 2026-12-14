@@ -43,6 +43,13 @@ impl PrefixScheme {
         }
     }
 
+    pub fn configured(cfg: &EmbedConfig) -> PrefixScheme {
+        cfg.prefix_scheme
+            .as_deref()
+            .and_then(PrefixScheme::parse)
+            .unwrap_or_else(|| PrefixScheme::for_model(&cfg.model))
+    }
+
     pub fn for_model(model: &str) -> PrefixScheme {
         let m = model.to_ascii_lowercase();
         if m.contains("qwen3-embedding") || m.contains("qwen3_embedding") {
@@ -120,11 +127,7 @@ impl OllamaEmbedder {
     pub fn new(cfg: &EmbedConfig) -> Self {
         Self {
             url: cfg.ollama_url.trim_end_matches('/').to_string(),
-            scheme: cfg
-                .prefix_scheme
-                .as_deref()
-                .and_then(PrefixScheme::parse)
-                .unwrap_or_else(|| PrefixScheme::for_model(&cfg.model)),
+            scheme: PrefixScheme::configured(cfg),
             model: cfg.model.clone(),
             dims: cfg.dimensions,
             batch: cfg.batch.max(1),

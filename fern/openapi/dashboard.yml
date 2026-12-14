@@ -1331,14 +1331,102 @@ paths:
           $ref: "#/components/responses/MisdirectedRequest"
         "500":
           $ref: "#/components/responses/Internal"
+  /api/embed/local:
+    get:
+      tags: [Install and health]
+      operationId: getLocalEmbed
+      summary: Get what local embedding needs on this machine
+      description: |
+        Reports whether this computer can embed with no Ollama, whether ONNX
+        Runtime and the EmbeddingGemma-2 model files are in place, the embed
+        process if one is running, its last load failure, and the last
+        `Set up` the dashboard started. It starts nothing and contacts no
+        server but the embed process's own socket.
+      responses:
+        "200":
+          description: The local embedding state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LocalEmbed"
+              example:
+                supported: true
+                reason: null
+                backend: ollama
+                gemma: true
+                runtime: null
+                files: the local embedding model file model.onnx is missing — run rhebok install --embed-backend local
+                model_dir: /Users/me/Library/Application Support/rhebok/models/embeddinggemma-2
+                server: null
+                load_failure: null
+                socket_too_long: false
+                process: process not running — it cannot start until the model files are in place
+                runtime_install: brew install onnxruntime
+                setup:
+                  running: false
+                  ok: null
+                  code: null
+                  log: null
+                  error: null
+        "421":
+          $ref: "#/components/responses/MisdirectedRequest"
+    post:
+      tags: [Install and health]
+      operationId: setUpLocalEmbed
+      summary: Set up local embedding
+      description: |
+        Starts `rhebok embed-setup` as a child process whose output goes to
+        `db.log`, and returns at once. It checks for ONNX Runtime, downloads
+        and verifies the EmbeddingGemma-2 model (about 1.1 GB), and only then
+        writes the Gemma preset and `embed.backend = "local"` to config.toml.
+        It connects no agent and touches nothing else. It never changes a
+        saved embedding model: a config.toml that names a model other than
+        EmbeddingGemma-2 is refused before anything starts. A config with no
+        model set gets the Gemma preset. Poll `GET /api/embed/local` for
+        `setup`. Any request body is ignored.
+      responses:
+        "202":
+          description: Set up started.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [started, pid]
+                properties:
+                  started:
+                    type: boolean
+                  pid:
+                    type: integer
+              example:
+                started: true
+                pid: 48377
+        "409":
+          description: |
+            A set up is already running, config.toml names a model other than
+            EmbeddingGemma-2 or does not parse, or the request `Origin` is not
+            this dashboard.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: local embedding is already being set up
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "421":
+          $ref: "#/components/responses/MisdirectedRequest"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "503":
+          $ref: "#/components/responses/CliMissing"
   /api/embed/test:
     post:
       tags: [Install and health]
       operationId: testEmbedding
       summary: Test the embedding connection
       description: |
-        Embeds a short fixed text with the configured backend (local Ollama or
-        the remote endpoint) and reports whether it worked, how long it took,
+        Embeds a short fixed text with the configured backend (local Ollama,
+        the remote endpoint, or the embed process on this computer) and reports whether it worked, how long it took,
         and the vector's dimensions. A failure is a 200 with `ok: false`. Any
         request body is ignored.
       responses:
@@ -2496,7 +2584,8 @@ components:
       properties:
         backend:
           type: string
-          enum: [ollama, remote]
+          enum: [ollama, remote, local]
+          description: "`local` embeds on this computer with no Ollama; its `url` is null."
         url:
           type: [string, "null"]
         model:
@@ -2543,7 +2632,7 @@ components:
           description: The length of the returned vector, or null on failure.
         backend:
           type: string
-          enum: [ollama, remote]
+          enum: [ollama, remote, local]
         url:
           type: [string, "null"]
         model:
@@ -2551,6 +2640,79 @@ components:
         error:
           type: string
           description: Present only when `ok` is false.
+    LocalEmbedServer:
+      type: object
+      required: [pid, rss_bytes, idle_secs, served]
+      properties:
+        pid:
+          type: integer
+        rss_bytes:
+          type: integer
+        idle_secs:
+          type: integer
+        served:
+          type: integer
+          description: Requests the embed process has answered.
+    LocalEmbedSetup:
+      type: object
+      required: [running, ok, code, log, error]
+      properties:
+        running:
+          type: boolean
+        ok:
+          type: [boolean, "null"]
+          description: Null while it runs, when none was started, or when its process died before its exit was recorded.
+        code:
+          type: [integer, "null"]
+        log:
+          type: [string, "null"]
+          description: The log its output went to; null when none was started.
+        error:
+          type: [string, "null"]
+          description: The one-line reason the last set up failed, as `rhebok embed-setup` recorded it; null unless `ok` is false and the process recorded one.
+    LocalEmbed:
+      type: object
+      required: [supported, reason, backend, gemma, runtime, files, model_dir, server, load_failure, socket_too_long, process, runtime_install, setup]
+      properties:
+        supported:
+          type: boolean
+          description: Whether this machine and build can embed locally. False in a build without local embedding, or beside a remote endpoint.
+        reason:
+          type: [string, "null"]
+          description: Why `supported` is false.
+        backend:
+          type: string
+          enum: [ollama, remote, local]
+        gemma:
+          type: boolean
+          description: Whether the configured model is EmbeddingGemma-2, the only model local embedding runs.
+        runtime:
+          type: [string, "null"]
+          description: Where ONNX Runtime was found, or null when it is not installed.
+        files:
+          type: string
+          description: "`ok`, or the first problem with the model files, found by stat and size."
+        model_dir:
+          type: string
+        server:
+          oneOf:
+            - $ref: "#/components/schemas/LocalEmbedServer"
+            - type: "null"
+          description: The running embed process, or null when none answered within 250 ms. Never starts one.
+        load_failure:
+          type: [string, "null"]
+          description: Why the last embed process could not load the model, until a load succeeds.
+        socket_too_long:
+          type: boolean
+          description: Whether the data folder's path is too long for the embed process's socket, which stops the process from ever starting.
+        process:
+          type: string
+          description: The embed process line `rhebok status` prints. It names a missing ONNX Runtime and a socket path that is too long rather than saying the process starts with the next prompt.
+        runtime_install:
+          type: string
+          description: How to install ONNX Runtime on this operating system, as one line.
+        setup:
+          $ref: "#/components/schemas/LocalEmbedSetup"
     AgentId:
       type: string
       enum: [claude-code, codex, claude-desktop, cursor, gemini, hermes]

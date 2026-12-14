@@ -46,7 +46,7 @@ async function main() {
       const spec = await import(join(HERE, "specs", file));
       let target = sandbox;
       if (spec.fresh) {
-        target = await Sandbox.create({ indexed: false });
+        target = await Sandbox.create({ indexed: false, env: spec.env ?? {} });
         fresh.push(target);
         await target.startDashboard();
       }

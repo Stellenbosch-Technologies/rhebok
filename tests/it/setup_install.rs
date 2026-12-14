@@ -70,6 +70,7 @@ fn fixture(version_printed: &str) -> Fx {
             optional: vec![],
         },
         embed: None,
+        embed_backend: None,
         confirm: |_, _| false,
         pull: |_, _| Ok(()),
         app: None,
@@ -196,6 +197,7 @@ fn clone_opts(o: &InstallOpts) -> InstallOpts {
         ollama_url: o.ollama_url.clone(),
         models: o.models.clone(),
         embed: o.embed,
+        embed_backend: o.embed_backend,
         confirm: o.confirm,
         pull: o.pull,
         app: None,
@@ -636,6 +638,220 @@ fn a_first_install_that_chooses_gemma_writes_its_model_and_both_gates() {
     assert!(
         !report.warnings.iter().any(|w| w.contains("--reindex")),
         "a fresh install has no index to rebuild: {:?}",
+        report.warnings
+    );
+}
+
+fn serve_ollama_without_models() -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let body = r#"{"models":[]}"#;
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    format!("http://{addr}")
+}
+
+fn a_local_install_must_not_pull(_url: &str, model: &str) -> anyhow::Result<()> {
+    panic!("a local install pulled {model}")
+}
+
+fn local_opts(fx: &Fx) -> InstallOpts {
+    InstallOpts {
+        embed_backend: Some(rhebok::config::EmbedBackend::Local),
+        ollama_url: serve_ollama_without_models(),
+        models: OllamaModels {
+            required: vec![rhebok::embed::choice::GEMMA.model.to_string()],
+            optional: vec!["qwen3:4b-instruct".to_string()],
+        },
+        pull: a_local_install_must_not_pull,
+        ..clone_opts(&fx.opts)
+    }
+}
+
+#[cfg(feature = "local-embed")]
+#[test]
+fn a_first_local_install_writes_the_gemma_preset_and_the_backend_and_pulls_nothing() {
+    use rhebok::embed::choice::GEMMA;
+    let fx = fixture("1.2.3");
+    let report = install(&fx.paths, &local_opts(&fx)).unwrap();
+    let cfg = rhebok::config::Config::load_from(&fx.opts.config_path);
+    assert_eq!(cfg.embed.backend, rhebok::config::EmbedBackend::Local);
+    assert_eq!(cfg.embed.model, GEMMA.model);
+    assert_eq!(cfg.embed.dimensions, 512);
+    assert_eq!(cfg.hook.threshold, 0.82);
+    assert_eq!(cfg.mcp.threshold, 0.68);
+    let text = std::fs::read_to_string(&fx.opts.config_path).unwrap();
+    assert!(
+        text.starts_with(rhebok::setup::install::STARTER_CONFIG),
+        "the commented top-level switches stay top-level: {text}"
+    );
+    let uncommented = text.replace("# index_transcripts = false", "index_transcripts = false");
+    let uncommented: rhebok::config::Config = toml::from_str(&uncommented).unwrap();
+    assert!(!uncommented.index_transcripts, "{text}");
+    assert!(
+        rhebok::config::check::check(&text).is_empty(),
+        "{:?}",
+        rhebok::config::check::check(&text)
+    );
+    let embed_lines: Vec<&String> = report
+        .lines
+        .iter()
+        .filter(|l| l.starts_with("embed:"))
+        .collect();
+    assert_eq!(embed_lines.len(), 1, "{embed_lines:?}");
+    assert!(
+        embed_lines[0].starts_with("embed:    local,") && embed_lines[0].contains("hook gate 0.82"),
+        "{embed_lines:?}"
+    );
+    assert!(
+        report
+            .lines
+            .iter()
+            .any(|l| l == &format!("index:    {}", rhebok::setup::local::INDEXES_ON_CPU)),
+        "{:?}",
+        report.lines
+    );
+    assert!(
+        !report.lines.iter().any(|l| l.starts_with("ollama:")),
+        "{:?}",
+        report.lines
+    );
+    assert!(
+        !report
+            .warnings
+            .iter()
+            .any(|w| w.contains("Ollama") || w.contains("ollama") || w.contains("--reindex")),
+        "{:?}",
+        report.warnings
+    );
+
+    let preset = fixture("1.2.3");
+    install(
+        &preset.paths,
+        &InstallOpts {
+            embed: Some(&GEMMA),
+            ..clone_opts(&preset.opts)
+        },
+    )
+    .unwrap();
+    let ollama_gemma = rhebok::config::Config::load_from(&preset.opts.config_path);
+    assert_eq!(
+        ollama_gemma.embed.backend,
+        rhebok::config::EmbedBackend::Ollama
+    );
+    assert_eq!(
+        (
+            ollama_gemma.embed.model,
+            ollama_gemma.embed.dimensions,
+            ollama_gemma.hook.threshold,
+            ollama_gemma.mcp.threshold
+        ),
+        (
+            cfg.embed.model,
+            cfg.embed.dimensions,
+            cfg.hook.threshold,
+            cfg.mcp.threshold
+        ),
+        "the local backend and the Ollama Gemma preset must stamp the same index"
+    );
+}
+
+#[test]
+fn a_local_install_whose_backend_cannot_be_set_fails_with_the_reason() {
+    let fx = fixture("1.2.3");
+    std::fs::create_dir_all(fx.opts.config_path.parent().unwrap()).unwrap();
+    let text = format!(
+        "[embed]\nmodel = \"{}\"\ndimensions = 512\nkeep_alive = \"-1\"\n\n[hook]\nthreshold = 0.82\n\n[mcp]\nthreshold = 0.68\n",
+        rhebok::embed::choice::GEMMA.model
+    );
+    std::fs::write(&fx.opts.config_path, &text).unwrap();
+    let err = install(&fx.paths, &local_opts(&fx)).unwrap_err();
+    let message = format!("{err:#}");
+    assert!(
+        message.starts_with("local embedding was not switched on: "),
+        "{message}"
+    );
+    assert!(message.contains("keep_alive"), "{message}");
+    assert_eq!(std::fs::read_to_string(&fx.opts.config_path).unwrap(), text);
+    assert!(fx.paths.bin.exists(), "the rest of the install still ran");
+}
+
+fn assert_a_qwen3_install_is_left_alone_when_local_is_refused(keep_alive: &str) {
+    let fx = fixture("1.2.3");
+    std::fs::create_dir_all(fx.opts.config_path.parent().unwrap()).unwrap();
+    let text = format!(
+        "[embed]\nkeep_alive = \"{keep_alive}\"\n\n[hook]\nthreshold = 0.8\n\n[mcp]\nthreshold = 0.6\n"
+    );
+    std::fs::write(&fx.opts.config_path, &text).unwrap();
+    let err = install(&fx.paths, &local_opts(&fx)).unwrap_err();
+    let message = format!("{err:#}");
+    assert!(
+        message.starts_with("local embedding was not switched on: "),
+        "{message}"
+    );
+    assert!(message.contains("keep_alive"), "{message}");
+    assert_eq!(std::fs::read_to_string(&fx.opts.config_path).unwrap(), text);
+    let cfg = rhebok::config::Config::load_from(&fx.opts.config_path);
+    assert_eq!(cfg.embed.model, rhebok::embed::choice::QWEN3.model);
+    assert_eq!(cfg.embed.backend, rhebok::config::EmbedBackend::Ollama);
+}
+
+#[test]
+fn a_local_install_refused_for_keep_alive_forever_leaves_a_qwen3_config_untouched() {
+    assert_a_qwen3_install_is_left_alone_when_local_is_refused("-1");
+}
+
+#[test]
+fn a_local_install_refused_for_a_short_keep_alive_leaves_a_qwen3_config_untouched() {
+    assert_a_qwen3_install_is_left_alone_when_local_is_refused("30s");
+}
+
+#[cfg(feature = "local-embed")]
+#[test]
+fn switching_an_ollama_install_to_local_says_to_reindex_once_and_back_keeps_gemma() {
+    let fx = fixture("1.2.3");
+    install(&fx.paths, &fx.opts).unwrap();
+    let opts = InstallOpts {
+        exe: fx.paths.bin.clone(),
+        ..local_opts(&fx)
+    };
+    let report = install(&fx.paths, &opts).unwrap();
+    assert_eq!(
+        report
+            .warnings
+            .iter()
+            .filter(|w| w.contains("rhebok index --reindex"))
+            .count(),
+        1,
+        "{:?}",
+        report.warnings
+    );
+    let cfg = rhebok::config::Config::load_from(&fx.opts.config_path);
+    assert_eq!(cfg.embed.backend, rhebok::config::EmbedBackend::Local);
+
+    let back = InstallOpts {
+        exe: fx.paths.bin.clone(),
+        embed_backend: Some(rhebok::config::EmbedBackend::Ollama),
+        ..clone_opts(&fx.opts)
+    };
+    let report = install(&fx.paths, &back).unwrap();
+    let cfg = rhebok::config::Config::load_from(&fx.opts.config_path);
+    assert_eq!(cfg.embed.backend, rhebok::config::EmbedBackend::Ollama);
+    assert_eq!(cfg.embed.model, rhebok::embed::choice::GEMMA.model);
+    assert!(
+        !report.warnings.iter().any(|w| w.contains("--reindex")),
+        "the same model on Ollama stamps the same index: {:?}",
         report.warnings
     );
 }

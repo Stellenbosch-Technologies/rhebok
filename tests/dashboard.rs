@@ -3202,3 +3202,269 @@ fn with_entities_off_the_graph_draws_no_extracted_entity_but_keeps_the_others() 
     names.sort();
     assert_eq!(names, vec!["Graham Kendall", "Lone Person", "alpha"]);
 }
+
+struct SpawnedDashboard {
+    child: std::process::Child,
+    addr: std::net::SocketAddr,
+}
+
+impl Drop for SpawnedDashboard {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn spawn_dashboard(dir: &std::path::Path) -> SpawnedDashboard {
+    use std::io::BufRead;
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_rhebok"))
+        .env("RHEBOK_DB", dir.join("db"))
+        .env("RHEBOK_CONFIG", dir.join("config.toml"))
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", &home)
+        .env("CODEX_HOME", home.join(".codex"))
+        .env("ORT_DYLIB_PATH", "/nonexistent")
+        .env_remove("RHEBOK_EMBED_URL")
+        .env_remove("RHEBOK_EMBED_MODEL")
+        .env_remove("RHEBOK_EMBED_TOKEN")
+        .args(["dashboard", "--port", "0", "--no-open"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut first = String::new();
+    std::io::BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut first)
+        .unwrap();
+    let addr = first
+        .trim()
+        .rsplit("http://")
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    SpawnedDashboard { child, addr }
+}
+
+const GEMMA_CONFIG: &str = "sources = []\nindex_transcripts = false\nindex_codex_sessions = false\n\n[embed]\nollama_url = \"http://127.0.0.1:1\"\nmodel = \"embeddinggemma-2:270m-bf16-text\"\ndimensions = 512\n";
+
+#[test]
+fn the_local_embed_view_names_a_missing_runtime_and_missing_model_files() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("config.toml"), GEMMA_CONFIG).unwrap();
+    let dashboard = spawn_dashboard(dir.path());
+
+    let (status, body) = get(dashboard.addr, "/api/embed/local");
+    assert_eq!(status, 200, "{body}");
+    let v = json(&body);
+    assert_eq!(v["supported"], cfg!(feature = "local-embed"), "{v}");
+    if v["supported"] == false {
+        assert!(v["reason"].is_string(), "{v}");
+    } else {
+        assert!(v["reason"].is_null(), "{v}");
+    }
+    assert!(v["runtime"].is_null(), "{v}");
+    let files = v["files"].as_str().unwrap();
+    assert!(files.contains("missing"), "{v}");
+    assert!(v["server"].is_null(), "{v}");
+    assert!(v["load_failure"].is_null(), "{v}");
+    assert_eq!(v["backend"], "ollama", "{v}");
+    assert_eq!(v["gemma"], true, "{v}");
+    assert!(
+        v["process"]
+            .as_str()
+            .unwrap()
+            .contains("cannot start until the model files are in place"),
+        "{v}"
+    );
+    assert_eq!(
+        v["setup"],
+        serde_json::json!({ "running": false, "ok": null, "code": null, "log": null, "error": null }),
+        "{v}"
+    );
+}
+
+#[test]
+fn local_embedding_setup_is_refused_from_a_foreign_origin_and_its_failure_is_recorded() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config.toml");
+    std::fs::write(&config, GEMMA_CONFIG).unwrap();
+    let dashboard = spawn_dashboard(dir.path());
+
+    let (status, body) = post(
+        dashboard.addr,
+        "/api/embed/local",
+        Some("http://evil.example"),
+    );
+    assert_eq!(status, 409, "{body}");
+    assert!(body.contains("origin"), "{body}");
+    let untouched = json(&get(dashboard.addr, "/api/embed/local").1)["setup"].clone();
+    assert_eq!(untouched["running"], false, "{untouched}");
+    assert!(untouched["ok"].is_null(), "{untouched}");
+
+    let origin = own_origin(dashboard.addr);
+    let (status, body) = post(dashboard.addr, "/api/embed/local", Some(&origin));
+    assert_eq!(status, 202, "{body}");
+    assert_eq!(json(&body)["started"], true, "{body}");
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let setup = loop {
+        let (_, body) = get(dashboard.addr, "/api/embed/local");
+        let setup = json(&body)["setup"].clone();
+        if setup["running"] == false && !setup["ok"].is_null() {
+            break setup;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "setup never finished: {body}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    assert_eq!(setup["ok"], false, "{setup}");
+    assert_ne!(setup["code"], 0, "{setup}");
+    let error = setup["error"].as_str().unwrap_or_default();
+    if cfg!(feature = "local-embed") {
+        assert!(error.contains(rhebok::onnx::RUNTIME_INSTALL), "{setup}");
+    } else {
+        assert!(!error.is_empty(), "{setup}");
+    }
+    assert!(!error.contains('\n'), "{setup}");
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), GEMMA_CONFIG);
+    assert!(!dir.path().join("models").exists());
+    let log = std::fs::read_to_string(dir.path().join("db.log")).unwrap();
+    if cfg!(feature = "local-embed") {
+        assert!(log.contains(rhebok::onnx::RUNTIME_INSTALL), "{log}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn local_embedding_setup_spawns_embed_setup_without_yes_refuses_a_second_and_records_the_exit() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("db");
+    let cli = dir.path().join("fake-rhebok");
+    let argv = dir.path().join("argv");
+    let go = dir.path().join("go");
+    std::fs::write(
+        &cli,
+        format!(
+            "#!/bin/sh\necho \"$@\" > '{}'\nwhile [ ! -f '{}' ]; do sleep 0.05; done\nexit 3\n",
+            argv.display(),
+            go.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    use rhebok::dashboard::core::embed::{local_setup_status, start_local_setup};
+    assert!(!local_setup_status(&db).running);
+    let config = dir.path().join("config.toml");
+    let started = start_local_setup(&db, &config, &cli).unwrap();
+    assert!(started.started);
+    assert!(local_setup_status(&db).running);
+    assert!(matches!(
+        start_local_setup(&db, &config, &cli),
+        Err(rhebok::dashboard::core::DashboardError::Conflict(_))
+    ));
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !argv.is_file() || std::fs::read_to_string(&argv).unwrap().is_empty() {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let line = std::fs::read_to_string(&argv).unwrap();
+    assert_eq!(
+        line.trim(),
+        format!(
+            "embed-setup --outcome-file {}",
+            db.with_extension("embedsetup.outcome").display()
+        ),
+        "{line}"
+    );
+    assert!(!line.contains("--yes"), "{line}");
+    assert!(!line.contains("install"), "{line}");
+
+    std::fs::write(&go, "").unwrap();
+    let status = loop {
+        let status = local_setup_status(&db);
+        if !status.running {
+            break status;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    assert_eq!(status.ok, Some(false));
+    assert_eq!(status.code, Some(3));
+    assert_eq!(
+        status.log.as_deref(),
+        Some(db.with_extension("log").to_str().unwrap())
+    );
+    let again = start_local_setup(&db, &config, &cli).unwrap();
+    assert!(again.started);
+}
+
+#[test]
+fn local_embedding_setup_is_refused_for_a_saved_model_that_is_not_gemma() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config.toml");
+    let qwen = "sources = []\nindex_transcripts = false\nindex_codex_sessions = false\n\n[embed]\nollama_url = \"http://127.0.0.1:1\"\nmodel = \"qwen3-embedding:0.6b\"\n";
+    std::fs::write(&config, qwen).unwrap();
+    let dashboard = spawn_dashboard(dir.path());
+
+    let origin = own_origin(dashboard.addr);
+    let (status, body) = post(dashboard.addr, "/api/embed/local", Some(&origin));
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(
+        json(&body)["error"],
+        rhebok::config::check::LOCAL_GEMMA_ONLY,
+        "{body}"
+    );
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), qwen);
+    assert!(!dir.path().join("config.toml.bak").exists());
+    assert!(!dir.path().join("db.embedsetup").exists());
+    let setup = json(&get(dashboard.addr, "/api/embed/local").1)["setup"].clone();
+    assert!(setup["log"].is_null(), "{setup}");
+}
+
+#[test]
+fn local_embedding_setup_is_refused_for_a_config_that_runs_the_default_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config.toml");
+    let default_model = "sources = []\nindex_transcripts = false\nindex_codex_sessions = false\n\n[embed]\nollama_url = \"http://127.0.0.1:1\"\n";
+    std::fs::write(&config, default_model).unwrap();
+    let dashboard = spawn_dashboard(dir.path());
+
+    let origin = own_origin(dashboard.addr);
+    let (status, body) = post(dashboard.addr, "/api/embed/local", Some(&origin));
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(
+        json(&body)["error"],
+        rhebok::config::check::LOCAL_GEMMA_ONLY,
+        "{body}"
+    );
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), default_model);
+    assert!(!dir.path().join("config.toml.bak").exists());
+    assert!(!dir.path().join("db.embedsetup").exists());
+}
+
+#[test]
+fn the_local_embed_view_names_a_missing_runtime_once_the_model_files_are_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("config.toml"), GEMMA_CONFIG).unwrap();
+    let models = dir.path().join("models").join("embeddinggemma-2");
+    std::fs::create_dir_all(&models).unwrap();
+    for file in rhebok::local::files::FILES {
+        std::fs::File::create(models.join(file.local))
+            .unwrap()
+            .set_len(file.bytes)
+            .unwrap();
+    }
+    let dashboard = spawn_dashboard(dir.path());
+
+    let v = json(&get(dashboard.addr, "/api/embed/local").1);
+    assert_eq!(v["files"], "ok", "{v}");
+    assert_eq!(v["process"], rhebok::status::PROCESS_NEEDS_RUNTIME, "{v}");
+}

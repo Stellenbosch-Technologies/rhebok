@@ -31,6 +31,22 @@ impl Sandbox {
         sandbox
     }
 
+    fn point_at(&self, ollama: &str) {
+        let config = self.dir.path().join("config.toml");
+        let text = std::fs::read_to_string(&config).unwrap();
+        let replaced: String = text
+            .lines()
+            .map(|line| {
+                if line.starts_with("ollama_url") {
+                    format!("ollama_url = \"{ollama}\"\n")
+                } else {
+                    format!("{line}\n")
+                }
+            })
+            .collect();
+        std::fs::write(config, replaced).unwrap();
+    }
+
     fn db(&self) -> PathBuf {
         self.dir.path().join("db")
     }
@@ -143,4 +159,71 @@ fn compact_keeps_the_vectors_of_a_partly_embedded_index_and_backfill_still_drain
     assert_eq!(sandbox.pending(), 0);
     assert_eq!(sandbox.manifest()["rows_with_vectors"], 3);
     assert!(Path::new(&sandbox.db()).join("pack.vec").exists());
+}
+
+fn vector_for(text: &str) -> Vec<f32> {
+    let mut vector = vec![0.0_f32; 512];
+    let slot = if text.contains("walrus") {
+        1
+    } else if text.contains("zebrafish") {
+        2
+    } else {
+        3
+    };
+    vector[slot] = 1.0;
+    vector
+}
+
+#[test]
+fn backfill_lets_an_index_run_while_it_embeds_and_never_stores_a_vector_for_changed_text() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let sandbox = Sandbox::with_three_unembedded_notes();
+    let first = Arc::new(AtomicBool::new(true));
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let (first_call, record) = (first.clone(), seen.clone());
+    let (db, root) = (sandbox.db(), sandbox.dir.path().to_path_buf());
+    let ollama = crate::common::fake_ollama_answering(move |inputs| {
+        if first_call.swap(false, Ordering::SeqCst) {
+            std::fs::write(
+                root.join("notes").join("a.md"),
+                "# Alpha\n\nThe walrus migration log.",
+            )
+            .unwrap();
+            let reindex = std::process::Command::new(env!("CARGO_BIN_EXE_rhebok"))
+                .args(["index", "--no-embed"])
+                .env("RHEBOK_DB", &db)
+                .env("RHEBOK_CONFIG", root.join("config.toml"))
+                .env("HOME", &root)
+                .output()
+                .unwrap();
+            record.lock().unwrap().push(format!(
+                "reindex: {} {}",
+                reindex.status.success(),
+                String::from_utf8_lossy(&reindex.stderr).trim()
+            ));
+        }
+        inputs.iter().map(|text| vector_for(text)).collect()
+    });
+    sandbox.point_at(&ollama);
+
+    sandbox.run(&["index", "--backfill"]);
+
+    let seen = seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert!(seen[0].starts_with("reindex: true"), "{seen:?}");
+    assert_eq!(sandbox.pending(), 0);
+    let rows = Store::open_existing(&sandbox.db(), 512)
+        .unwrap()
+        .all_rows_for_pack()
+        .unwrap();
+    let (_, alpha) = rows
+        .iter()
+        .find(|(record, _)| record.text.contains("walrus"))
+        .expect("the edited note is indexed");
+    assert!(
+        alpha[1] > 0.99,
+        "a vector for the old text was stored: {alpha:?}"
+    );
 }

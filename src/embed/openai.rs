@@ -23,11 +23,7 @@ impl OpenAiEmbedder {
             wire_model: remote.model.clone(),
             stamped_model: cfg.model.clone(),
             token: remote.token.clone(),
-            scheme: cfg
-                .prefix_scheme
-                .as_deref()
-                .and_then(PrefixScheme::parse)
-                .unwrap_or_else(|| PrefixScheme::for_model(&cfg.model)),
+            scheme: PrefixScheme::configured(cfg),
             dims: cfg.dimensions,
             batch: cfg.batch.max(1),
             client: reqwest::blocking::Client::builder()

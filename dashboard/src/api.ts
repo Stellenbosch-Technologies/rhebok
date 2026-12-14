@@ -174,7 +174,7 @@ export type InstallState = {
   root: string; binary: string; exe: string;
   checks: InstallCheck[];
   config: { path: string; errors: FieldError[] };
-  embed: { backend: "ollama" | "remote"; url: string | null; model: string | null };
+  embed: { backend: "ollama" | "remote" | "local"; url: string | null; model: string | null };
 };
 export const getInstall = () => j<InstallState>("/api/install");
 export async function startUpdate(): Promise<void> {
@@ -204,6 +204,7 @@ export type WeightOverrides = {
 };
 export type SurfaceSettings = { quality: QualityTier | null; threshold: number; max_tokens: number; weights: WeightOverrides };
 export type EmbedSettings = {
+  backend: "ollama" | "local"; index_backend: "auto" | "ollama" | "local";
   model: string; dimensions: number; ollama_url: string; keep_alive: number | string;
   concurrency: number; batch: number; chunk_tokens: number;
   prefix_scheme: "qwen3" | "nomic" | "e5" | "gemma" | "plain" | null;
@@ -286,7 +287,7 @@ export type EmbedEndpointResult =
   | { kind: "invalid"; errors: FieldError[]; error: string };
 export type EmbedTest = {
   ok: boolean; latency_ms: number; dimensions: number | null;
-  backend: "ollama" | "remote"; url: string | null; model: string | null; error?: string;
+  backend: "ollama" | "remote" | "local"; url: string | null; model: string | null; error?: string;
 };
 
 async function postForStatus(path: string, body: unknown): Promise<{ status: number; payload: unknown }> {
@@ -331,6 +332,24 @@ export async function testEmbedding(): Promise<EmbedTest> {
   const { status, payload } = await postForStatus("/api/embed/test", {});
   if (status === 200) return payload as EmbedTest;
   throw failure("/api/embed/test", status, payload);
+}
+export type LocalServer = { pid: number; rss_bytes: number; idle_secs: number; served: number };
+export type LocalSetup = {
+  running: boolean; ok: boolean | null; code: number | null; log: string | null; error: string | null;
+};
+export type LocalEmbed = {
+  supported: boolean; reason: string | null; backend: "ollama" | "remote" | "local"; gemma: boolean;
+  runtime: string | null; files: string; model_dir: string; server: LocalServer | null;
+  load_failure: string | null; socket_too_long: boolean; process: string; runtime_install: string; setup: LocalSetup;
+};
+export const getLocalEmbed = () => j<LocalEmbed>("/api/embed/local");
+export type LocalSetupStart = { kind: "started"; pid: number } | { kind: "refused"; error: string };
+export async function startLocalSetup(): Promise<LocalSetupStart> {
+  const { status, payload } = await postForStatus("/api/embed/local", {});
+  const p = payload as { pid?: number; error?: string } | null;
+  if (status === 202) return { kind: "started", pid: p?.pid ?? 0 };
+  if (status === 409) return { kind: "refused", error: p?.error ?? "local embedding is already being set up" };
+  throw failure("/api/embed/local", status, payload);
 }
 export type IndexStart = { kind: "started"; pid: number; reindex: boolean } | { kind: "busy"; error: string };
 export async function startIndex(reindex = false): Promise<IndexStart> {

@@ -10,6 +10,12 @@ use std::path::{Path, PathBuf};
 
 pub const MAX_SOCKET_PATH: usize = 103;
 
+pub const SOCKET_PATH_TOO_LONG: &str = "the data folder's path is too long for the embed process's socket; point RHEBOK_DB at a shorter path";
+
+pub fn fits(path: &Path) -> bool {
+    path.as_os_str().len() <= MAX_SOCKET_PATH
+}
+
 pub fn socket_path() -> PathBuf {
     Config::db_path().with_extension("embed.sock")
 }

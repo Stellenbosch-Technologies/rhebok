@@ -966,13 +966,14 @@ pub fn export_at(root: &Path, dims: usize) -> Result<Vec<ExportRow>> {
 }
 
 pub fn import(cfg: &Config, rows: &[ExportRow]) -> Result<(usize, usize)> {
-    let embed = cfg.embed.clone();
-    import_at(
-        &default_root(),
-        cfg,
-        &move || crate::embed::for_config(&embed),
-        rows,
-    )
+    let embedder = shared_bulk_embedder(cfg)?;
+    import_at(&default_root(), cfg, &embedder, rows)
+}
+
+fn shared_bulk_embedder(cfg: &Config) -> Result<impl Fn() -> Result<Box<dyn Embedder>>> {
+    let shared: std::sync::Arc<dyn Embedder> =
+        std::sync::Arc::from(crate::embed::bulk::for_bulk(cfg)?.embedder);
+    Ok(move || Ok(Box::new(shared.clone()) as Box<dyn Embedder>))
 }
 
 pub fn import_at(
@@ -1079,10 +1080,8 @@ fn remember_many_at(
 }
 
 pub fn rebuild(cfg: &Config) -> Result<usize> {
-    let embed = cfg.embed.clone();
-    rebuild_at(&default_root(), cfg, &move || {
-        crate::embed::for_config(&embed)
-    })
+    let embedder = shared_bulk_embedder(cfg)?;
+    rebuild_at(&default_root(), cfg, &embedder)
 }
 
 pub fn rebuild_at(

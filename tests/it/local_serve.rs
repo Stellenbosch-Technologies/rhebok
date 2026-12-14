@@ -146,3 +146,37 @@ fn a_server_that_loads_and_exits_when_asked_clears_its_start_and_failure_markers
     assert!(!marker.exists(), "{stderr}");
     assert!(!failure.exists(), "{stderr}");
 }
+
+#[test]
+fn a_bind_failure_is_recorded_for_status_and_the_next_prompt() {
+    let dir = short_dir();
+    std::fs::create_dir(dir.path().join("db.embed.sock")).unwrap();
+    std::fs::write(dir.path().join("db.embed.sock").join("x"), "").unwrap();
+    let mut child = embed_serve(dir.path());
+    let status = wait_within(&mut child, Duration::from_secs(5));
+    let stderr = stderr_of(child);
+    assert_eq!(status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("could not bind its socket"), "{stderr}");
+    let recorded = std::fs::read_to_string(dir.path().join("db.efail")).unwrap_or_default();
+    assert!(
+        recorded.starts_with("could not bind its socket: "),
+        "{recorded:?} {stderr}"
+    );
+    assert!(recorded.contains("db.embed.sock"), "{recorded}");
+    assert!(!recorded.contains('\n'), "{recorded}");
+}
+
+#[test]
+fn a_data_folder_too_deep_for_the_socket_is_not_recorded_as_a_load_failure() {
+    let dir = short_dir();
+    let deep = dir
+        .path()
+        .join("d".repeat(rhebok::local::socket::MAX_SOCKET_PATH));
+    std::fs::create_dir_all(&deep).unwrap();
+    let mut child = embed_serve(&deep);
+    let status = wait_within(&mut child, Duration::from_secs(5));
+    let stderr = stderr_of(child);
+    assert_eq!(status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("RHEBOK_DB"), "{stderr}");
+    assert!(!deep.join("db.efail").exists(), "{stderr}");
+}

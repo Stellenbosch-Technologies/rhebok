@@ -1,4 +1,6 @@
-use rhebok::local::files::{download_from, verify_against, FileSpec, FilesProblem};
+use rhebok::local::files::{
+    download_from, download_within, verify_against, FileSpec, FilesProblem,
+};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -20,6 +22,7 @@ fn spec(remote: &'static str, local: &'static str, bytes: &[u8]) -> FileSpec {
         remote,
         local,
         sha256: leak(sha_hex(bytes)),
+        bytes: bytes.len() as u64,
     }
 }
 
@@ -141,6 +144,136 @@ fn a_file_with_the_wrong_hash_is_refused() {
     let err = download_from(&base, &dir, &specs, &mut |_, _, _| {}).unwrap_err();
     assert!(format!("{err:#}").contains("model.onnx"));
     assert!(!dir.join("model.onnx").exists());
+    assert!(!partial_of(&dir).join("model.onnx").exists());
+}
+
+fn partial_of(dir: &Path) -> std::path::PathBuf {
+    std::path::PathBuf::from(format!("{}.partial", dir.display()))
+}
+
+#[test]
+fn a_server_that_answers_an_error_status_fails_naming_the_file_and_leaves_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = dir_in(&tmp);
+    let (specs, mut routes) = three();
+    routes.retain(|(path, _)| !path.ends_with("tokenizer.json"));
+    let (base, _) = serve(routes);
+    let err = download_from(&base, &dir, &specs, &mut |_, _, _| {}).unwrap_err();
+    let message = format!("{err:#}");
+    assert!(
+        message.contains("tokenizer.json") && message.contains("404"),
+        "{message}"
+    );
+    assert!(!dir.join("tokenizer.json").exists());
+    assert!(!partial_of(&dir).join("tokenizer.json").exists());
+}
+
+#[test]
+fn a_partial_file_that_already_verifies_is_moved_into_place_not_fetched() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = dir_in(&tmp);
+    let (specs, routes) = three();
+    let (base, hits) = serve(routes);
+    std::fs::create_dir_all(partial_of(&dir)).unwrap();
+    std::fs::write(partial_of(&dir).join("model.onnx_data"), b"weights-weights").unwrap();
+    download_from(&base, &dir, &specs, &mut |_, _, _| {}).unwrap();
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+    verify_against(&dir, &specs).unwrap();
+    assert!(!partial_of(&dir).exists());
+}
+
+#[test]
+fn a_partial_file_that_does_not_verify_is_fetched_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = dir_in(&tmp);
+    let (specs, routes) = three();
+    let (base, hits) = serve(routes);
+    std::fs::create_dir_all(partial_of(&dir)).unwrap();
+    std::fs::write(partial_of(&dir).join("model.onnx_data"), b"weights-").unwrap();
+    download_from(&base, &dir, &specs, &mut |_, _, _| {}).unwrap();
+    assert_eq!(hits.load(Ordering::SeqCst), 3);
+    verify_against(&dir, &specs).unwrap();
+}
+
+fn serve_slowly(body: &'static [u8], pause: std::time::Duration, every: usize) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let _ = stream.set_nodelay(true);
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            for chunk in body.chunks(every) {
+                if stream
+                    .write_all(chunk)
+                    .and_then(|_| stream.flush())
+                    .is_err()
+                {
+                    break;
+                }
+                std::thread::sleep(pause);
+            }
+        }
+    });
+    format!("http://{addr}")
+}
+
+fn one_file(body: &[u8]) -> [FileSpec; 1] {
+    [spec("tokenizer.json", "tokenizer.json", body)]
+}
+
+#[test]
+fn a_download_that_stalls_past_the_limit_fails_and_leaves_no_partial_file() {
+    const BODY: &[u8] = b"0123456789";
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = dir_in(&tmp);
+    let base = serve_slowly(BODY, std::time::Duration::from_secs(4), 4);
+    let started = std::time::Instant::now();
+    let err = download_within(
+        &base,
+        &dir,
+        &one_file(BODY),
+        std::time::Duration::from_secs(1),
+        &mut |_, _, _| {},
+    )
+    .unwrap_err();
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(4),
+        "the stall limit did not fire: {:?}",
+        started.elapsed()
+    );
+    assert!(format!("{err:#}").contains("tokenizer.json"), "{err:#}");
+    assert!(!partial_of(&dir).join("tokenizer.json").exists());
+    assert!(!dir.join("tokenizer.json").exists());
+}
+
+#[test]
+fn a_slow_download_that_keeps_moving_is_not_cut_off_by_the_stall_limit() {
+    const BODY: &[u8] = b"0123456789";
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = dir_in(&tmp);
+    let base = serve_slowly(BODY, std::time::Duration::from_millis(400), 2);
+    let started = std::time::Instant::now();
+    download_within(
+        &base,
+        &dir,
+        &one_file(BODY),
+        std::time::Duration::from_secs(1),
+        &mut |_, _, _| {},
+    )
+    .unwrap();
+    assert!(
+        started.elapsed() > std::time::Duration::from_millis(1200),
+        "the body arrived faster than the stall limit, so this proves nothing: {:?}",
+        started.elapsed()
+    );
+    assert_eq!(std::fs::read(dir.join("tokenizer.json")).unwrap(), BODY);
 }
 
 #[test]
