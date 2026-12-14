@@ -309,9 +309,151 @@ pub struct Usage {
 #[derive(Debug, serde::Serialize)]
 #[serde(tag = "backend", rename_all = "snake_case")]
 pub enum Embed {
-    Misconfigured { error: String },
-    Remote { url: String, model: String },
-    Ollama { url: String },
+    Misconfigured {
+        error: String,
+    },
+    Remote {
+        url: String,
+        model: String,
+    },
+    Ollama {
+        url: String,
+    },
+    Local {
+        model_dir: std::path::PathBuf,
+        #[serde(serialize_with = "files_state")]
+        files: Result<(), String>,
+        server: Option<crate::local::protocol::Stats>,
+        runtime: Option<std::path::PathBuf>,
+        load_failure: Option<String>,
+        socket_too_long: bool,
+        last_index: Option<(crate::embed::bulk::ChosenBackend, String)>,
+        index_backend: crate::config::IndexBackend,
+    },
+}
+
+fn files_state<S: serde::Serializer>(
+    files: &Result<(), String>,
+    out: S,
+) -> Result<S::Ok, S::Error> {
+    match files {
+        Ok(()) => out.serialize_str("ok"),
+        Err(problem) => out.serialize_str(problem),
+    }
+}
+
+fn idle_text(secs: u64) -> String {
+    match secs {
+        0..=59 => format!("{secs}s"),
+        60..=3599 => format!("{}m", secs / 60),
+        _ => format!("{}h", secs / 3600),
+    }
+}
+
+pub struct LocalSnapshot {
+    pub model_dir: std::path::PathBuf,
+    pub files: Result<(), String>,
+    pub server: Option<crate::local::protocol::Stats>,
+    pub runtime: Option<std::path::PathBuf>,
+    pub load_failure: Option<String>,
+    pub socket_too_long: bool,
+}
+
+pub const PROCESS_NEEDS_RUNTIME: &str = crate::onnx::PROCESS_NEEDS_RUNTIME;
+
+impl LocalSnapshot {
+    pub fn read(cfg: &Config) -> LocalSnapshot {
+        let model_dir = crate::local::files::model_dir();
+        let files = match crate::local::files::first_problem_by_stat(&model_dir) {
+            None => Ok(()),
+            Some(problem) => Err(problem.to_string()),
+        };
+        let socket = crate::local::socket::socket_path();
+        let socket_too_long = !crate::local::socket::fits(&socket);
+        let server = crate::embed::local::LocalEmbedder::with_parts(
+            &cfg.embed,
+            socket,
+            Box::new(|| Ok(None)),
+        )
+        .running_stats(crate::embed::local::STATS_PEEK_LIMIT);
+        let load_failure = match server {
+            Some(_) => None,
+            None => crate::embed::local::unresolved_load_failure(),
+        };
+        LocalSnapshot {
+            model_dir,
+            files,
+            server,
+            runtime: crate::onnx::locate_runtime(cfg.pdf.ort_dylib_path.as_deref()),
+            load_failure,
+            socket_too_long,
+        }
+    }
+
+    pub fn process_line(&self) -> String {
+        process_line(
+            &self.server,
+            &self.load_failure,
+            &self.files,
+            &self.runtime,
+            self.socket_too_long,
+        )
+    }
+}
+
+pub fn process_line(
+    server: &Option<crate::local::protocol::Stats>,
+    load_failure: &Option<String>,
+    files: &Result<(), String>,
+    runtime: &Option<std::path::PathBuf>,
+    socket_too_long: bool,
+) -> String {
+    match (server, load_failure, files) {
+        (Some(s), _, _) => format!(
+            "process {}, {} MB, idle {}",
+            s.pid,
+            s.rss_bytes / (1024 * 1024),
+            idle_text(s.idle_secs)
+        ),
+        (None, Some(reason), _) => {
+            format!("the embed process failed to load the model \u{2014} {reason}")
+        }
+        (None, None, _) if socket_too_long => format!(
+            "process cannot start \u{2014} {}",
+            crate::local::socket::SOCKET_PATH_TOO_LONG
+        ),
+        (None, None, Err(_)) => "process not running \u{2014} it cannot start until \
+             the model files are in place"
+            .to_string(),
+        (None, None, Ok(())) if runtime.is_none() => PROCESS_NEEDS_RUNTIME.to_string(),
+        (None, None, Ok(())) => {
+            "process not running \u{2014} it starts with the next prompt".to_string()
+        }
+    }
+}
+
+fn local_embed(cfg: &Config, db: &std::path::Path) -> Embed {
+    if cfg.embed.remote.is_some() {
+        return Embed::Misconfigured {
+            error: crate::config::check::LOCAL_REMOTE_CONFLICT.to_string(),
+        };
+    }
+    if !cfg!(feature = "local-embed") {
+        return Embed::Misconfigured {
+            error: crate::config::check::NO_LOCAL_EMBED_BUILD.to_string(),
+        };
+    }
+    let snapshot = LocalSnapshot::read(cfg);
+    Embed::Local {
+        model_dir: snapshot.model_dir,
+        files: snapshot.files,
+        server: snapshot.server,
+        runtime: snapshot.runtime,
+        load_failure: snapshot.load_failure,
+        socket_too_long: snapshot.socket_too_long,
+        last_index: crate::embed::bulk::last_choice(db),
+        index_backend: cfg.embed.index_backend,
+    }
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -440,6 +582,7 @@ pub fn gather(cfg: &Config) -> StatusReport {
     };
     let embed = match (&cfg.embed.remote, &cfg.embed.remote_error) {
         (_, Some(e)) => Embed::Misconfigured { error: e.clone() },
+        _ if cfg.embed.backend == crate::config::EmbedBackend::Local => local_embed(cfg, &db),
         (Some(r), None) => Embed::Remote {
             url: r.url.clone(),
             model: r.model.clone(),
@@ -760,6 +903,50 @@ impl StatusReport {
                 writeln!(out, "embed:      {url} (model {model}; ollama bypassed)")?
             }
             Embed::Ollama { url } => writeln!(out, "embed:      {url} (ollama)")?,
+            Embed::Local {
+                files,
+                server,
+                runtime,
+                load_failure,
+                socket_too_long,
+                last_index,
+                index_backend,
+                ..
+            } => {
+                let process = process_line(server, load_failure, files, runtime, *socket_too_long);
+                writeln!(out, "embed:      local (embeddinggemma-2, {process})")?;
+                match files {
+                    Ok(()) => writeln!(out, "            model files: ok")?,
+                    Err(problem) => writeln!(out, "            model files: {problem}")?,
+                }
+                match runtime {
+                    Some(path) => writeln!(out, "            onnx runtime: {}", path.display())?,
+                    None => writeln!(
+                        out,
+                        "            onnx runtime: not found \u{2014} {}",
+                        crate::onnx::RUNTIME_INSTALL
+                    )?,
+                }
+                let mode = match index_backend {
+                    crate::config::IndexBackend::Auto => "auto",
+                    crate::config::IndexBackend::Ollama => "ollama",
+                    crate::config::IndexBackend::Local => "local",
+                };
+                match last_index {
+                    Some((chosen, reason)) => {
+                        let name = match chosen {
+                            crate::embed::bulk::ChosenBackend::Ollama => "ollama",
+                            crate::embed::bulk::ChosenBackend::Local => "local",
+                        };
+                        if *index_backend == crate::config::IndexBackend::Auto {
+                            writeln!(out, "indexing:   {name} (auto: {reason})")?
+                        } else {
+                            writeln!(out, "indexing:   {name} ({reason})")?
+                        }
+                    }
+                    None => writeln!(out, "indexing:   decided at the next index ({mode})")?,
+                }
+            }
         }
         writeln!(
             out,

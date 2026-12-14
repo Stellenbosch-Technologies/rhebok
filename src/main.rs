@@ -160,6 +160,11 @@ enum Cmd {
     },
     #[command(hide = true)]
     EmbedServe,
+    #[command(hide = true)]
+    EmbedSetup {
+        #[arg(long)]
+        outcome_file: Option<std::path::PathBuf>,
+    },
     /// Serve the local web dashboard (graph, search, health)
     Dashboard {
         /// Port to bind (default: OS-assigned)
@@ -206,6 +211,11 @@ enum Cmd {
         /// server. Asked on a first interactive install
         #[arg(long, value_name = "MODEL")]
         embed_model: Option<String>,
+        /// Where embedding runs: ollama (the default), or local, on this computer's CPU with
+        /// EmbeddingGemma-2 and no Ollama; local downloads the model (about 1.1 GB) and needs
+        /// ONNX Runtime
+        #[arg(long, value_name = "BACKEND", value_parser = ["ollama", "local"])]
+        embed_backend: Option<String>,
         /// Do not add rhebok's folder to PATH in your shell profile
         #[arg(long)]
         no_modify_path: bool,
@@ -709,12 +719,9 @@ fn run_disconnect(ids: Vec<AgentId>) -> Result<()> {
     Ok(())
 }
 
-pub fn build_indexer(cfg: &Config) -> Result<Indexer> {
+pub fn build_indexer(cfg: &Config, embedder: Box<dyn rhebok::embed::Embedder>) -> Result<Indexer> {
     let store = Store::open(&Config::db_path(), cfg.embed.dimensions)?;
-    Ok(
-        Indexer::new(store, rhebok::embed::for_config(&cfg.embed)?, cfg.clone())
-            .writing_the_live_store(Config::db_path()),
-    )
+    Ok(Indexer::new(store, embedder, cfg.clone()).writing_the_live_store(Config::db_path()))
 }
 
 /// `rhebok search` is ungated, so weights only reorder here and the global
@@ -852,7 +859,15 @@ fn main() -> Result<()> {
     // sound while this process is single-threaded, and this is the last point
     // at which it is. See `resolve_ocr_libraries`.
     rhebok::loaders::pdf::resolve_ocr_libraries();
-    rhebok::onnx::resolve_runtime_path(&cfg);
+    if matches!(&cli.cmd, Cmd::Install { embed_backend: Some(b), .. } if b == "local")
+        || matches!(&cli.cmd, Cmd::EmbedSetup { .. })
+    {
+        let mut local = cfg.clone();
+        local.embed.backend = rhebok::config::EmbedBackend::Local;
+        rhebok::onnx::resolve_runtime_path(&local);
+    } else {
+        rhebok::onnx::resolve_runtime_path(&cfg);
+    }
 
     match cli.cmd {
         Cmd::Index {
@@ -1010,9 +1025,7 @@ fn main() -> Result<()> {
                     &prompt,
                     cwd.as_deref(),
                     session.as_deref(),
-                    |profile| {
-                        rhebok::retrieve_for_profile(&cfg, rhebok::config::Surface::Hook, profile)
-                    },
+                    |profile| rhebok::retrieve_for_prompt_hook(&cfg, profile),
                 )
             } else {
                 rhebok::context::build(&cfg, &prompt, cwd.as_deref())
@@ -1054,10 +1067,12 @@ fn main() -> Result<()> {
             // about to be renamed away: the document vanished with no error.
             // `SessionStart` spawns an indexer every session, so that race is
             // routine, not theoretical.
+            let bulk = rhebok::embed::bulk::for_bulk(&cfg)?;
             let _lock = rhebok::index::IndexLock::acquire(&Config::db_path()).ok_or_else(|| {
                 anyhow::anyhow!("`rhebok index` is running; try again once it finishes")
             })?;
-            let idx = build_indexer(&cfg)?;
+            bulk.announcement.announce(&Config::db_path());
+            let idx = build_indexer(&cfg, bulk.embedder)?;
             let stats = idx.index_documents(std::slice::from_ref(&doc))?;
 
             // Resolve against the WHOLE corpus, not just this document.
@@ -1435,6 +1450,37 @@ fn main() -> Result<()> {
         }
         Cmd::Mcp => rhebok::mcp::serve(cfg)?,
         Cmd::EmbedServe => std::process::exit(rhebok::local::serve_cmd::run(&cfg)),
+        Cmd::EmbedSetup { outcome_file } => {
+            let run = outcome_file
+                .as_deref()
+                .map(rhebok::dashboard::core::embed::begin_setup_run)
+                .transpose()?;
+            let report = rhebok::setup::local::set_up(
+                &Config::config_path(),
+                cfg.embed.remote.is_some() || cfg.embed.remote_error.is_some(),
+                &rhebok::local::socket::socket_path(),
+                || rhebok::setup::local::runtime_ready(cfg.pdf.ort_dylib_path.as_deref()),
+                |out| {
+                    rhebok::setup::local::fetch_model(
+                        rhebok::local::files::HF_BASE,
+                        &rhebok::local::files::model_dir(),
+                        &rhebok::local::files::FILES,
+                        out,
+                    )
+                },
+                &mut std::io::stderr(),
+            );
+            if let Some(run) = run {
+                run.finish(&report);
+            }
+            let report = report?;
+            for line in &report.lines {
+                println!("{line}");
+            }
+            for warning in &report.warnings {
+                eprintln!("! {warning}");
+            }
+        }
         Cmd::Hook { which, agent } => rhebok::hook::run_for(
             &which,
             rhebok::hook::PromptAgent::parse(&agent)
@@ -1481,12 +1527,22 @@ fn main() -> Result<()> {
             yes,
             quiet,
             embed_model,
+            embed_backend,
             no_modify_path,
         } => {
             let asked = embed_model
                 .as_deref()
                 .map(rhebok::embed::source::parse)
                 .transpose()?;
+            let local = embed_backend.as_deref() == Some("local");
+            if local {
+                rhebok::setup::local::check(
+                    cfg.embed.remote.is_some() || cfg.embed.remote_error.is_some(),
+                    asked.as_ref(),
+                    &rhebok::local::socket::socket_path(),
+                    || rhebok::setup::local::runtime_ready(cfg.pdf.ort_dylib_path.as_deref()),
+                )?;
+            }
             let mut paths = rhebok::setup::Paths::from_env();
             if no_modify_path {
                 paths.shell = None;
@@ -1514,6 +1570,7 @@ fn main() -> Result<()> {
             let interactive = !yes && !quiet && std::io::IsTerminal::is_terminal(&std::io::stdin());
             let remote = cfg.embed.remote.is_some() || cfg.embed.remote_error.is_some();
             let source = match asked {
+                _ if local => None,
                 Some(source) => Some(source),
                 None if !remote && !yes && !quiet && first_install => Some(choose_embed_on_stdin()),
                 None => None,
@@ -1542,7 +1599,24 @@ fn main() -> Result<()> {
             } else {
                 cfg
             };
+            let fetched = if local {
+                Some(rhebok::setup::local::fetch_model(
+                    rhebok::local::files::HF_BASE,
+                    &rhebok::local::files::model_dir(),
+                    &rhebok::local::files::FILES,
+                    &mut std::io::stderr(),
+                )?)
+            } else {
+                None
+            };
             let mut model_cfg = cfg.clone();
+            if embed_backend.is_some() {
+                model_cfg.embed.backend = if local {
+                    rhebok::config::EmbedBackend::Local
+                } else {
+                    rhebok::config::EmbedBackend::Ollama
+                };
+            }
             if let Some(choice) = embed {
                 model_cfg.embed.model = choice.model.to_string();
             }
@@ -1559,6 +1633,11 @@ fn main() -> Result<()> {
                 ollama_url: cfg.embed.ollama_url.clone(),
                 models: rhebok::setup::ollama::ollama_models(&model_cfg),
                 embed,
+                embed_backend: match embed_backend.as_deref() {
+                    Some("local") => Some(rhebok::config::EmbedBackend::Local),
+                    Some(_) => Some(rhebok::config::EmbedBackend::Ollama),
+                    None => None,
+                },
                 confirm: confirm_on_stdin,
                 pull: rhebok::setup::ollama::pull,
                 app: cfg!(target_os = "macos").then(|| rhebok::setup::app::AppOpts {
@@ -1574,6 +1653,7 @@ fn main() -> Result<()> {
                 }),
             };
             let mut report = rhebok::setup::install::install(&paths, &opts)?;
+            report.lines.extend(fetched);
             if let Some(model) = &custom_ollama {
                 match rhebok::embed::probe::ollama_dimensions(&cfg.embed.ollama_url, model) {
                     Ok(dimensions) => rhebok::setup::model::apply_custom(
@@ -1761,6 +1841,90 @@ fn main() -> Result<()> {
     Ok(())
 }
 
+fn goes_keyword_first(cfg: &Config) -> Result<bool> {
+    use rhebok::embed::bulk::{decide_before_the_model_is_needed, first_index, FirstIndex};
+    let index_exists = Config::db_path().exists();
+    if index_exists {
+        return Ok(false);
+    }
+    Ok(
+        first_index(decide_before_the_model_is_needed(cfg)?, index_exists)
+            == FirstIndex::KeywordFirst,
+    )
+}
+
+fn print_no_embed_note() {
+    println!(
+        "note: published with no embeddings; run `rhebok index --backfill` \
+         to fill them in"
+    );
+}
+
+fn chunks(n: u64) -> String {
+    if n == 1 {
+        "1 chunk".to_string()
+    } else {
+        format!("{n} chunks")
+    }
+}
+
+fn vectors_pending(cfg: &Config) -> Result<u64> {
+    let db = Config::db_path();
+    if !db.exists() {
+        return Ok(0);
+    }
+    let store = Store::open_existing(&db, cfg.embed.dimensions)?;
+    Ok(store.count_chunks_without_vectors()?.max(0) as u64)
+}
+
+fn embed_what_is_pending(cfg: &Config, keyword_first: bool) -> Result<()> {
+    let pending = match vectors_pending(cfg) {
+        Ok(n) => n,
+        Err(e) => {
+            eprintln!("rhebok: could not count the chunks that have no vector \u{2014} {e:#}");
+            return Ok(());
+        }
+    };
+    if pending == 0 {
+        return Ok(());
+    }
+    if keyword_first {
+        eprintln!("rhebok: keyword search is ready; embedding the index now");
+    } else {
+        eprintln!(
+            "rhebok: {} not yet embedded; embedding them now",
+            chunks(pending)
+        );
+    }
+    match rhebok::index::backfill_vectors(cfg, std::time::Duration::MAX) {
+        Ok(stats) => {
+            print_backfill(&stats);
+            Ok(())
+        }
+        Err(e) => {
+            print_no_embed_note();
+            let left = vectors_pending(cfg).unwrap_or(pending);
+            Err(e.context(format!(
+                "keyword search is live, with {} not yet embedded; run `rhebok index --backfill` to embed them",
+                chunks(left)
+            )))
+        }
+    }
+}
+
+fn print_backfill(stats: &rhebok::index::BackfillStats) {
+    println!(
+        "backfilled: {} embedded, {} still pending{}",
+        stats.embedded,
+        stats.remaining,
+        if stats.republished {
+            " (pack republished)"
+        } else {
+            ""
+        }
+    );
+}
+
 fn run_index(
     cfg: &Config,
     reindex: bool,
@@ -1782,17 +1946,10 @@ fn run_index(
         // between short batches the whole way, so it never blocks a
         // concurrent reader or writer for its own duration. See
         // `index::backfill_vectors`.
-        let stats = rhebok::index::backfill_vectors(cfg, std::time::Duration::MAX)?;
-        println!(
-            "backfilled: {} embedded, {} still pending{}",
-            stats.embedded,
-            stats.remaining,
-            if stats.republished {
-                " (pack republished)"
-            } else {
-                ""
-            }
-        );
+        print_backfill(&rhebok::index::backfill_vectors(
+            cfg,
+            std::time::Duration::MAX,
+        )?);
         return Ok(());
     }
 
@@ -1820,7 +1977,8 @@ fn run_index(
     // measured against the whole store directory on disk, not any
     // in-memory estimate.
     let before_bytes = compact.then(|| rhebok::index::dir_size(&Config::db_path()));
-    let stats = reindex_swap_with(cfg, mode, !no_embed)?;
+    let keyword_first = !no_embed && !compact && goes_keyword_first(cfg)?;
+    let stats = reindex_swap_with(cfg, mode, !no_embed && !keyword_first)?;
     println!(
         "indexed: {} added, {} updated, {} skipped, {} removed, {} chunks \
          ({} written, {} reused, {} pruned)",
@@ -1834,10 +1992,10 @@ fn run_index(
         stats.chunks_pruned
     );
     if no_embed {
-        println!(
-            "note: published with no embeddings; run `rhebok index --backfill` \
-             to fill them in"
-        );
+        print_no_embed_note();
+    }
+    if !no_embed && !compact && cfg.embed.backend == rhebok::config::EmbedBackend::Local {
+        embed_what_is_pending(cfg, keyword_first)?;
     }
     if let Some(before) = before_bytes {
         let after = rhebok::index::dir_size(&Config::db_path());

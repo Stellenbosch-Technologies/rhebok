@@ -17,6 +17,7 @@ pub struct FileSpec {
     pub remote: &'static str,
     pub local: &'static str,
     pub sha256: &'static str,
+    pub bytes: u64,
 }
 
 pub const FILES: [FileSpec; 3] = [
@@ -24,16 +25,19 @@ pub const FILES: [FileSpec; 3] = [
         remote: "onnx/model.onnx",
         local: "model.onnx",
         sha256: "bc47de15f81208a5c99e5ab10f746d5e33b51ea228b7dc0bef9c133a94f1c1c3",
+        bytes: 421421,
     },
     FileSpec {
         remote: "onnx/model.onnx_data",
         local: "model.onnx_data",
         sha256: "9fd452bfc6916e5a92f080f8dada35598ca4512b21c65897d4c5974d5f9630a2",
+        bytes: 1084170240,
     },
     FileSpec {
         remote: "tokenizer.json",
         local: "tokenizer.json",
         sha256: "4d777ef5bdc1aa36227abdfb77c3e49e7b9c892d16e1b6bda41c393504828be4",
+        bytes: 32170510,
     },
 ];
 
@@ -47,6 +51,7 @@ pub fn model_dir() -> PathBuf {
 pub enum FilesProblem {
     Missing(String),
     Mismatch(String),
+    WrongSize(String),
 }
 
 impl fmt::Display for FilesProblem {
@@ -59,6 +64,10 @@ impl fmt::Display for FilesProblem {
             FilesProblem::Mismatch(name) => write!(
                 f,
                 "the local embedding model file {name} does not match its pinned checksum \u{2014} {fix}"
+            ),
+            FilesProblem::WrongSize(name) => write!(
+                f,
+                "the local embedding model file {name} is not the size it was pinned at \u{2014} {fix}"
             ),
         }
     }
@@ -97,25 +106,56 @@ fn write_stamp(dir: &Path, files: &[FileSpec]) {
 }
 
 pub fn all_present(dir: &Path) -> bool {
-    FILES.iter().all(|file| dir.join(file.local).is_file())
+    first_missing(dir).is_none()
+}
+
+pub fn first_problem_by_stat(dir: &Path) -> Option<FilesProblem> {
+    FILES
+        .iter()
+        .find_map(|file| match std::fs::metadata(dir.join(file.local)) {
+            Ok(meta) if meta.is_file() && meta.len() == file.bytes => None,
+            Ok(meta) if meta.is_file() => Some(FilesProblem::WrongSize(file.local.to_string())),
+            _ => Some(FilesProblem::Missing(file.local.to_string())),
+        })
+}
+
+pub fn first_missing(dir: &Path) -> Option<FilesProblem> {
+    FILES
+        .iter()
+        .find(|file| !dir.join(file.local).is_file())
+        .map(|file| FilesProblem::Missing(file.local.to_string()))
 }
 
 pub fn verify(dir: &Path) -> Result<(), FilesProblem> {
     verify_against(dir, &FILES)
 }
 
+pub fn verify_hashing(dir: &Path) -> Result<(), FilesProblem> {
+    hash_all(dir, &FILES)
+}
+
 pub fn verify_against(dir: &Path, files: &[FileSpec]) -> Result<(), FilesProblem> {
-    for file in files {
-        if !dir.join(file.local).is_file() {
-            return Err(FilesProblem::Missing(file.local.to_string()));
-        }
-    }
+    check_present(dir, files)?;
     let current = stamp_text(dir, files);
     if let (Some(current), Ok(stamped)) = (&current, std::fs::read_to_string(dir.join(STAMP))) {
         if *current == stamped {
             return Ok(());
         }
     }
+    hash_all(dir, files)
+}
+
+fn check_present(dir: &Path, files: &[FileSpec]) -> Result<(), FilesProblem> {
+    for file in files {
+        if !dir.join(file.local).is_file() {
+            return Err(FilesProblem::Missing(file.local.to_string()));
+        }
+    }
+    Ok(())
+}
+
+fn hash_all(dir: &Path, files: &[FileSpec]) -> Result<(), FilesProblem> {
+    check_present(dir, files)?;
     for file in files {
         match hash_file(&dir.join(file.local)) {
             Ok(hex) if hex == file.sha256 => {}
@@ -136,6 +176,8 @@ fn partial_dir(dir: &Path) -> PathBuf {
 fn already_verifies(dir: &Path, file: &FileSpec) -> bool {
     matches!(hash_file(&dir.join(file.local)), Ok(hex) if hex == file.sha256)
 }
+
+pub const STALL_LIMIT: Duration = Duration::from_secs(30);
 
 fn fetch(
     client: &reqwest::blocking::Client,
@@ -169,14 +211,13 @@ fn fetch(
             break;
         }
         hasher.update(&buf[..n]);
-        out.write_all(&buf[..n])?;
+        out.write_all(&buf[..n])
+            .with_context(|| format!("could not write {}", target.display()))?;
         got += n as u64;
         progress(file.local, got, total);
     }
     out.sync_all()?;
-    drop(out);
     if hex::encode(hasher.finalize()) != file.sha256 {
-        let _ = std::fs::remove_file(target);
         return Err(anyhow!(
             "{} does not match its pinned checksum; the download was discarded",
             file.local
@@ -191,8 +232,19 @@ pub fn download_from(
     files: &[FileSpec],
     progress: &mut dyn FnMut(&str, u64, Option<u64>),
 ) -> Result<()> {
+    download_within(base, dir, files, STALL_LIMIT, progress)
+}
+
+pub fn download_within(
+    base: &str,
+    dir: &Path,
+    files: &[FileSpec],
+    stall: Duration,
+    progress: &mut dyn FnMut(&str, u64, Option<u64>),
+) -> Result<()> {
     let client = reqwest::blocking::Client::builder()
-        .connect_timeout(Duration::from_secs(30))
+        .connect_timeout(stall)
+        .timeout(stall)
         .build()?;
     let partial = partial_dir(dir);
     std::fs::create_dir_all(&partial)
@@ -202,8 +254,14 @@ pub fn download_from(
         if already_verifies(dir, file) {
             continue;
         }
-        let url = format!("{base}/{REPO}/resolve/{REVISION}/{}", file.remote);
-        fetch(&client, &url, file, &partial.join(file.local), progress)?;
+        if !already_verifies(&partial, file) {
+            let url = format!("{base}/{REPO}/resolve/{REVISION}/{}", file.remote);
+            let target = partial.join(file.local);
+            if let Err(e) = fetch(&client, &url, file, &target, progress) {
+                let _ = std::fs::remove_file(&target);
+                return Err(e);
+            }
+        }
         fetched.push(file);
     }
     std::fs::create_dir_all(dir).with_context(|| format!("could not create {}", dir.display()))?;
@@ -214,8 +272,4 @@ pub fn download_from(
     let _ = std::fs::remove_dir_all(&partial);
     write_stamp(dir, files);
     Ok(())
-}
-
-pub fn download(progress: &mut dyn FnMut(&str, u64, Option<u64>)) -> Result<()> {
-    download_from(HF_BASE, &model_dir(), &FILES, progress)
 }

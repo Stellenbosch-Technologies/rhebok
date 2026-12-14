@@ -69,8 +69,24 @@ pub fn retrieve_for_profile(
     surface: config::Surface,
     profile: &config::Profile,
 ) -> Result<retrieve::Retriever> {
+    retrieve_with_embedder(cfg, surface, profile, embed::for_config(&cfg.embed)?)
+}
+
+pub fn retrieve_for_prompt_hook(
+    cfg: &config::Config,
+    profile: &config::Profile,
+) -> Result<retrieve::Retriever> {
+    let embedder = embed::for_prompt_hook(&cfg.embed)?;
+    retrieve_with_embedder(cfg, config::Surface::Hook, profile, embedder)
+}
+
+fn retrieve_with_embedder(
+    cfg: &config::Config,
+    surface: config::Surface,
+    profile: &config::Profile,
+    embedder: Box<dyn embed::Embedder>,
+) -> Result<retrieve::Retriever> {
     let db = config::Config::db_path();
-    let embedder = embed::for_config(&cfg.embed)?;
     let model_id = embedder.model_id();
     // A missing pack is not an error: an index built before packs existed
     // still opens, and the store-backed retriever it gets refuses loudly once

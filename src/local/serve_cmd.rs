@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 use std::time::{Duration, Instant};
 
 const FALLBACK_IDLE: Duration = Duration::from_secs(30 * 60);
-const SHORTEST_IDLE: Duration = Duration::from_secs(60);
+pub const SHORTEST_IDLE: Duration = Duration::from_secs(60);
 const MIB: u64 = 1024 * 1024;
 
 static SOCKET_TO_REMOVE: AtomicPtr<libc::c_char> = AtomicPtr::new(std::ptr::null_mut());
@@ -33,6 +33,9 @@ pub fn run(cfg: &Config) -> i32 {
         }
         Err(e) => {
             eprintln!("rhebok: embed server could not bind its socket \u{2014} {e:#}");
+            if crate::local::socket::fits(&path) {
+                record_load_failure(&format!("could not bind its socket: {e:#}"));
+            }
             return 1;
         }
     };

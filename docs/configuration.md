@@ -638,6 +638,126 @@ default tier on the project's own benchmark.
 `rhebok doctor` reports total memory and the configured `keep_alive` on every
 run, so it is the way to check the setting took effect.
 
+### Local embedding (no Ollama)
+
+rhebok can embed on your own Mac with no Ollama. It runs EmbeddingGemma-2 on
+the CPU through ONNX Runtime. This is opt-in. The default stays Ollama, and
+with `backend = "ollama"` nothing changes.
+
+```toml
+[embed]
+backend       = "local"   # "ollama" (default) | "local": prompts and single memory saves
+index_backend = "auto"    # "auto" (default) | "ollama" | "local": bulk embedding; used only when backend = "local"
+model         = "embeddinggemma-2:270m-bf16-text"
+keep_alive    = "30m"     # how long the embed process stays after its last request
+```
+
+**Limits.** It works on macOS and Linux. Only
+`embeddinggemma-2:270m-bf16-text` can use it. Any other model is refused, and
+so is `backend = "local"` beside `RHEBOK_EMBED_URL`. `prefix_scheme`, if set,
+must be `gemma`. `dimensions` may not be more than 768, and `keep_alive` must
+be a duration of at least 60 s, such as `"30m"`: `rhebok config check` refuses
+`0`, forever, and anything under a minute.
+
+**Install.** First install ONNX Runtime 1.17 or newer. On macOS:
+
+```bash
+brew install onnxruntime
+```
+
+On Linux, download `onnxruntime-linux-x64-<version>.tgz` (or `-aarch64-`) from
+[microsoft/onnxruntime](https://github.com/microsoft/onnxruntime/releases),
+and copy `libonnxruntime.so*` from its `lib` folder into `/usr/local/lib`
+(see [OCR libraries](#ocr-libraries) for every folder rhebok searches). Then
+run:
+
+```bash
+rhebok install --embed-backend local
+```
+
+rhebok does not bundle or download ONNX Runtime. The install checks that it is
+there and that it loads. If not, it stops before it downloads anything. Then it
+downloads the model files from `onnx-community/embeddinggemma-2-ONNX` on Hugging
+Face (about 1.1 GB, pinned to one revision), checks each file against a pinned
+sha256, and sets `backend = "local"`. A file that does not match is refused.
+The files go in `models/embeddinggemma-2/` beside the index. To point rhebok at
+an ONNX Runtime in another place, set `ort_dylib_path` under `[pdf]`. If
+`backend = "local"` cannot be written, the install stops with a non-zero exit
+and says why.
+
+On an install whose model is not EmbeddingGemma-2, such as the default Qwen3,
+`rhebok install --embed-backend local` switches the model to EmbeddingGemma-2
+and tells you to run `rhebok index --reindex`. With `index_backend = "auto"`
+that re-index embeds with Ollama when Ollama has EmbeddingGemma-2, and
+otherwise on this computer's CPU, about 14 times slower. The dashboard's Set up
+never switches the model (see Dashboard below).
+
+**What runs.** The first prompt, or a new session, starts one background
+process, `rhebok embed-serve`, for the whole machine. It holds the model,
+answers every prompt and every memory save over a Unix socket (`db.embed.sock`,
+mode 0600, beside the index), and exits after `keep_alive` with no embedding
+request. A `rhebok status` or a dashboard check does not keep it running.
+There is no launchd or systemd service. While it runs it uses about 950 MB of
+memory (the design's spike measured this). A warm prompt embeds in about 18 ms
+(also measured by the spike). If the data folder path is too
+long for a socket (103 bytes), point `RHEBOK_DB` at a shorter path.
+
+**The first prompt after a cold start injects nothing.** If no embed process is
+running, the prompt starts one and gets no context. Its stderr says `rhebok:
+local embedding model is loading — this prompt got no context`. Loading takes
+a few seconds, so a prompt a little later is answered. This is by design:
+loading the model inside every prompt would cost that time and about 950 MB
+each time. Only the prompt hook skips the wait. Everything else that embeds
+(`rhebok search`, a memory save from the CLI, MCP or the dashboard, the MCP
+tools, dashboard search and its embedding test) starts the process if it is
+not running and waits up to 10 s for it to load.
+
+**Indexing.** `index_backend` is used only when `backend = "local"`; with the
+default `backend = "ollama"` it is ignored. `index_backend = "auto"` decides once at the start of each bulk
+run (`rhebok index`, `--backfill`, `rhebok memory rebuild`, `rhebok memory
+import`). It uses Ollama if Ollama answers and has the model. Otherwise it
+embeds on this computer, in the same process, on half your cores, one chunk at a
+time. The run does not switch half way. It writes its choice to `db.log` and
+`rhebok status` shows it. `"ollama"` and `"local"` force one.
+
+Embedding on the CPU is slow: the design's spike measured about 3 chunks a second
+against about 47 for Ollama, roughly 14 times slower. So a first index with no
+Ollama runs in two steps. First it builds the index without vectors, and
+keyword search works within minutes. Then it embeds the backlog, as `rhebok
+index --backfill` does. An interrupted backfill resumes where it stopped.
+
+**Dashboard.** When the saved model is EmbeddingGemma-2, Settings has an
+"Embedding runs in" choice: Ollama or "This computer (no Ollama)". Choosing this
+computer when it is not ready shows a Set up button. Set up checks ONNX Runtime,
+downloads and verifies the model, and only then writes `backend = "local"`. It
+never switches a model that is not EmbeddingGemma-2: it refuses and says so.
+That includes a `config.toml` with no `model` line, which runs the default
+Qwen3.
+To use another model, choose EmbeddingGemma-2 first and re-index. The Health
+card shows the embed process, the model files and ONNX Runtime.
+
+**Switch back to Ollama.** Run `rhebok install --embed-backend ollama`, or set
+`backend` to "Ollama" in the dashboard, or delete `backend` from `config.toml`.
+You do not need to re-index. The index stamp stays the Ollama model name, and
+the two backends give vectors that agree to a cosine of about 0.9999.
+
+**When it does not work.** Run `rhebok status`. Its `embed:` line says whether
+the process is running, why a load failed, whether the model files are whole,
+and where ONNX Runtime is. A load failure is kept in `db.efail` beside the
+index until a later load succeeds, and `db.eload` marks a start in progress. If
+the failure is older than the last start, status ignores it. `rhebok doctor`
+loads the model, checks the file hashes, and compares the local vectors with
+Ollama's when both are there. Common causes:
+
+| Message | Fix |
+|---|---|
+| ONNX Runtime could not be loaded | macOS: `brew install onnxruntime`; Linux: copy `libonnxruntime.so*` into `/usr/local/lib`. Or set `ort_dylib_path` under `[pdf]` |
+| local embedding model files are missing | `rhebok install --embed-backend local` |
+| the data folder's path is too long for the embed process's socket | point `RHEBOK_DB` at a shorter path |
+
+ONNX Runtime is loaded once for each process. If the first try fails, nothing
+in that process tries again, OCR included.
+
 ### Embedding somewhere other than local Ollama
 
 rhebok embeds against local Ollama by default. To use an OpenAI-compatible

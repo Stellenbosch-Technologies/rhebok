@@ -74,8 +74,24 @@ nothing to update to. "GitHub refused the request" usually means GitHub's
 limit of 60 anonymous requests an hour; see
 [Update](install.md#update).
 
+**With local embedding, the first prompt gets no context.** The embed process
+was not running, so the prompt started it. Stderr says `local embedding model
+is loading`. The model takes a few seconds to load, so a prompt a little later
+is answered. See
+[Local embedding (no Ollama)](configuration.md#local-embedding-no-ollama).
+
+**With local embedding, no prompt gets context.** Run `rhebok status` and read
+the `embed:` line. It says if the model failed to load and why. The usual
+causes are ONNX Runtime missing (`brew install onnxruntime` on macOS, the
+release archive's `libonnxruntime.so*` in `/usr/local/lib` on Linux), model files
+missing or damaged (`rhebok install --embed-backend local`), or a data folder
+path too long for the embed process's socket (point `RHEBOK_DB` at a shorter
+path). `rhebok doctor` checks each of them. To go back to Ollama with no
+re-index, run `rhebok install --embed-backend ollama`.
+
 **Everything returns empty and nothing seems to work.** Confirm Ollama is
-running: `ollama list`. If it's not, `rhebok`'s embed calls fail
+running: `ollama list`. (If you embed with the local backend, see the two
+entries above.) If it's not, `rhebok`'s embed calls fail
 silently by design — the hook is built to degrade to no injection rather than
 error out mid-prompt — so this failure mode looks identical to "nothing
 matched." Start Ollama and try again.

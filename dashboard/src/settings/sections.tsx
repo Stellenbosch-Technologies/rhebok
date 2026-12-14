@@ -1,4 +1,4 @@
-import { ReactNode, useEffect, useState } from "react";
+import { ReactNode, useEffect, useRef, useState } from "react";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import {
   BenchTier,
@@ -7,6 +7,9 @@ import {
   EmbedEndpointChange,
   EmbedTest,
   FieldError,
+  getLocalEmbed,
+  LocalEmbed,
+  startLocalSetup,
   TomlTable,
   TomlValue,
   testEmbedding,
@@ -337,7 +340,7 @@ function TestConnection({ ctx }: { ctx: Ctx }) {
       </div>
       {result && result.ok && (
         <div className="rounded-md px-3 py-2 text-sm bg-accent-soft text-accent" data-testid="embed-test-result">
-          Connected to {result.backend === "remote" ? "the remote endpoint" : "Ollama"} in {result.latency_ms} ms · {result.dimensions} dimensions
+          Connected to {result.backend === "remote" ? "the remote endpoint" : result.backend === "local" ? "the embed process on this computer" : "Ollama"} in {result.latency_ms} ms · {result.dimensions} dimensions
           {result.model ? ` · ${result.model}` : ""}
           {typeof expected === "number" && result.dimensions !== null && result.dimensions !== expected && (
             <span className="text-warn"> · the index expects {expected} dimensions, so this model needs a full re-index</span>
@@ -497,12 +500,136 @@ function ModelChoice({ ctx }: { ctx: Ctx }) {
   );
 }
 
+function RunsIn({ ctx, onSetUp }: { ctx: Ctx; onSetUp: () => void }) {
+  const [local, setLocal] = useState<LocalEmbed | null>(null);
+  const [wanted, setWanted] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [note, setNote] = useState<{ text: string; warn: boolean } | null>(null);
+  const watching = useRef(false);
+  const refresh = () =>
+    getLocalEmbed()
+      .then((v) => {
+        if (v.setup.running) watching.current = true;
+        setLocal(v);
+      })
+      .catch(() => {});
+  useEffect(() => {
+    refresh();
+  }, []);
+  useEffect(() => {
+    if (!local?.setup.running) return;
+    const t = setInterval(refresh, 2000);
+    return () => clearInterval(t);
+  }, [local?.setup.running]);
+  useEffect(() => {
+    if (!local || local.setup.running || !watching.current) return;
+    watching.current = false;
+    if (local.setup.ok) {
+      setWanted(false);
+      setNote({ text: "Set up. Embedding now runs on this computer, and prompts no longer need Ollama.", warn: false });
+      onSetUp();
+    } else {
+      const code = local.setup.code !== null ? ` (exit code ${local.setup.code})` : "";
+      const reason = local.setup.error
+        ? `: ${local.setup.error}`
+        : `. The reason is at the end of ${local.setup.log ?? "db.log"}`;
+      setNote({
+        text: `Set up did not finish${code}${reason}. Embedding still runs in Ollama.`,
+        warn: true,
+      });
+    }
+  }, [local]);
+
+  const gemma = ctx.state.embed_models.find((c) => c.id === "gemma")?.model;
+  const savedModel = at(ctx.state.effective, "embed.model");
+  if (!local || !gemma || savedModel !== gemma || "embed.model" in ctx.pending) return null;
+
+  const current = valueOf(ctx.state, ctx.pending, "embed.backend") === "local" ? "local" : "ollama";
+  const shown = wanted ? "local" : current;
+  const ready = local.files === "ok" && local.runtime !== null && !local.socket_too_long;
+  const running = local.setup.running || starting;
+  const choose = (v: "ollama" | "local") => {
+    setNote(null);
+    if (v === "ollama") {
+      setWanted(false);
+      ctx.set("embed.backend", null);
+    } else if (ready) {
+      setWanted(false);
+      ctx.set("embed.backend", "local");
+    } else {
+      setWanted(true);
+    }
+  };
+  const setUp = async () => {
+    setStarting(true);
+    setNote(null);
+    try {
+      const r = await startLocalSetup();
+      if (r.kind === "refused") {
+        setNote({ text: r.error, warn: true });
+        return;
+      }
+      watching.current = true;
+      await refresh();
+    } catch (e) {
+      setNote({ text: e instanceof Error ? e.message : String(e), warn: true });
+    } finally {
+      setStarting(false);
+    }
+  };
+  return (
+    <div className="flex flex-col gap-2" data-testid="embed-runs-in">
+      <Label>Embedding runs in</Label>
+      <Segmented
+        options={["ollama", "local"] as const}
+        value={shown}
+        onChange={choose}
+        disabled={ctx.locked || !local.supported || running}
+        render={(m) => (m === "ollama" ? "Ollama" : "This computer (no Ollama)")}
+      />
+      {!local.supported && <span className="text-xs text-muted">This computer cannot embed without Ollama here: {local.reason}</span>}
+      {local.supported && shown === "local" && ready && (
+        <span className="text-xs text-muted">
+          EmbeddingGemma-2 runs on this computer's CPU in a background process that starts with the next prompt, so prompts no longer need Ollama.
+          {current !== "local" && " Save to switch."}
+        </span>
+      )}
+      {local.supported && shown === "local" && !ready && (
+        <div className="bg-sunken rounded-md px-3 py-2.5 flex flex-col gap-2 text-sm" data-testid="local-setup">
+          <span>
+            This computer needs ONNX Runtime and the EmbeddingGemma-2 model files (about 1.1 GB) before it can embed. Set up checks for
+            ONNX Runtime, downloads and verifies the model, and only then switches embedding to this computer.
+          </span>
+          {local.runtime === null && (
+            <span className="text-warn">
+              ONNX Runtime is not installed. Install it: <Code>{local.runtime_install}</Code>, then set up.
+            </span>
+          )}
+          <div className="flex items-center gap-3">
+            <button onClick={setUp} disabled={ctx.locked || running} className={primary}>
+              {running ? "Setting up…" : "Set up"}
+            </button>
+            {running && <span className="text-xs text-muted">Downloading and verifying; progress goes to {local.setup.log ?? "db.log"}.</span>}
+          </div>
+        </div>
+      )}
+      {note && (
+        <div className={`rounded-md px-3 py-2 text-sm ${note.warn ? "bg-warn-soft text-warn" : "bg-accent-soft text-accent"}`} role="status" data-testid="local-setup-note">
+          {note.text}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function EmbeddingSection({
   ctx,
   onEndpoint,
+  onLocalSetUp,
 }: {
   ctx: Ctx;
   onEndpoint: (change: EmbedEndpointChange) => Promise<EndpointErrors | null>;
+  onLocalSetUp: () => void;
 }) {
   const { state } = ctx;
   const backend = state.endpoint.backend;
@@ -538,6 +665,7 @@ export function EmbeddingSection({
           </div>
         )}
         {mode === "remote" && <RemoteEndpoint state={state} locked={ctx.locked} onChange={onEndpoint} />}
+        {mode === "ollama" && backend === "ollama" && <RunsIn ctx={ctx} onSetUp={onLocalSetUp} />}
         <TestConnection ctx={ctx} />
       </Card>
       <Card title="Model">

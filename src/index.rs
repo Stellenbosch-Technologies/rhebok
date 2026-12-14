@@ -2659,6 +2659,11 @@ fn reindex_swap_inner(
     ocr_queue: usize,
 ) -> Result<IndexStats> {
     let live = Config::db_path();
+    let local_bulk = if mode != RebuildMode::Compact && embed && embeds_locally(cfg) {
+        Some(crate::embed::bulk::for_bulk(cfg)?)
+    } else {
+        None
+    };
 
     // Before ANY filesystem mutation — see IndexLock's note on where the race is.
     // Held for the whole build-and-swap; released on drop, including error paths.
@@ -2680,7 +2685,14 @@ fn reindex_swap_inner(
         // the live store and nothing else. See `compact_swap`.
         return compact_swap(cfg, &live);
     }
-    let embedder = crate::embed::for_config(&cfg.embed)?;
+    let embedder: Box<dyn Embedder> = match local_bulk {
+        Some(bulk) => Box::new(crate::embed::bulk::AnnouncedOnFirstEmbed::new(
+            bulk.embedder,
+            bulk.announcement,
+            &live,
+        )),
+        None => crate::embed::for_config(&cfg.embed)?,
+    };
     let from_scratch = mode == RebuildMode::FromScratch;
 
     // Cheap pass first, before touching a single byte on disk.
@@ -2995,6 +3007,14 @@ fn ocr_pass(cfg: &Config, embed: bool, queued: usize) -> Result<IndexStats> {
     reindex_swap_inner(cfg, RebuildMode::Incremental, embed, OcrPass::Run, queued)
 }
 
+fn another_index_is_running() -> anyhow::Error {
+    anyhow::anyhow!("another `rhebok index` is already running; skipping this run")
+}
+
+fn embeds_locally(cfg: &Config) -> bool {
+    cfg.embed.backend == crate::config::EmbedBackend::Local
+}
+
 /// What one `backfill_vectors` call did.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct BackfillStats {
@@ -3053,45 +3073,66 @@ const BACKFILL_BATCH: usize = 64;
 /// `all_rows_for_pack` pass reads a pack with `rows_with_vectors == rows`.
 pub fn backfill_vectors(cfg: &Config, budget: std::time::Duration) -> Result<BackfillStats> {
     let live = Config::db_path();
+    let (local_embedder, mut announcement) = if embeds_locally(cfg) {
+        let bulk = crate::embed::bulk::for_bulk(cfg)?;
+        let shared: std::sync::Arc<dyn Embedder> = std::sync::Arc::from(bulk.embedder);
+        (Some(shared), Some(bulk.announcement))
+    } else {
+        (None, None)
+    };
     let _running = BackfillMarker::claim(&live);
     let start = std::time::Instant::now();
     let mut stats = BackfillStats::default();
+    let embedder_for_batch = || -> Result<Box<dyn Embedder>> {
+        match &local_embedder {
+            Some(shared) => Ok(Box::new(shared.clone())),
+            None => crate::embed::for_config(&cfg.embed),
+        }
+    };
 
     loop {
         if start.elapsed() >= budget {
             break;
         }
-        let _lock = IndexLock::acquire(&live).ok_or_else(|| {
-            anyhow::anyhow!("another `rhebok index` is already running; skipping this run")
-        })?;
-        let store = Store::open(&live, cfg.embed.dimensions)?;
-        let idx = Indexer::new(store, crate::embed::for_config(&cfg.embed)?, cfg.clone());
-        idx.check_model()?;
-
-        let pending = idx.store().chunks_without_vectors(BACKFILL_BATCH)?;
+        let pending = {
+            let _lock = IndexLock::acquire(&live).ok_or_else(another_index_is_running)?;
+            let store = Store::open(&live, cfg.embed.dimensions)?;
+            let idx = Indexer::new(store, embedder_for_batch()?, cfg.clone());
+            idx.check_model()?;
+            idx.store().chunks_without_vectors(BACKFILL_BATCH)?
+        };
         if pending.is_empty() {
-            // Nothing left — `idx` (and its `Store`) and `_lock` drop here.
             break;
         }
-
-        let ids: Vec<String> = pending.iter().map(|(id, _)| id.clone()).collect();
-        let texts: Vec<String> = pending.into_iter().map(|(_, text)| text).collect();
+        if let Some(announcement) = announcement.take() {
+            announcement.announce(&live);
+        }
+        let (ids, texts): (Vec<String>, Vec<String>) = pending.into_iter().unzip();
 
         // A prompt waiting on Ollama's single embedding slot takes priority —
         // the same mechanism the synchronous embed loop in
         // `index_documents_with` uses. See `yield_to_queries`.
         yield_to_queries(&live, std::time::Duration::from_secs(5));
-        let vecs = idx.embedder().embed_documents(&texts)?;
+        let vecs = embedder_for_batch()?.embed_documents(&texts)?;
         anyhow::ensure!(
             vecs.len() == ids.len(),
             "backfill: embedded {} vectors for {} chunks",
             vecs.len(),
             ids.len()
         );
-        let embeddings: Vec<(String, Vec<f32>)> = ids.iter().cloned().zip(vecs).collect();
-        idx.store().set_chunk_embeddings(&embeddings)?;
-        stats.embedded += ids.len();
-        // `idx` (its `Store`) and `_lock` drop at the end of this iteration,
+        let _lock = IndexLock::acquire(&live).ok_or_else(another_index_is_running)?;
+        let store = Store::open(&live, cfg.embed.dimensions)?;
+        let unchanged = store.still_pending(&ids)?;
+        let embeddings: Vec<(String, Vec<f32>)> = ids
+            .into_iter()
+            .zip(texts)
+            .zip(vecs)
+            .filter(|((id, text), _)| unchanged.get(id) == Some(text))
+            .map(|((id, _), vector)| (id, vector))
+            .collect();
+        store.set_chunk_embeddings(&embeddings)?;
+        stats.embedded += embeddings.len();
+        // `store` and `_lock` drop at the end of this iteration,
         // before the next one re-acquires either — see the doc comment above
         // on why dropping the `Store` itself, not just the lock, is required.
     }

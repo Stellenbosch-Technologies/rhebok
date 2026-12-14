@@ -33,7 +33,10 @@ impl OllamaModels {
 
 pub fn ollama_models(cfg: &Config) -> OllamaModels {
     let mut required = Vec::new();
-    if cfg.embed.remote.is_none() && cfg.embed.remote_error.is_none() {
+    if cfg.embed.remote.is_none()
+        && cfg.embed.remote_error.is_none()
+        && cfg.embed.backend != crate::config::EmbedBackend::Local
+    {
         required.push(cfg.embed.model.clone());
     }
     if cfg.embed.contextual || cfg.embed.summarize_long_documents {

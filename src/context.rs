@@ -72,7 +72,7 @@ impl Context {
 pub fn build(cfg: &Config, prompt: &str, cwd: Option<&Path>) -> Context {
     let profile = cfg.profile_for(Surface::Hook);
     build_with(cfg, prompt, cwd, &profile, || {
-        crate::retrieve_for(cfg, Surface::Hook)
+        crate::retrieve_for_prompt_hook(cfg, &profile)
     })
 }
 

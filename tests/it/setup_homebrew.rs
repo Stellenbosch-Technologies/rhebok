@@ -64,6 +64,7 @@ fn homebrew_fixture() -> Fx {
         ollama_url: "http://127.0.0.1:1".to_string(),
         models: rhebok::setup::ollama::OllamaModels::default(),
         embed: None,
+        embed_backend: None,
         confirm: |_, _| false,
         pull: |_, _| Ok(()),
         app: None,

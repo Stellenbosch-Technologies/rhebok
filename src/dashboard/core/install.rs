@@ -56,7 +56,7 @@ pub fn view(config_path: &Path, env: &AgentEnv, cli: &Path) -> InstallView {
         .map(|text| crate::config::check::check(&text))
         .unwrap_or_default();
     let cfg = Config::load_from(config_path);
-    let (remote, url, model) = super::embed::embed_target(&cfg);
+    let (backend, url, model) = super::embed::embed_target(&cfg);
     InstallView {
         root: env.paths.root.clone(),
         binary: env.paths.bin.clone(),
@@ -67,7 +67,7 @@ pub fn view(config_path: &Path, env: &AgentEnv, cli: &Path) -> InstallView {
             errors,
         },
         embed: EmbedView {
-            backend: if remote { "remote" } else { "ollama" },
+            backend,
             url,
             model,
         },

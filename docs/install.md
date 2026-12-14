@@ -51,6 +51,10 @@ You need:
     `curl -fsSL https://ollama.com/install.sh | sh`.
 
   Run `ollama list` to check that it is running.
+
+  On a Mac you can embed without Ollama instead. Run `brew install
+  onnxruntime`, then `rhebok install --embed-backend local`. See
+  [Local embedding (no Ollama)](configuration.md#local-embedding-no-ollama).
 - **At least one coding agent.** Claude Code is the main one, and its
   `claude` command must be on your PATH. rhebok can also connect to Codex,
   Gemini CLI, Cursor, Claude Desktop and Hermes Agent; see
@@ -560,6 +564,14 @@ Run `rhebok status` first. It names the problem.
   `ollama serve`). With a remote embedding endpoint and both `contextual` and
   `summarize_long_documents` off, Ollama is needed only for the optional session
   distillation, and the message says so.
+- **`ONNX Runtime is needed for local embedding`:** install ONNX Runtime
+  (`brew install onnxruntime` on macOS; on Linux, see
+  [Local embedding (no Ollama)](configuration.md#local-embedding-no-ollama)),
+  then run `rhebok install --embed-backend local` again. Nothing was
+  downloaded.
+- **`the data folder's path is too long for the embed process's socket`:**
+  point `RHEBOK_DB` at a shorter path. See
+  [Local embedding (no Ollama)](configuration.md#local-embedding-no-ollama).
 - **"the downloaded binary reports ... expected ...":** the release file
   doesn't match its version. Nothing was installed. Please report it.
 - **"will not execute on this machine":** the release build doesn't match

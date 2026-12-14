@@ -69,13 +69,16 @@ writes the index. A pack with `pack.graph` keeps answering at every tier.
 
 ## Build and test layout
 
-**Two cargo features, both on by default.** `backup` pulls in the S3, Google
+**Three cargo features, all on by default.** `local-embed` is the no-Ollama
+embedding backend: it turns on `onnx` (the `ort` crate, which `ocr` turns on
+too) and nothing else, and a build without it makes `config::check` refuse
+`backend = "local"` with `NO_LOCAL_EMBED_BUILD`. `backup` pulls in the S3, Google
 Drive and encryption crates behind `rhebok backup`; `ocr` is
 `pdf_oxide/rendering` (pure-Rust page drawing for OCR) plus the two engines in
 `src/loaders/ocr/`: Apple Vision through `objc2-vision` on macOS, and
 `oar-ocr` 0.11 on ONNX Runtime everywhere. PDF text itself comes from
 `pdf_oxide` in every build. It is the tree that also sets the MSRV above.
-`make dev` and `make test-dev` build and test with both off, which is the fast
+`make dev` and `make test-dev` build and test with all three off, which is the fast
 inner loop; CI runs `cargo clippy --all-targets --no-default-features` so the
 feature-off build cannot rot. A test that needs a feature is gated on it —
 `tests/it/main.rs` declares every `backup_*` module under
@@ -852,6 +855,131 @@ writes from a replaced server are NOT guarded: the memory lands in
 (`restart::running_mcp_servers`, a process scan matched on the exact binary
 path so a test never counts a developer's live servers) as a warning, because
 warnings are what `install --quiet` still prints under `rhebok update`.
+
+**ONNX Runtime loads once per process, through `onnx::ensure_loaded`, and a failure is final.**
+OCR (`loaders::pdf`) and local embedding (`local::model::OrtGemma`, `rhebok
+doctor`, `setup::local::runtime_ready`) all reach it through `onnx::environment`
+or `onnx::ensure_loaded`, and nothing else in `src/` calls `ort::init_from`. The
+reason is `ort`: it returns a recoverable error the first time it cannot load
+the library and PANICS on the next attempt, so `onnx::Latch` keeps the first
+outcome, error or panic caught by `catch_unwind`, and every later caller reads
+it back. `rhebok index` runs OCR and the in-process local embedder in one
+process, so two loaders with two latches would each be allowed one attempt and
+the second would abort the run. A new caller goes through the latch; a second
+`init_from` anywhere reopens that crash.
+
+**One embed server per machine, and the lock is `flock`, not fcntl and not a
+connect.** `local::socket::bind_single` takes a short-lived `db.embed.sock.lock`
+to serialise binders, then a `LOCK_NB` lock on `db.embed.sock.live` that the
+server holds for its whole life; only the holder removes the old socket file and
+binds. `flock` is per open file description, so a second server in the SAME
+process conflicts too, which the fcntl locks lbug uses cannot do (a process
+never conflicts with a lock it already holds), and the kernel drops it when the
+holder dies, so a SIGKILLed server leaves nothing to clean. Liveness is
+decided by the lock and never by connecting to the socket (commit f928a7d moved
+it there): a server still loading its model cannot be asked, and a connect
+answers by timing.
+
+**A cold local prompt injects nothing, by design, and says so.** With
+`backend = "local"` the hook never loads the model itself. A prompt that finds
+no listener spawns `rhebok embed-serve` behind `db.eload` (30 s, so a burst of
+prompts starts one) and returns `EmbedServerStarting`. That is not a timeout:
+`embed::timed_out` says false for it, and `context.rs` matches it on its own arm
+through `embed::local::starting`; stderr says `local embedding model is
+loading`. The alternative, an in-process load, costs about 726 ms and 951 MB
+on every prompt that finds the server gone. The cost is one empty prompt after `keep_alive` idle. SessionStart
+starts the server too, so the usual first prompt is warm. Do not "fix" the
+empty prompt by waiting for the load. Only the prompt hook fails fast
+(`embed::for_prompt_hook`, `LocalEmbedder::failing_fast`, reached through
+`retrieve_for_prompt_hook` from `context::build` and `rhebok context --prehook`);
+every embedder `for_config` returns starts the server on `NoServer`, waits up to
+`CLI_READY_LIMIT` (10 s) for it, and retries once, so a memory save, an MCP
+search, a dashboard search or an automatic distillation after `keep_alive`
+waits for the load instead of failing. `config::check` refuses a `keep_alive`
+under 60 s with `backend = "local"` (`LOCAL_KEEP_ALIVE_SHORT`), because
+`embed-serve` would ignore it and stay up 30 minutes. Only an embedding request
+resets the server's idle clock; a `Stats` probe or an empty connection
+(`rhebok status`, the dashboard, SessionStart's connect) does not.
+
+**`index_backend = "auto"` decides once per bulk run, at the start.**
+`embed::bulk::for_bulk` probes Ollama once (reachable and has the model), picks
+`ollama` or `local`, announces the choice on stderr and in `db.log`, and records
+it in `db.ibackend` for `rhebok status`. A run never switches half way: an
+Ollama failure mid-run fails the run, as it always did, because switching would
+mix two backends' vectors inside one generation with no way to say which chunk
+came from which. With `backend = "ollama"` the probe, the announcement and the
+record are all skipped (`silent`), so nothing a user sees changes. A first index
+that picks `local` on a machine with no index runs `--no-embed` then
+`--backfill` (`bulk::first_index`), because the CPU embeds about 14 times
+slower than Ollama and keyword search should not wait for it.
+
+**The index stamp stays the Ollama model name, so the backends are
+interchangeable with no re-index.** `[embed] model` is stamped whichever backend
+produced the vectors; the local backend refuses any model but
+`embeddinggemma-2:270m-bf16-text` (`config::check`, `setup::local::check`,
+`LocalEmbedder`) so the stamp is never a lie. The two backends' vectors agree to
+a cosine of 0.99997 on the pinned export, and `rhebok doctor`'s `backend
+agreement` check is what notices when they stop (a new model revision is a new
+measurement). Stamping a "local" model name would turn every switch into a hard
+mismatch and a full re-index.
+
+**`db.efail` and `db.eload` decide what `rhebok status` says about a failed
+load, and only their mtimes do.** `embed-serve` writes the reason to `db.efail`
+when its model will not load and deletes it on the next successful load;
+`db.eload` is the start marker, created when a server is spawned and removed
+when a server exits cleanly or finds another one already running. `status` reports the failure only when `db.efail` is not older
+than `db.eload`, so a failure from before the latest start is a stale answer and
+is ignored, and a failure newer than the last start keeps being reported until a
+load succeeds. The hook uses a stricter test, the failure must also be inside
+the 30 s start window (`failure_of_the_current_start`), because a prompt should
+blame only the start it just made.
+
+**`rhebok embed-setup` exists because `rhebok install --quiet` is not a setup
+command.** Install also migrates a br8n install, registers the plugin and
+repairs every connected agent, none of which a dashboard click for local
+embedding should do. `embed-setup` (hidden) is the install's local-backend half
+and nothing more: check the model, remote conflicts and the socket path,
+check that ONNX Runtime loads, download and verify the model, and only then
+write `backend = "local"` (`setup::local::set_up`). The dashboard's Set up
+button spawns it, reaped on a thread like `/api/index`, and its record lives
+beside the database (`db.embedsetup`).
+
+The run's own outcome, not its pid, says whether it is still going and how it
+ended. `embed-setup --outcome-file` holds an exclusive `flock` on
+`db.embedsetup.outcome.live` for its whole life and writes `ok` and its error
+to `db.embedsetup.outcome` just before it exits. The dashboard reads the
+setup as running only while it reaps the child itself or that lock is held.
+It used to read `pid_is_alive`, and only its own reaper thread wrote the
+result: a dashboard restarted during a download then reported a successful
+setup as failed, and a pid that macOS handed to another program read as a
+setup running forever, which refused every new Set up with a 409. A child
+forked by another thread can hold a copy of the lock until it calls exec,
+so a status read in that window still says running; the unit tests poll
+until it settles rather than read once.
+
+**A backfill embeds with the database closed.** `backfill_vectors` takes
+`IndexLock` and opens the store to read a batch, drops both, embeds, then
+takes them again to write. On the CPU a 64-chunk batch takes about 13 s, and
+holding the store that long blocked status, the dashboard and every tier 2-4
+search for the whole of a first local index. Before it writes, it re-reads
+each chunk with `Store::still_pending` and keeps a vector only if the chunk
+still has no vector and the same text, so an index run that changed a note
+during the embed never gets a vector for the old text.
+
+**Nothing writes `backend = "local"` before the model is ready.** The config
+write is the last step of `set_up` and of `install --embed-backend local`, and
+the Settings tab sends `embed.backend = "local"` only when `files` is ok, ONNX
+Runtime is found and the socket path fits. Writing it first would leave a
+prompt hook with a backend that cannot start, which looks exactly like an
+honest no-match. The control appears only when the saved model is
+EmbeddingGemma-2, and `set_up` and the dashboard's `start_local_setup` refuse
+any other model with `LOCAL_GEMMA_ONLY` rather than switching it, since a model
+switch invalidates the index. They judge the RESOLVED model
+(`setup::local::refuse_another_model`, `Config::load_from`), so a `config.toml`
+with no `model` line, which runs the default Qwen3, is refused too; only a
+missing `config.toml` is let through, because `set_up` then writes a Gemma
+starter. `rhebok install --embed-backend local` is the one path that does
+switch a model, and it warns to re-index.
 
 ## Conventions
 

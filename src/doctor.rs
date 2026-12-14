@@ -137,6 +137,9 @@ pub fn run(cfg: &Config) -> Result<bool> {
     if let Some(e) = &cfg.embed.remote_error {
         return Ok(line(false, "env file", e));
     }
+    if cfg.embed.backend == crate::config::EmbedBackend::Local {
+        return run_local(cfg, &env, env_state);
+    }
     let Some(remote) = cfg.embed.remote.clone() else {
         return Ok(line(
             true,
@@ -221,6 +224,136 @@ pub fn run(cfg: &Config) -> Result<bool> {
         },
     }
 
+    all &= embed_checks(cfg)?;
+    Ok(all)
+}
+
+const AGREEMENT_TEXTS: [&str; 3] = [
+    "PgBouncer runs in transaction mode and drops session state.",
+    "How do I rotate the signing key without logging everyone out?",
+    "Quarterly planning notes: ship the importer, defer the dashboard rewrite.",
+];
+
+const AGREEMENT_FLOOR: f32 = 0.999;
+
+fn cosine(a: &[f32], b: &[f32]) -> f32 {
+    let dot: f32 = a.iter().zip(b).map(|(x, y)| x * y).sum();
+    let norm = |v: &[f32]| v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    dot / (norm(a) * norm(b)).max(f32::MIN_POSITIVE)
+}
+
+fn agreement_cosines(cfg: &Config) -> Result<Vec<f32>> {
+    use crate::embed::Embedder;
+    let texts: Vec<String> = AGREEMENT_TEXTS.iter().map(|t| t.to_string()).collect();
+    let ollama = crate::embed::OllamaEmbedder::new(&cfg.embed).embed_documents(&texts)?;
+    let local = crate::embed::local::LocalEmbedder::new(&cfg.embed).embed_documents(&texts)?;
+    Ok(ollama
+        .iter()
+        .zip(&local)
+        .map(|(a, b)| cosine(a, b))
+        .collect())
+}
+
+fn backend_agreement(cfg: &Config, local_usable: bool) -> bool {
+    use crate::setup::ollama::{probe, OllamaState};
+    let url = &cfg.embed.ollama_url;
+    match probe(url, std::slice::from_ref(&cfg.embed.model)) {
+        OllamaState::Unreachable(_) => skipped(
+            "backend agreement",
+            &format!(
+                "not checked \u{2014} ollama is unreachable at {url}, and the local backend does not need it"
+            ),
+        ),
+        OllamaState::Reachable { missing } if !missing.is_empty() => skipped(
+            "backend agreement",
+            &format!("not checked \u{2014} ollama at {url} does not have {}", cfg.embed.model),
+        ),
+        OllamaState::Reachable { .. } if !local_usable => skipped(
+            "backend agreement",
+            "not checked \u{2014} the local model is not ready, see the checks above",
+        ),
+        OllamaState::Reachable { .. } => {
+            return match agreement_cosines(cfg) {
+                Err(e) => line(false, "backend agreement", &format!("{e:#}")),
+                Ok(cosines) => {
+                    let shown: Vec<String> = cosines.iter().map(|c| format!("{c:.4}")).collect();
+                    line(
+                        cosines.iter().all(|c| *c >= AGREEMENT_FLOOR),
+                        "backend agreement",
+                        &format!(
+                            "cosine {} between ollama and the local model on {} fixed texts (floor {AGREEMENT_FLOOR})",
+                            shown.join(", "),
+                            cosines.len()
+                        ),
+                    )
+                }
+            };
+        }
+    }
+    true
+}
+
+fn run_local(cfg: &Config, env: &std::path::Path, env_state: &str) -> Result<bool> {
+    let mut all = line(
+        true,
+        "env file",
+        &format!(
+            "{} {env_state}; embedding on the local model (backend = \"local\")",
+            env.display()
+        ),
+    );
+    if let Err(e) = crate::embed::for_config(&cfg.embed) {
+        return Ok(line(false, "local embed", &format!("{e:#}")));
+    }
+    let dir = crate::local::files::model_dir();
+    let files = crate::local::files::verify_hashing(&dir);
+    all &= match &files {
+        Ok(()) => line(true, "model files", &format!("{} verified", dir.display())),
+        Err(problem) => line(false, "model files", &problem.to_string()),
+    };
+    let runtime = runtime_check(cfg);
+    all &= runtime;
+    let usable = files.is_ok() && runtime;
+    if usable {
+        all &= embed_checks(cfg)?;
+    }
+    all &= backend_agreement(cfg, usable);
+    Ok(all)
+}
+
+#[cfg(feature = "onnx")]
+fn runtime_check(cfg: &Config) -> bool {
+    match crate::onnx::ensure_loaded() {
+        Ok(()) => line(
+            true,
+            "onnx runtime",
+            &format!(
+                "loaded from {}",
+                crate::onnx::locate_runtime(cfg.pdf.ort_dylib_path.as_deref()).map_or_else(
+                    || "the default search path".to_string(),
+                    |p| p.display().to_string()
+                )
+            ),
+        ),
+        Err(e) => line(
+            false,
+            "onnx runtime",
+            &format!("{e} \u{2014} {}", crate::onnx::RUNTIME_FIX),
+        ),
+    }
+}
+
+#[cfg(not(feature = "onnx"))]
+fn runtime_check(_cfg: &Config) -> bool {
+    line(
+        false,
+        "onnx runtime",
+        "this build does not include local embedding",
+    )
+}
+
+fn embed_checks(cfg: &Config) -> Result<bool> {
+    let mut all = true;
     if let Err(e) = crate::embed::ready_for_cli(cfg) {
         all &= line(false, "local embed", &format!("{e:#}"));
     }

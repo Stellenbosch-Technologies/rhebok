@@ -1088,22 +1088,24 @@ impl Store {
              RETURN c.id, d.title, c.heading_path, c.text ORDER BY c.id LIMIT {limit}"
         );
         let rows = self.exec(&cypher, vec![])?;
-        let mut out = Vec::new();
-        for row in rows {
-            let (Some(id), Some(title), Some(text)) = (
-                row.first().and_then(as_string),
-                row.get(1).and_then(as_string),
-                row.get(3).and_then(as_string),
-            ) else {
-                continue;
-            };
-            let heading_path = row.get(2).and_then(as_string).unwrap_or_default();
-            out.push((
-                id,
-                crate::model::Chunk::plain_embed_text(&title, &heading_path, &text),
-            ));
+        Ok(rows.filter_map(|row| pending_row(&row)).collect())
+    }
+
+    pub fn still_pending(&self, chunk_ids: &[String]) -> Result<HashMap<String, String>> {
+        if chunk_ids.is_empty() {
+            return Ok(HashMap::new());
         }
-        Ok(out)
+        let ids = Value::List(
+            LogicalType::String,
+            chunk_ids.iter().map(|i| Value::String(i.clone())).collect(),
+        );
+        let rows = self.exec(
+            "MATCH (d:Document)-[:HAS_CHUNK]->(c:Chunk) \
+             WHERE c.embedding IS NULL AND list_contains($ids, c.id) \
+             RETURN c.id, d.title, c.heading_path, c.text",
+            vec![("ids", ids)],
+        )?;
+        Ok(rows.filter_map(|row| pending_row(&row)).collect())
     }
 
     /// Count of the same backlog `chunks_without_vectors` drains, for `rhebok
@@ -1471,4 +1473,15 @@ fn hit_from_row(row: &[Value]) -> Option<Hit> {
         mount: None,
         superseded_by: None,
     })
+}
+
+fn pending_row(row: &[Value]) -> Option<(String, String)> {
+    let id = row.first().and_then(as_string)?;
+    let title = row.get(1).and_then(as_string)?;
+    let text = row.get(3).and_then(as_string)?;
+    let heading_path = row.get(2).and_then(as_string).unwrap_or_default();
+    Some((
+        id,
+        crate::model::Chunk::plain_embed_text(&title, &heading_path, &text),
+    ))
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { connectAgent, describeError, EmbedTest, getInstall, InstallCheck, InstallState, testEmbedding } from "./api";
+import { connectAgent, describeError, EmbedTest, getInstall, getLocalEmbed, InstallCheck, InstallState, LocalEmbed, testEmbedding } from "./api";
 import { ChangeReport, Outcome, primaryButton, secondaryButton } from "./integrations/agents";
 
 const CHECK_LABEL: Record<string, string> = {
@@ -55,7 +55,10 @@ function EmbedLine({ install, active }: { install: InstallState; active: boolean
     tested.current = true;
     run();
   }, [active]);
-  const where = `${install.embed.backend === "remote" ? "remote endpoint" : "Ollama"} ${install.embed.url ?? "(not set)"} · ${install.embed.model ?? "no model"}`;
+  const where =
+    install.embed.backend === "local"
+      ? `this computer · ${install.embed.model ?? "no model"}`
+      : `${install.embed.backend === "remote" ? "remote endpoint" : "Ollama"} ${install.embed.url ?? "(not set)"} · ${install.embed.model ?? "no model"}`;
   return (
     <div className="flex items-center gap-3 py-2 border-t border-sunken" data-testid="embed-line">
       <span className={`w-2 h-2 rounded-full shrink-0 ${test?.ok ? "bg-accent" : test || err ? "bg-warn" : "bg-line"}`} />
@@ -72,16 +75,40 @@ function EmbedLine({ install, active }: { install: InstallState; active: boolean
   );
 }
 
+function EmbedProcessLine({ local }: { local: LocalEmbed }) {
+  const healthy = local.server !== null;
+  const broken =
+    !healthy && (local.load_failure !== null || local.files !== "ok" || local.runtime === null || local.socket_too_long);
+  const namesRuntime = local.process.includes(local.runtime_install);
+  return (
+    <div className="flex items-center gap-3 py-2 border-t border-sunken" data-testid="embed-process">
+      <span className={`w-2 h-2 rounded-full shrink-0 ${healthy ? "bg-accent" : broken ? "bg-warn" : "bg-line"}`} />
+      <span className="text-sm font-semibold w-[190px] shrink-0">Embed process</span>
+      <span className="text-sm grow min-w-0 break-words">
+        <span className={broken ? "text-warn" : ""}>{local.process}</span>
+        {!healthy && local.runtime === null && !namesRuntime && (
+          <span className="text-warn">
+            {" · "}ONNX Runtime not found: <code className="font-mono text-xs">{local.runtime_install}</code>
+          </span>
+        )}
+      </span>
+    </div>
+  );
+}
+
 export default function InstallCard({ active, onOpenSetting }: { active: boolean; onOpenSetting: (key: string) => void }) {
   const [install, setInstall] = useState<InstallState | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const [local, setLocal] = useState<LocalEmbed | null>(null);
   const load = () =>
     getInstall()
       .then((v) => {
         setInstall(v);
         setErr(null);
+        if (v.embed.backend === "local") return getLocalEmbed().then(setLocal);
+        setLocal(null);
       })
       .catch((e) => setErr(describeError(e)));
   useEffect(() => {
@@ -155,6 +182,7 @@ export default function InstallCard({ active, onOpenSetting }: { active: boolean
         </div>
       ))}
       <EmbedLine install={install} active={active} />
+      {install.embed.backend === "local" && local && <EmbedProcessLine local={local} />}
     </section>
   );
 }

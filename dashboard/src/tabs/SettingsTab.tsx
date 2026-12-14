@@ -376,7 +376,16 @@ export default function SettingsTab({
           </div>
           {section === "Sources" && <SourcesSection ctx={ctx} runner={runner} />}
           {section === "Retrieval" && <RetrievalSection ctx={ctx} bench={stats?.bench ?? null} />}
-          {section === "Embedding" && <EmbeddingSection ctx={ctx} onEndpoint={onEndpoint} />}
+          {section === "Embedding" && (
+            <EmbeddingSection
+              ctx={ctx}
+              onEndpoint={onEndpoint}
+              onLocalSetUp={async () => {
+                await load(true);
+                onSaved();
+              }}
+            />
+          )}
           {section === "Memory" && <MemorySection ctx={ctx} />}
           {section === "Documents" && <DocumentsSection ctx={ctx} />}
           {section === "Updates & backup" && <UpdatesSection ctx={ctx} />}

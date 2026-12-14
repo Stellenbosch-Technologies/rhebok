@@ -1,3 +1,4 @@
+pub mod bulk;
 pub mod calibrate;
 pub mod choice;
 pub mod local;
@@ -232,25 +233,44 @@ fn query_will_embed(cfg: &crate::config::Config, model_id: &str) -> bool {
     crate::retrieve::needs_query_embed(main, memory)
 }
 
+pub fn for_prompt_hook(cfg: &crate::config::EmbedConfig) -> Result<Box<dyn Embedder>> {
+    let embedder = for_config(cfg)?;
+    if cfg.backend == crate::config::EmbedBackend::Local {
+        return Ok(Box::new(local::LocalEmbedder::new(cfg).failing_fast()));
+    }
+    Ok(embedder)
+}
+
 pub fn for_config(cfg: &crate::config::EmbedConfig) -> Result<Box<dyn Embedder>> {
     if let Some(e) = &cfg.remote_error {
         anyhow::bail!("{e}");
     }
     if cfg.backend == crate::config::EmbedBackend::Local {
-        if cfg.remote.is_some() {
-            anyhow::bail!("{}", crate::config::check::LOCAL_REMOTE_CONFLICT);
-        }
-        if !cfg!(feature = "local-embed") {
-            anyhow::bail!("{}", crate::config::check::NO_LOCAL_EMBED_BUILD);
-        }
-        if cfg.model != choice::GEMMA.model {
-            anyhow::bail!("{}", crate::config::check::LOCAL_GEMMA_ONLY);
+        if let Some(refusal) = local_refusal(cfg) {
+            anyhow::bail!("{refusal}");
         }
         return Ok(Box::new(local::LocalEmbedder::new(cfg)));
     }
     match &cfg.remote {
         Some(r) => Ok(Box::new(OpenAiEmbedder::new(cfg, r))),
         None => Ok(Box::new(OllamaEmbedder::new(cfg))),
+    }
+}
+
+pub(crate) fn local_refusal(cfg: &crate::config::EmbedConfig) -> Option<&'static str> {
+    use crate::config::check::{
+        LOCAL_GEMMA_ONLY, LOCAL_PREFIX_SCHEME, LOCAL_REMOTE_CONFLICT, NO_LOCAL_EMBED_BUILD,
+    };
+    if cfg.remote.is_some() {
+        Some(LOCAL_REMOTE_CONFLICT)
+    } else if !cfg!(feature = "local-embed") {
+        Some(NO_LOCAL_EMBED_BUILD)
+    } else if cfg.model != choice::GEMMA.model {
+        Some(LOCAL_GEMMA_ONLY)
+    } else if ollama::PrefixScheme::configured(cfg) != ollama::PrefixScheme::Gemma {
+        Some(LOCAL_PREFIX_SCHEME)
+    } else {
+        None
     }
 }
 

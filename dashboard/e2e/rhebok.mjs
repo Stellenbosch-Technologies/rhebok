@@ -17,11 +17,12 @@ function defaultBinary() {
 }
 
 export class Sandbox {
-  static async create({ indexed = true } = {}) {
+  static async create({ indexed = true, env = {} } = {}) {
     const s = new Sandbox();
     s.indexed = indexed;
+    s.extraEnv = env;
     s.binary = process.env.RHEBOK_BIN ?? defaultBinary();
-    s.root = mkdtempSync(join(tmpdir(), "rhebok-e2e-"));
+    s.root = mkdtempSync(join(process.platform === "darwin" ? "/tmp" : tmpdir(), "rhebok-e2e-"));
     s.home = join(s.root, "home");
     s.corpus = join(s.root, "corpus");
     s.configDir = join(s.home, ".config", "rhebok");
@@ -90,7 +91,8 @@ export class Sandbox {
       RHEBOK_CONFIG: this.configPath,
       CODEX_HOME: join(this.home, ".codex"),
       HERMES_HOME: join(this.home, ".hermes"),
-      PATH: process.env.PATH,
+      PATH: ["/usr/bin", "/bin", "/usr/sbin", "/sbin", join(this.dataDir, "bin")].join(":"),
+      ...this.extraEnv,
     };
   }
 
