@@ -417,6 +417,26 @@ fn up_to_date_writes_the_check_and_finishes_the_status() {
 }
 
 #[test]
+fn an_update_is_refused_while_another_holds_the_update_lock() {
+    let fx = fixture("1.0.0");
+    let api = mirror("1.0.0", assets("1.0.0", &fx.record));
+    std::fs::create_dir_all(&fx.paths.root).unwrap();
+    let held = std::fs::File::create(fx.paths.root.join("update.lock")).unwrap();
+    held.try_lock().unwrap();
+    let err = run(&opts(&fx, &api, false)).unwrap_err().to_string();
+    assert!(err.contains("another update is running"), "{err}");
+    assert!(
+        !fx.paths.update_status.exists(),
+        "a refused update must not write a status"
+    );
+    drop(held);
+    match run(&opts(&fx, &api, false)).unwrap() {
+        Outcome::UpToDate(v) => assert_eq!(v, "1.0.0"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
 fn check_only_reports_and_downloads_nothing() {
     let fx = fixture("1.0.0");
     let api = mirror("2.0.0", assets("2.0.0", &fx.record));

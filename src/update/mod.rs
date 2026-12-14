@@ -106,7 +106,30 @@ impl Status {
     }
 
     fn write(&self, p: &Path) {
-        let _ = std::fs::write(p, serde_json::to_string(self).unwrap_or_default());
+        let _ = crate::config::edit::replace_file(
+            p,
+            serde_json::to_string(self).unwrap_or_default().as_bytes(),
+            None,
+        );
+    }
+}
+
+fn claim_update_lock(status: &Path) -> Result<std::fs::File> {
+    let path = status.with_extension("lock");
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .with_context(|| format!("opening {}", path.display()))?;
+    match lock.try_lock() {
+        Ok(()) => Ok(lock),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            bail!("another update is running ({})", path.display())
+        }
+        Err(std::fs::TryLockError::Error(e)) => {
+            Err(e).with_context(|| format!("locking {}", path.display()))
+        }
     }
 }
 
@@ -200,19 +223,11 @@ pub fn run(opts: &UpdateOpts) -> Result<Outcome> {
         bail!("an update is already running (pid {}, {})", s.pid, s.phase);
     }
     std::fs::create_dir_all(&paths.root)?;
-    if !opts.check_only {
-        let _ = std::fs::remove_file(&paths.update_status);
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&paths.update_status)
-            .with_context(|| {
-                format!(
-                    "another update just started ({})",
-                    paths.update_status.display()
-                )
-            })?;
-    }
+    let _lock = if opts.check_only {
+        None
+    } else {
+        Some(claim_update_lock(&paths.update_status)?)
+    };
     let mut phase = Phase {
         path: (!opts.check_only).then_some(paths.update_status.as_path()),
         status: Status {
