@@ -74,7 +74,7 @@ fn runtime() -> Result<tokio::runtime::Runtime> {
 }
 
 fn tls_connector() -> Result<Connector> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     Ok(hyper_rustls::HttpsConnectorBuilder::new()
         .with_native_roots()
         .context("could not load the system's TLS root certificates")?
