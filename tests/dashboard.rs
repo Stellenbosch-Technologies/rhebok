@@ -1297,6 +1297,23 @@ fn an_update_child_that_crashes_is_reaped_and_the_next_update_is_accepted() {
         );
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+    let settled = loop {
+        let status = rhebok::dashboard::core::update::status_now(&paths);
+        if let Some(status) = status.filter(|s| s.done) {
+            break status;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the crashed update never read as finished"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    assert_eq!(settled.ok, Some(false), "{settled:?}");
+    assert_eq!(settled.phase, "failed", "{settled:?}");
+    assert_eq!(
+        settled.message, "the update process ended with exit code 3 before it finished",
+        "{settled:?}"
+    );
     loop {
         match rhebok::dashboard::core::update::start(&paths, &cli) {
             Ok(_) => break,
