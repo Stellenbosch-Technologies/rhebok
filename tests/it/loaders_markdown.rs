@@ -341,3 +341,70 @@ fn a_quoted_empty_lifecycle_value_is_dropped_like_a_null_one() {
         doc.meta.get("superseded_by")
     );
 }
+
+#[test]
+fn a_single_scalar_tag_is_kept_and_does_not_cost_the_title() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("note.md");
+    std::fs::write(&path, "---\ntitle: Keep me\ntags: rust\n---\n\nbody").unwrap();
+    let doc = MarkdownLoader::load_file(&path).unwrap();
+    assert_eq!(
+        doc.tags,
+        vec!["rust".to_string()],
+        "a single scalar tag was dropped"
+    );
+    assert_eq!(doc.title, "Keep me");
+}
+
+#[test]
+fn a_numeric_title_and_id_are_kept_as_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("note.md");
+    std::fs::write(&path, "---\ntitle: 2024\nid: 4\ntags: rust\n---\n\nbody").unwrap();
+    let doc = MarkdownLoader::load_file(&path).unwrap();
+    assert_eq!(doc.title, "2024", "a numeric title was dropped");
+    assert_eq!(doc.meta["id"], "4", "a numeric id was dropped");
+    assert_eq!(doc.tags, vec!["rust".to_string()]);
+}
+
+#[test]
+fn numbers_and_booleans_inside_a_tag_list_become_tags() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("note.md");
+    std::fs::write(
+        &path,
+        "---\ntitle: Mixed\ntags: [2024, 1.5, true, rust]\n---\n\nbody",
+    )
+    .unwrap();
+    let doc = MarkdownLoader::load_file(&path).unwrap();
+    assert_eq!(
+        doc.tags,
+        vec![
+            "2024".to_string(),
+            "1.5".to_string(),
+            "true".to_string(),
+            "rust".to_string()
+        ],
+        "numeric and boolean list items were dropped"
+    );
+    assert_eq!(doc.title, "Mixed");
+}
+
+#[test]
+fn a_float_or_boolean_scalar_status_is_kept_as_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("note.md");
+    std::fs::write(
+        &path,
+        "---\ntitle: Flags\nstatus: 1.5\nsupersedes: false\ntags: rust\n---\n\nbody",
+    )
+    .unwrap();
+    let doc = MarkdownLoader::load_file(&path).unwrap();
+    assert_eq!(doc.meta["status"], "1.5", "a float status was dropped");
+    assert_eq!(
+        doc.meta["supersedes"], "false",
+        "a boolean value was dropped"
+    );
+    assert_eq!(doc.title, "Flags");
+    assert_eq!(doc.tags, vec!["rust".to_string()]);
+}

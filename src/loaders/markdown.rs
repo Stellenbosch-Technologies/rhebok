@@ -25,19 +25,75 @@ static WIKILINK: Lazy<Regex> =
 /// would fail the whole block and drop `title` and `tags` with it.
 #[derive(Debug, Default, serde::Deserialize)]
 struct Frontmatter {
+    #[serde(default, deserialize_with = "lenient_text")]
     title: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_tags")]
     tags: Vec<String>,
     /// The record's own stable identifier, e.g. `ADR-0004`. Distinct from
     /// `Document.id`, which is a content hash.
+    #[serde(default, deserialize_with = "lenient_text")]
     id: Option<String>,
     /// Lifecycle position: `proposed`, `accepted`, `superseded`, ... Free text
     /// here; `Lifecycle::from_status` in Task 4 is what maps it to a position,
     /// and unknown values map to `Proposed`.
+    #[serde(default, deserialize_with = "lenient_text")]
     status: Option<String>,
+    #[serde(default, deserialize_with = "lenient_text")]
     supersedes: Option<String>,
-    #[serde(rename = "superseded-by")]
+    #[serde(rename = "superseded-by", default, deserialize_with = "lenient_text")]
     superseded_by: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum Scalar {
+    Text(String),
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+}
+
+impl Scalar {
+    fn into_text(self) -> String {
+        match self {
+            Scalar::Text(s) => s,
+            Scalar::Int(i) => i.to_string(),
+            Scalar::Float(f) => f.to_string(),
+            Scalar::Bool(b) => b.to_string(),
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum TagField {
+    List(Vec<Option<Scalar>>),
+    Single(Scalar),
+}
+
+fn lenient_text<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::Deserialize;
+    Ok(Option::<Scalar>::deserialize(deserializer)?.map(Scalar::into_text))
+}
+
+fn lenient_tags<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::Deserialize;
+    Ok(match Option::<TagField>::deserialize(deserializer)? {
+        None => Vec::new(),
+        Some(TagField::List(items)) => items.into_iter().flatten().map(Scalar::into_text).collect(),
+        Some(TagField::Single(text)) => text
+            .into_text()
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .filter(|t| !t.is_empty())
+            .map(str::to_string)
+            .collect(),
+    })
 }
 
 /// Wikilink targets found in prose. Code is excluded: C++'s `[[nodiscard]]`
