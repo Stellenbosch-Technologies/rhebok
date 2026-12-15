@@ -1939,6 +1939,17 @@ fn get_content_type(addr: std::net::SocketAddr, path: &str) -> (u16, Option<Stri
     (status, content_type)
 }
 
+fn built_asset_ending_with(suffix: &str) -> String {
+    let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("dashboard/dist/assets");
+    let name = std::fs::read_dir(&assets)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.ends_with(suffix))
+        .min()
+        .unwrap_or_else(|| panic!("no {suffix} file in {}", assets.display()));
+    format!("/assets/{name}")
+}
+
 #[test]
 fn static_assets_serve_accurate_content_types() {
     let addr = server_over_temp_corpus();
@@ -1948,17 +1959,11 @@ fn static_assets_serve_accurate_content_types() {
     assert_eq!(status, 200);
     assert_eq!(ctype.as_deref(), Some("text/plain; charset=utf-8"));
 
-    let (status, ctype) = get_content_type(
-        addr,
-        "/assets/ibm-plex-mono-latin-400-normal-DMJ8VG8y.woff2",
-    );
+    let (status, ctype) = get_content_type(addr, &built_asset_ending_with(".woff2"));
     assert_eq!(status, 200);
     assert_eq!(ctype.as_deref(), Some("font/woff2"));
 
-    let (status, ctype) = get_content_type(
-        addr,
-        "/assets/ibm-plex-mono-latin-ext-500-normal-CZ70TYgx.woff",
-    );
+    let (status, ctype) = get_content_type(addr, &built_asset_ending_with(".woff"));
     assert_eq!(status, 200);
     assert_eq!(ctype.as_deref(), Some("font/woff"));
 
