@@ -31,16 +31,20 @@ struct Frontmatter {
     tags: Vec<String>,
     /// The record's own stable identifier, e.g. `ADR-0004`. Distinct from
     /// `Document.id`, which is a content hash.
-    #[serde(default, deserialize_with = "lenient_text")]
+    #[serde(default, deserialize_with = "lenient_identifier")]
     id: Option<String>,
     /// Lifecycle position: `proposed`, `accepted`, `superseded`, ... Free text
     /// here; `Lifecycle::from_status` in Task 4 is what maps it to a position,
     /// and unknown values map to `Proposed`.
     #[serde(default, deserialize_with = "lenient_text")]
     status: Option<String>,
-    #[serde(default, deserialize_with = "lenient_text")]
+    #[serde(default, deserialize_with = "lenient_identifier")]
     supersedes: Option<String>,
-    #[serde(rename = "superseded-by", default, deserialize_with = "lenient_text")]
+    #[serde(
+        rename = "superseded-by",
+        default,
+        deserialize_with = "lenient_identifier"
+    )]
     superseded_by: Option<String>,
 }
 
@@ -51,15 +55,17 @@ enum Scalar {
     Int(i64),
     Float(f64),
     Bool(bool),
+    Other(serde::de::IgnoredAny),
 }
 
 impl Scalar {
-    fn into_text(self) -> String {
+    fn into_text(self) -> Option<String> {
         match self {
-            Scalar::Text(s) => s,
-            Scalar::Int(i) => i.to_string(),
-            Scalar::Float(f) => f.to_string(),
-            Scalar::Bool(b) => b.to_string(),
+            Scalar::Text(s) => Some(s),
+            Scalar::Int(i) => Some(i.to_string()),
+            Scalar::Float(f) => Some(f.to_string()),
+            Scalar::Bool(b) => Some(b.to_string()),
+            Scalar::Other(_) => None,
         }
     }
 }
@@ -67,8 +73,15 @@ impl Scalar {
 #[derive(serde::Deserialize)]
 #[serde(untagged)]
 enum TagField {
-    List(Vec<Option<Scalar>>),
+    List(Vec<Scalar>),
     Single(Scalar),
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum Identifier {
+    Text(String),
+    Other(serde::de::IgnoredAny),
 }
 
 fn lenient_text<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
@@ -76,7 +89,24 @@ where
     D: serde::Deserializer<'de>,
 {
     use serde::Deserialize;
-    Ok(Option::<Scalar>::deserialize(deserializer)?.map(Scalar::into_text))
+    Ok(Option::<Scalar>::deserialize(deserializer)?.and_then(Scalar::into_text))
+}
+
+fn lenient_identifier<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::Deserialize;
+    Ok(match Option::<Identifier>::deserialize(deserializer)? {
+        None => None,
+        Some(Identifier::Text(text)) => Some(text),
+        Some(Identifier::Other(_)) => {
+            eprintln!(
+                "rhebok: a frontmatter id or lifecycle value is not text and was ignored; quote it"
+            );
+            None
+        }
+    })
 }
 
 fn lenient_tags<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
@@ -86,9 +116,10 @@ where
     use serde::Deserialize;
     Ok(match Option::<TagField>::deserialize(deserializer)? {
         None => Vec::new(),
-        Some(TagField::List(items)) => items.into_iter().flatten().map(Scalar::into_text).collect(),
-        Some(TagField::Single(text)) => text
+        Some(TagField::List(items)) => items.into_iter().filter_map(Scalar::into_text).collect(),
+        Some(TagField::Single(scalar)) => scalar
             .into_text()
+            .unwrap_or_default()
             .split(|c: char| c == ',' || c.is_whitespace())
             .filter(|t| !t.is_empty())
             .map(str::to_string)
