@@ -1,7 +1,7 @@
 instances:
   - url: https://stellenbosch-technologies.docs.buildwithfern.com/rhebok/docs
     custom-domain: stelltec.com/rhebok/docs
-title: rhebok
+title: Stelltec
 favicon: assets/favicon.png
 logo:
   href: /rhebok/docs/introduction

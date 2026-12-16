@@ -1,3 +1,8 @@
+---
+headline: "Using rhebok: index, search, memory and agents"
+description: "How to use rhebok day to day: index and search your notes, save and explore memories, use the dashboard, connect other coding agents and run slash commands."
+---
+
 # Using rhebok
 
 ## Index and search

@@ -1,3 +1,8 @@
+---
+headline: "Install rhebok with a coding agent"
+description: "The steps a coding agent such as Claude Code or Codex follows to install rhebok for a person: check the machine and Ollama, ask, install, index and report."
+---
+
 # Install rhebok with a coding agent
 
 This page is for a coding agent, such as Claude Code or Codex, that a person

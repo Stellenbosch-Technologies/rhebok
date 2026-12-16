@@ -1,3 +1,8 @@
+---
+headline: "Cutting a rhebok release"
+description: "For rhebok maintainers: bump the version and changelog, merge to main so the release workflow builds and publishes every target, then bump the Homebrew tap."
+---
+
 # Cutting a release
 
 

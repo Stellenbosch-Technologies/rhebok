@@ -12,6 +12,9 @@
 
 <a href="https://www.producthunt.com/products/rhebok?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-rhebok" target="_blank" rel="noopener noreferrer"><img alt="Rhebok - Switch coding agents and keep one local memory | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1338833&amp;theme=light&amp;t=1796226230478"></a>
 
+**Website:** [stelltec.com/rhebok](https://stelltec.com/rhebok/?utm_source=github&utm_medium=readme&utm_campaign=rhebok) ·
+**Docs:** [stelltec.com/rhebok/docs](https://stelltec.com/rhebok/docs/introduction?utm_source=github&utm_medium=readme&utm_campaign=rhebok)
+
 Your coding agent starts every session knowing nothing you have not pasted in.
 The decision you wrote up last month, the fix you found in yesterday's
 session, the paper in your Downloads folder: it can use none of them unless

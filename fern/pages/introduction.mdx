@@ -1,16 +1,22 @@
 ---
-title: Local memory for AI coding agents
-subtitle: Local semantic search over your own knowledge base, for your coding agent.
+title: Local semantic search for your coding agent
+headline: "rhebok: local semantic search for your coding agent"
+subtitle: rhebok gives your coding agent your notes and past sessions, from an index on your own machine.
+description: "rhebok indexes your notes, papers and past agent sessions on your own machine and gives your coding agent the relevant passages by prompt hook or MCP search."
 ---
 
 ![rhebok](../assets/header-strip.jpg)
 
 ## At a glance
 
-**What it is:** a local index and search layer for the folders, notes and sessions your coding agent should already know.
-**Who it's for:** developers using Claude Code, Codex, Gemini CLI, Cursor or Claude Desktop who keep repeating context.
-**How it works:** it embeds your sources locally with Ollama and adds only the passages that clear a confidence gate, or returns them through an MCP tool.
-**Install:** run the installer, point it at one folder, and restart your agent. The install guide takes about ten minutes.
+- **What it does:** rhebok indexes your notes, papers and past Claude Code
+  and Codex sessions on your own machine. Its prompt hook adds the passages
+  that clear a confidence gate to each prompt, and its MCP tools let the agent
+  search the index itself.
+- **Works with:** Claude Code, Codex, Gemini CLI and Hermes Agent get both the
+  prompt hook and the MCP tools. Cursor and Claude Desktop get the MCP tools.
+- **Where to start:** [Install rhebok](/rhebok/docs/get-started/install). It
+  takes about ten minutes, most of it the one-time model download.
 
 Your coding agent starts every session knowing nothing you have not pasted in.
 The decision you wrote up last month, the fix you found in yesterday's

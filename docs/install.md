@@ -1,3 +1,8 @@
+---
+headline: "Install rhebok on macOS and Linux"
+description: "Install rhebok on macOS or Linux with the one-line installer, the GitHub CLI, a browser download or Homebrew, then pick an embedding model and index your notes."
+---
+
 # Installing rhebok
 
 This takes about ten minutes, most of it the one-time model download.
