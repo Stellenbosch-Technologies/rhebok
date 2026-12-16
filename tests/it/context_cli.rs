@@ -135,7 +135,9 @@ fn a_dead_embedding_endpoint_is_a_note_not_a_failure() {
     assert!(
         notes
             .iter()
-            .any(|n| n.as_str().unwrap().contains("retrieval unavailable")),
+            .any(|n| n.as_str().unwrap().contains(
+                "embedding model unavailable — Ollama is not running at http://127.0.0.1:9"
+            )),
         "{v}"
     );
 }

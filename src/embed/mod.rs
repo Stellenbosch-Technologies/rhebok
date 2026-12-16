@@ -1,3 +1,4 @@
+pub mod autostart;
 pub mod bulk;
 pub mod calibrate;
 pub mod choice;
@@ -111,9 +112,10 @@ pub fn timed_out(e: &anyhow::Error) -> bool {
 }
 
 pub fn unreachable(e: &anyhow::Error) -> bool {
-    e.chain()
-        .filter_map(|c| c.downcast_ref::<reqwest::Error>())
-        .any(reqwest::Error::is_connect)
+    any_cause(e, |c| {
+        c.downcast_ref::<reqwest::Error>()
+            .is_some_and(reqwest::Error::is_connect)
+    })
 }
 
 #[derive(Debug)]

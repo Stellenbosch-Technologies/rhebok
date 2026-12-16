@@ -1056,7 +1056,24 @@ impl RhebokTools {
                     HitsOutput::from_hits(&hits).with_notes(notes),
                 )
             })
-            .unwrap_or_else(Self::search_failure)
+            .unwrap_or_else(|e| self.search_failure_starting_ollama(e))
+    }
+
+    fn search_failure_starting_ollama(&self, e: anyhow::Error) -> (String, HitsOutput) {
+        let embed = &self.config.embed;
+        let ollama_is_down =
+            crate::embed::autostart::applies_to(embed) && crate::embed::unreachable(&e);
+        if !ollama_is_down {
+            return Self::search_failure(e);
+        }
+        eprintln!("rhebok: knowledge base unavailable — {e:#}");
+        let started =
+            crate::embed::autostart::start_ollama(embed, &crate::config::Config::db_path());
+        Self::cannot_search(format!(
+            "{}. The query must be embedded to search, so this says nothing about whether the \
+             knowledge base has a match",
+            crate::embed::autostart::unavailable_note(embed, &started)
+        ))
     }
 
     fn nothing_indexed(&self) -> bool {
@@ -1198,8 +1215,8 @@ impl RhebokTools {
                 "the embedding server could not embed the query"
             };
             return format!(
-                "{what}, and the query must be embedded to search ({:#}). Try again once the \
-                 embedding server answers",
+                "embedding model unavailable — {what}, and the query must be embedded to search \
+                 ({:#}). Try again once the embedding server answers",
                 embed.0
             );
         }

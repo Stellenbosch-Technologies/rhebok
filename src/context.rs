@@ -315,6 +315,19 @@ fn gather(
                 ..Context::default()
             };
         }
+        Err(e)
+            if crate::embed::autostart::applies_to(&cfg.embed) && crate::embed::unreachable(&e) =>
+        {
+            let started = crate::embed::autostart::start_ollama(&cfg.embed, &Config::db_path());
+            notes.push(format!(
+                "rhebok: {}",
+                crate::embed::autostart::unavailable_note(&cfg.embed, &started)
+            ));
+            return Context {
+                notes,
+                ..Context::default()
+            };
+        }
         Err(e) if cfg.embed.remote.is_some() && crate::embed::timed_out(&e) => {
             let log = Config::db_path().with_extension("log");
             notes.push(match spawn_remote_load(&log) {

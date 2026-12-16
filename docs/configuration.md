@@ -544,7 +544,17 @@ batch         = 32       # chunks per embedding request
 chunk_tokens  = 512      # target chunk size (approximate: 4 chars/token)
 prefix_scheme = "qwen3"  # qwen3 | nomic | e5 | gemma | plain; usually auto-detected
 keep_alive    = "30m"    # how long Ollama keeps the model resident after a request
+start_ollama  = true     # start `ollama serve` when Ollama is not running at its default address
 ```
+
+When the embedding model is unavailable because nothing answers at
+`http://localhost:11434`, the prompt hook, SessionStart and MCP search start
+`ollama serve` in the background and say so, and the next request uses it.
+Its output goes to `db.ollama.log` beside the index. rhebok starts Ollama at
+most 3 times in an hour: if it still does not answer after the third start,
+rhebok stops trying until an hour after that start and tells you to read the
+log. It never starts Ollama for any other `ollama_url`, for a remote endpoint
+or for the local backend. Set `start_ollama = false` to turn this off.
 
 rhebok has presets for two models, `qwen3-embedding:0.6b` (the default) and
 `embeddinggemma-2:270m-bf16-text` (Ollama 0.40 or newer). `rhebok install

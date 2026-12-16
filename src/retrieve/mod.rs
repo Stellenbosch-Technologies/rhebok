@@ -115,7 +115,7 @@ pub struct EmbedUnavailable(pub anyhow::Error);
 
 impl std::fmt::Display for EmbedUnavailable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "embedding unavailable: {}", self.0)
+        write!(f, "embedding model unavailable: {}", self.0)
     }
 }
 

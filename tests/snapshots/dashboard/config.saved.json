@@ -33,6 +33,7 @@
         "model": "qwen3-embedding:0.6b",
         "ollama_url": "http://localhost:11434",
         "prefix_scheme": null,
+        "start_ollama": true,
         "summarize_long_documents": false
       },
       "entities": {
@@ -170,6 +171,7 @@
         "model": "qwen3-embedding:0.6b",
         "ollama_url": "http://127.0.0.1:<port>",
         "prefix_scheme": null,
+        "start_ollama": true,
         "summarize_long_documents": false
       },
       "entities": {

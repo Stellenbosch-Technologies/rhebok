@@ -168,10 +168,16 @@ impl OllamaEmbedder {
             .send()
             .map_err(|e| {
                 let why = if e.is_timeout() {
-                    "ollama did not answer in time — it serves one request at a time, so it may \
+                    "Ollama did not answer in time — it serves one request at a time, so it may \
                      be busy with indexing or still loading the model"
+                        .to_string()
+                } else if e.is_connect() {
+                    format!(
+                        "Ollama is not running at {}; start it with `ollama serve`",
+                        self.url
+                    )
                 } else {
-                    "ollama unreachable — is `ollama serve` running?"
+                    format!("the request to Ollama at {} failed", self.url)
                 };
                 anyhow::Error::new(e).context(why)
             })?;
@@ -247,8 +253,10 @@ impl Embedder for OllamaEmbedder {
         // failure `run_session_start` says is worse than the one it solves.
         // The 120s budget belongs to bulk embedding, which legitimately takes
         // minutes; a single warm token never does.
-        let _ = self.call_with(&self.query_client, &["warm".to_string()]);
-        Ok(())
+        match self.call_with(&self.query_client, &["warm".to_string()]) {
+            Err(e) if super::unreachable(&e) => Err(e),
+            _ => Ok(()),
+        }
     }
 
     fn model_id(&self) -> String {

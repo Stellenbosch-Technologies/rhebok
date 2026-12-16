@@ -998,17 +998,23 @@ fn a_search_of_a_vectorless_index_reports_degradation_in_text_and_structured_out
 }
 
 #[test]
-fn a_search_whose_ollama_is_unreachable_says_the_embedding_server_is_not_reachable() {
+fn a_search_whose_ollama_is_unreachable_says_the_embedding_model_is_unavailable() {
     let t = tempfile::tempdir().unwrap();
     indexed(t.path(), &[POOLING]);
     point_ollama_at_a_closed_port(t.path());
     let (text, structured) = reply_of(&exchange(t.path(), &[search_call("connection pooling")]));
     assert_could_not_search(&text, &structured);
     assert!(
-        text.contains("the embedding server is not reachable"),
+        text.contains("embedding model unavailable — Ollama is not running at http://127.0.0.1:"),
         "{text}"
     );
+    assert!(text.contains("start it with `ollama serve`"), "{text}");
+    assert!(text.contains("says nothing about whether"), "{text}");
     assert!(!text.contains("nothing is indexed"), "{text}");
+    assert!(
+        !t.path().join("db.ostart").exists(),
+        "a closed port that is not Ollama's own address must never start Ollama"
+    );
 }
 
 #[test]

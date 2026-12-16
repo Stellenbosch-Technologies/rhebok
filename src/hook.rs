@@ -539,7 +539,18 @@ fn run_session_start(cfg: &Config) {
     } else {
         match crate::embed::for_config(&cfg.embed) {
             Ok(e) => {
-                let _ = e.warm();
+                if let Err(err) = e.warm() {
+                    if crate::embed::unreachable(&err) {
+                        let started = crate::embed::autostart::start_ollama(&cfg.embed, &paths.db);
+                        log_line(
+                            &log_path,
+                            &format!(
+                                "rhebok: SessionStart — {}",
+                                crate::embed::autostart::unavailable_note(&cfg.embed, &started)
+                            ),
+                        );
+                    }
+                }
             }
             Err(e) => log_line(
                 &log_path,
