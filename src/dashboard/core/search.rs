@@ -59,7 +59,7 @@ pub(in crate::dashboard) fn failure_message(e: anyhow::Error) -> Result<String, 
     if e.downcast_ref::<crate::retrieve::EmbedUnavailable>()
         .is_some()
     {
-        return Ok("embedding unavailable".to_string());
+        return Ok("embedding model unavailable".to_string());
     }
     if let Some(refused) = e.downcast_ref::<crate::retrieve::PackRefused>() {
         return Ok(refused.to_string());
@@ -95,7 +95,7 @@ mod tests {
         ));
         let out = refusal_or_outage(anyhow::Error::new(embed_err))
             .expect("an embedding outage is a 200 with a payload, not an HTTP error");
-        assert_eq!(out.error.as_deref(), Some("embedding unavailable"));
+        assert_eq!(out.error.as_deref(), Some("embedding model unavailable"));
 
         let refused = crate::retrieve::PackRefused(anyhow::anyhow!(
             "this index predates the retrieval pack and can no longer be searched \

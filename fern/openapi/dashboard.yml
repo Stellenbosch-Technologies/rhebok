@@ -120,7 +120,7 @@ paths:
         Runs a query the way the prompt hook does, with the hook's threshold and
         token budget, and returns what each retrieval stage found, the fused
         list that cleared the gate, and which chunks would be injected. A
-        failure the user can act on (embedding unavailable, a pack that must be
+        failure the user can act on (embedding model unavailable, a pack that must be
         rebuilt, a missing vector extension, an empty query) is a 200 with only
         an `error` field.
       parameters:
@@ -213,7 +213,7 @@ paths:
                 embeddingDown:
                   summary: Ollama is not reachable
                   value:
-                    error: embedding unavailable
+                    error: embedding model unavailable
                 empty:
                   summary: No query text
                   value:
@@ -1844,7 +1844,7 @@ components:
         error:
           type: string
           description: |
-            `empty query`, `embedding unavailable`, a pack refusal that names the
+            `empty query`, `embedding model unavailable`, a pack refusal that names the
             command to repair it, or the missing-vector-extension message.
     SearchResult:
       oneOf:

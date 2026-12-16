@@ -256,7 +256,7 @@ export default function SearchTab({ onHits, suggestion }: { onHits: (docIds: str
       {err && <ErrorBanner>{err}</ErrorBanner>}
       {!err && ex?.error && (
         <ErrorBanner>
-          {ex.error === "embedding unavailable" ? "Ollama is not reachable — search needs the embedding model. Graph and Health still work." : ex.error}
+          {ex.error === "embedding model unavailable" ? "Embedding model unavailable — search needs it to embed the query. Graph and Health still work." : ex.error}
         </ErrorBanner>
       )}
       {!err && ex && !ex.error && !!ex.entities?.length && <MatchedEntities names={ex.entities} />}

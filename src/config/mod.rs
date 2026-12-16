@@ -309,6 +309,8 @@ pub struct EmbedConfig {
     pub ollama_url: String,
     #[serde(default = "default_keep_alive")]
     pub keep_alive: KeepAlive,
+    #[serde(default = "default_start_ollama")]
+    pub start_ollama: bool,
     /// How many documents to chunk and embed at once.
     ///
     /// Embedding is a network round-trip to Ollama and was strictly sequential,
@@ -374,6 +376,9 @@ fn default_dimensions() -> usize {
 }
 fn default_ollama() -> String {
     "http://localhost:11434".into()
+}
+fn default_start_ollama() -> bool {
+    true
 }
 fn default_keep_alive() -> KeepAlive {
     KeepAlive::from("30m")
@@ -1164,6 +1169,7 @@ fn default_embed() -> EmbedConfig {
         prefix_scheme: None,
         ollama_url: default_ollama(),
         keep_alive: default_keep_alive(),
+        start_ollama: default_start_ollama(),
         contextual: false,
         summarize_long_documents: false,
         long_document_chunks: default_long_document_chunks(),

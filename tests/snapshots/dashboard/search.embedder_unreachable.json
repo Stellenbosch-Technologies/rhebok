@@ -1,6 +1,6 @@
 {
   "body": {
-    "error": "embedding unavailable"
+    "error": "embedding model unavailable"
   },
   "status": 200
 }

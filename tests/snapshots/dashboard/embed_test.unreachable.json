@@ -2,7 +2,7 @@
   "body": {
     "backend": "ollama",
     "dimensions": null,
-    "error": "ollama unreachable — is `ollama serve` running?: error sending request for url (http://127.0.0.1:<port>/api/embed): client error (Connect): tcp connect error: Connection refused (os error <n>)",
+    "error": "Ollama is not running at http://127.0.0.1:<port>; start it with `ollama serve`: error sending request for url (http://127.0.0.1:<port>/api/embed): client error (Connect): tcp connect error: Connection refused (os error <n>)",
     "latency_ms": "<n>",
     "model": "qwen3-embedding:0.6b",
     "ok": false,

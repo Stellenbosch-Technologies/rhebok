@@ -350,7 +350,7 @@ fn search_endpoint_returns_200_with_an_error_payload_when_ollama_is_unreachable(
     let (status, body) = get(addr, "/api/search?q=pgbouncer&tier=0");
     assert_eq!(status, 200, "ollama-down must not surface as an HTTP error");
     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(v["error"], "embedding unavailable");
+    assert_eq!(v["error"], "embedding model unavailable");
 }
 
 /// The boundary between the two tests around this one. A fresh `rhebok index`
@@ -404,11 +404,11 @@ fn search_endpoint_returns_503_when_the_store_itself_is_unopenable() {
     // will not open (here: no index at the path `RHEBOK_DB` names — the same
     // failure `Store::open_existing` returns during the shadow-swap rename
     // window) must propagate to `json_result`'s 503 path, not get folded
-    // into the 200 "embedding unavailable" banner that's reserved for
+    // into the 200 "embedding model unavailable" banner that's reserved for
     // embedding/retrieval failure. Before the fix, `search()` chained
     // `retrieve_for` (which opens the store) and `search_explained` with a
     // single `.and_then`, so a store-open failure was misreported as
-    // "embedding unavailable" too — a lie: Ollama was never asked anything.
+    // "embedding model unavailable" too — a lie: Ollama was never asked anything.
     //
     // No separate server instance is needed here, unlike the
     // ollama-unreachable test above: `ollama_url` is bound into each
@@ -1611,7 +1611,7 @@ fn testing_the_embedder_reports_an_unreachable_endpoint_without_failing() {
     assert!(
         v["error"]
             .as_str()
-            .is_some_and(|e| e.contains("unreachable")),
+            .is_some_and(|e| e.contains("Ollama is not running at")),
         "{v}"
     );
     assert!(v["dimensions"].is_null(), "{v}");
@@ -2563,7 +2563,10 @@ fn search_tells_a_refusal_from_an_outage() {
     let mut unreachable = cfg.clone();
     unreachable.embed.ollama_url = format!("http://{dead}");
     let outcome = search(&unreachable, &query("pgbouncer", Some(0))).unwrap();
-    assert_eq!(outcome.error.as_deref(), Some("embedding unavailable"));
+    assert_eq!(
+        outcome.error.as_deref(),
+        Some("embedding model unavailable")
+    );
 
     let empty = tempfile::tempdir().unwrap();
     unsafe { std::env::set_var("RHEBOK_DB", empty.path()) };
