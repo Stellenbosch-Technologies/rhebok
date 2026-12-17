@@ -1,3 +1,8 @@
+---
+headline: "rhebok security model: what reaches your agent's prompt"
+description: "What rhebok trusts, who can write into its index, what reaches your agent's prompt and how retrieved text is marked, plus the dashboard, backups and updates."
+---
+
 # Security model
 
 rhebok reads text from your machine and puts some of it into your agent's

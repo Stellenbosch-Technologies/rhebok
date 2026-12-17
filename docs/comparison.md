@@ -1,3 +1,8 @@
+---
+headline: "rhebok vs claude-mem, mem0, basic-memory and mcp-memory-service"
+description: "How rhebok compares with claude-mem, mem0, basic-memory and mcp-memory-service, checked against each project's own docs and source, with every fact sourced."
+---
+
 # How rhebok compares
 
 Checked on 2026-11-20 against each project's own README, docs and source on

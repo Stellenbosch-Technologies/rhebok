@@ -1,3 +1,8 @@
+---
+headline: "Troubleshoot rhebok: no results, stale index, install errors"
+description: "Fixes for common rhebok problems: no results, files missing from search, a model mismatch, a missing vector extension, local embedding and update messages."
+---
+
 # Troubleshooting
 
 

@@ -1,3 +1,8 @@
+---
+headline: "Configure and tune rhebok: sources, tiers and embedding"
+description: "Configure rhebok's sources, quality tiers, ranking weights and embedding, including local or remote embedding, scanned PDFs and the injection threshold."
+---
+
 # Configuration and tuning
 
 ## Configure
