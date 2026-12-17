@@ -78,3 +78,89 @@ fn the_api_reference_carries_the_crate_version() {
         "bump info.version in fern/openapi/dashboard.yml with Cargo.toml"
     );
 }
+
+fn operation_descriptions(spec: &str) -> Vec<(String, String)> {
+    let lines: Vec<&str> = spec.lines().collect();
+    let mut found = Vec::new();
+    let mut operation = String::new();
+    for (i, line) in lines.iter().enumerate() {
+        if let Some(id) = line.strip_prefix("      operationId: ") {
+            operation = id.trim().to_string();
+        }
+        let follows_summary = i > 0 && lines[i - 1].starts_with("      summary: ");
+        if *line != "      description: |" || !follows_summary {
+            continue;
+        }
+        let mut body: Vec<&str> = lines[i + 1..]
+            .iter()
+            .take_while(|l| l.is_empty() || l.starts_with("        "))
+            .map(|l| l.get(8..).unwrap_or(""))
+            .collect();
+        while body.last() == Some(&"") {
+            body.pop();
+        }
+        found.push((operation.clone(), body.join("\n") + "\n"));
+    }
+    found
+}
+
+fn fern_meta_description(description: &str) -> String {
+    const MAX: usize = 160;
+    let stripped: String = description
+        .chars()
+        .filter(|c| !"*_`#[]".contains(*c))
+        .collect();
+    let stripped = stripped.trim();
+    let mut ellipsis = false;
+    let truncated: String = if stripped.chars().count() <= MAX {
+        stripped.to_string()
+    } else {
+        let window: String = stripped.chars().take(MAX).collect();
+        match window.rfind('\n').filter(|&at| at > 0) {
+            Some(at) => window[..at].to_string(),
+            None => match window.rfind(['.', '!', '?']) {
+                Some(at) => window[..=at].to_string(),
+                None => {
+                    ellipsis = true;
+                    match window.rfind(' ').filter(|&at| at > 0) {
+                        Some(at) => window[..at].to_string(),
+                        None => window,
+                    }
+                }
+            },
+        }
+    };
+    let collapsed = truncated.split_whitespace().collect::<Vec<_>>().join(" ");
+    if ellipsis {
+        collapsed + "…"
+    } else {
+        collapsed
+    }
+}
+
+#[test]
+fn every_api_page_gets_a_whole_sentence_meta_description_of_120_to_160_characters() {
+    let spec = read("fern/openapi/dashboard.yml");
+    let descriptions = operation_descriptions(&spec);
+    assert_eq!(
+        descriptions.len(),
+        documented_routes(&spec).len(),
+        "every operation needs a `summary:` line followed by `description: |`"
+    );
+    let bad: Vec<String> = descriptions
+        .iter()
+        .map(|(operation, description)| (operation, fern_meta_description(description)))
+        .filter(|(_, meta)| {
+            !(120..=160).contains(&meta.chars().count()) || !meta.ends_with(['.', '!', '?'])
+        })
+        .map(|(operation, meta)| format!("{operation} ({} chars): {meta}", meta.chars().count()))
+        .collect();
+    assert!(
+        bad.is_empty(),
+        "Fern makes each API page's meta description from the operation description: it drops \
+         *_`#[] and, past 160 characters, cuts at the last line break within the first 160. \
+         Open each description with whole sentences of 120-160 characters that end on a line \
+         break.\n{}",
+        bad.join("\n")
+    );
+}

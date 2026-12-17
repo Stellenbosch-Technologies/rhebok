@@ -117,12 +117,13 @@ paths:
       operationId: search
       summary: Search the index
       description: |
-        Runs a query the way the prompt hook does, with the hook's threshold and
-        token budget, and returns what each retrieval stage found, the fused
-        list that cleared the gate, and which chunks would be injected. A
-        failure the user can act on (embedding model unavailable, a pack that must be
-        rebuilt, a missing vector extension, an empty query) is a 200 with only
-        an `error` field.
+        Runs a query as the prompt hook does and shows what each retrieval stage
+        found, the fused list that cleared the gate, and which chunks the hook
+        would inject.
+        It uses the hook's threshold and token budget. A failure the user can
+        act on (embedding model unavailable, a pack that must be rebuilt, a
+        missing vector extension, an empty query) is a 200 with only an
+        `error` field.
       parameters:
         - name: q
           in: query
@@ -228,10 +229,12 @@ paths:
       operationId: getStats
       summary: Get index statistics
       description: |
-        Returns document and chunk counts, counts by source type and by agent,
-        the embedding model, skipped files, the last `rhebok bench` report, the
-        hook and MCP tiers, the hook threshold, and memory counts by kind. A
-        machine that has never indexed answers zeros rather than an error.
+        Returns document and chunk counts, document counts by source type,
+        session counts by agent, the embedding model, skipped files and memory
+        counts by kind.
+        It also returns the last `rhebok bench` report, the hook and MCP tiers,
+        and the hook threshold. A machine that has never indexed answers zeros
+        rather than an error.
       responses:
         "200":
           description: The index statistics.
@@ -352,10 +355,11 @@ paths:
       operationId: getIndexRun
       summary: Get the last dashboard-started index run
       description: |
-        Returns the record of the last index run the dashboard started, with
-        its exit status once it has finished. `run` is null when the dashboard
-        has never started one. A run whose process died before its exit was
-        recorded reads as finished with `ok` and `code` null.
+        Returns the record of the last index run the dashboard started, with its
+        exit status once it has finished. `run` is null if the dashboard never
+        started one.
+        A run whose process died before its exit was recorded reads as finished
+        with `ok` and `code` null.
       responses:
         "200":
           description: The last run, or null.
@@ -384,8 +388,9 @@ paths:
       summary: Start an index run
       description: |
         Starts `rhebok index` (or `rhebok index --reindex`) as a child process
-        whose output goes to `db.log`, and returns at once. Poll
-        `GET /api/progress` and `GET /api/index` to follow it.
+        whose output goes to `db.log`, and returns at once without waiting
+        for it.
+        Poll `GET /api/progress` and `GET /api/index` to follow it.
       requestBody:
         required: false
         description: "Optional. An empty or whitespace-only body means `{\"reindex\": false}`."
@@ -473,7 +478,8 @@ paths:
       description: |
         Lists every memory in the memory pack. When memory is disabled in
         config, or the pack cannot be read, `memories` is empty and
-        `unavailable` says why, so an empty store and a broken one look different.
+        `unavailable` says why.
+        That way an empty store and a broken one look different.
       responses:
         "200":
           description: The memories, or why they cannot be listed.
@@ -521,10 +527,10 @@ paths:
       operationId: getMemoryReach
       summary: Show what a memory's text retrieves
       description: |
-        Runs the memory's own text as a hook-tier search and lists the
-        documents (not other memories) that clear the hook threshold. A
-        missing id, an unknown id, a disabled or unreadable memory store, or an
-        embedding failure is a 200 with `error` set.
+        Runs the memory's own text as a hook-tier search and lists the documents
+        (not other memories) that clear the hook threshold.
+        A missing id, an unknown id, a disabled or unreadable memory store, or
+        an embedding failure is a 200 with `error` set.
       parameters:
         - name: id
           in: query
@@ -563,6 +569,10 @@ paths:
       operationId: saveMemory
       summary: Create or edit a memory
       description: |
+        Creates a memory, or edits the one that `id` names, and reports whether
+        it was saved, replaced an older memory, or matched a duplicate and wrote
+        nothing.
+
         Without `id`, creates a memory, and `outcome` is one of:
 
         - `saved`: the memory was written.
@@ -693,8 +703,9 @@ paths:
       operationId: deleteMemory
       summary: Delete a memory
       description: |
-        Deletes the memory the id names and returns its full id and title.
-        The id may be a unique prefix of a memory id.
+        Deletes the memory the id names and returns its full id and title. The
+        id may be a unique prefix of a memory id, but it must match exactly one
+        memory.
       requestBody:
         required: true
         content:
@@ -751,11 +762,14 @@ paths:
       operationId: getGraph
       summary: Get the knowledge graph
       description: |
-        Returns every document as a node, with entities, tags and edges. When
-        memory is enabled, memories are added as nodes of `source_type`
-        `memory`, with `distilled-from` edges to their session and `scoped-to`
-        edges to a `project:<path>` node. A machine that has never indexed
-        returns an empty graph (plus any memories).
+        Returns the knowledge graph: every document as a node, with its
+        entities, tags and edges, and memories as nodes too when memory is
+        enabled.
+        Memories have `source_type` `memory`, with `distilled-from` edges to
+        their session and `scoped-to` edges to a `project:<path>` node. If the
+        memory pack cannot be read, the graph has no memory nodes, and
+        `GET /api/memories` says why. A machine that has never indexed returns
+        an empty graph (plus any memories).
       responses:
         "200":
           description: The graph.
@@ -819,10 +833,11 @@ paths:
       operationId: getDocument
       summary: Get one document's details
       description: |
-        Returns the facts the graph and search panels show for one document:
-        its URI, title, source type, index time, chunk and inbound-link counts,
-        and its status and lifecycle. A blank or unknown id is a 200 with only
-        an `error` field, so check `error` first.
+        Returns what the graph and search panels show for one document: its URI,
+        title, source type, index time, chunk and inbound-link counts, status
+        and lifecycle.
+        A blank or unknown id is a 200 with only an `error` field, so check
+        `error` first.
       parameters:
         - name: id
           in: query
@@ -866,10 +881,11 @@ paths:
       summary: Read the config
       description: |
         Returns `config.toml` three ways (what the file sets, what rhebok runs
-        with, and the defaults), its etag, its problems, whether each secret is
-        set, which environment variables override the remote embedding
-        endpoint, and the embedding models the dashboard offers. Secret values
-        are never returned.
+        with, and the defaults), with its etag, its problems, and whether each
+        secret is set.
+        It also returns which environment variables override the remote
+        embedding endpoint, and the embedding models the dashboard offers.
+        Secret values are never returned.
       responses:
         "200":
           description: The config state. The example trims `effective` and `defaults` to a few keys; the real objects hold the whole config.
@@ -979,11 +995,11 @@ paths:
       summary: Save config changes
       description: |
         Applies a patch of dotted keys to `config.toml` and returns the new
-        config state. Comments and key order in the file survive. Send the
-        `etag` from the last `GET /api/config`; if the file changed since, the
-        save is refused with the current etag. The save is also refused if it
-        would add a problem the file did not already have. `pdf.ocr_command`
-        cannot be set, changed or removed from the dashboard.
+        config state. Comments and key order in the file survive.
+        Send the `etag` from the last `GET /api/config`; if the file changed
+        since, the save is refused with the current etag. The save is also
+        refused if it would add a problem the file did not already have.
+        `pdf.ocr_command` cannot be set, changed or removed from the dashboard.
       requestBody:
         required: true
         content:
@@ -1080,11 +1096,14 @@ paths:
       operationId: setEmbedEndpoint
       summary: Set the remote embedding endpoint
       description: |
-        Writes `RHEBOK_EMBED_URL`, `RHEBOK_EMBED_MODEL` and `RHEBOK_EMBED_TOKEN`
-        to the `env` file beside `config.toml` and returns the new config
-        state. A field you leave out is not changed; `null` or a blank string
-        removes it. While a URL is in effect, a model and a token must also be
-        in effect. A value set in the process environment wins over the file.
+        Sets or clears the URL, model and token of the remote embedding endpoint
+        in the `env` file beside `config.toml`, and returns the new config
+        state.
+        The three variables are `RHEBOK_EMBED_URL`, `RHEBOK_EMBED_MODEL` and
+        `RHEBOK_EMBED_TOKEN`. A field you leave out is not changed; `null` or a
+        blank string removes it. While a URL is in effect, a model and a token
+        must also be in effect. A value set in the process environment wins over
+        the file.
       requestBody:
         required: true
         content:
@@ -1128,8 +1147,9 @@ paths:
       summary: List coding agents
       description: |
         Probes each coding agent rhebok supports and returns whether it is
-        installed, whether rhebok is connected to it, what a connection gives
-        it, and config snippets for any other MCP client.
+        installed, whether rhebok is connected to it, and what a connection
+        gives it.
+        It also returns config snippets for any other MCP client.
       responses:
         "200":
           description: Every supported agent and the generic snippets.
@@ -1206,10 +1226,12 @@ paths:
       operationId: connectAgent
       summary: Connect an agent
       description: |
-        Writes rhebok's entries into the agent's config files, the same as
-        `rhebok connect`, and returns the agent's new state with the files it
-        wrote, the backups it kept and any step left for you. A config file
-        rhebok cannot parse is refused and left unchanged.
+        Connects a coding agent the same way `rhebok connect` does, by writing
+        rhebok's entries into the agent's config files, and returns the agent's
+        new state.
+        The answer also lists the files it wrote, the backups it kept and any
+        step left for you. A config file rhebok cannot parse is refused and left
+        unchanged.
       requestBody:
         required: true
         content:
@@ -1281,9 +1303,10 @@ paths:
       summary: Get install checks
       description: |
         Runs the same install checks as `rhebok status` (binary, plugin,
-        marketplace, registration, PATH and so on), each failed one with a
-        fix, and adds the config file's problems and the embedding target. It
-        does not contact the embedder.
+        marketplace, registration, PATH and so on) and gives a fix for each one
+        that fails.
+        It adds the config file's problems and the embedding target. It does not
+        contact the embedder.
       responses:
         "200":
           description: The install state.
@@ -1337,11 +1360,12 @@ paths:
       operationId: getLocalEmbed
       summary: Get what local embedding needs on this machine
       description: |
-        Reports whether this computer can embed with no Ollama, whether ONNX
-        Runtime and the EmbeddingGemma-2 model files are in place, the embed
-        process if one is running, its last load failure, and the last
-        `Set up` the dashboard started. It starts nothing and contacts no
-        server but the embed process's own socket.
+        Reports whether this computer can embed with no Ollama, and whether ONNX
+        Runtime and the EmbeddingGemma-2 model files that local embedding needs
+        are in place.
+        It also reports the embed process if one is running, its last load
+        failure, and the last `Set up` the dashboard started. It starts nothing
+        and contacts no server but the embed process's own socket.
       responses:
         "200":
           description: The local embedding state.
@@ -1375,15 +1399,16 @@ paths:
       operationId: setUpLocalEmbed
       summary: Set up local embedding
       description: |
-        Starts `rhebok embed-setup` as a child process whose output goes to
-        `db.log`, and returns at once. It checks for ONNX Runtime, downloads
-        and verifies the EmbeddingGemma-2 model (about 1.1 GB), and only then
-        writes the Gemma preset and `embed.backend = "local"` to config.toml.
-        It connects no agent and touches nothing else. It never changes a
-        saved embedding model: a config.toml that names a model other than
-        EmbeddingGemma-2 is refused before anything starts. A config with no
-        model set gets the Gemma preset. Poll `GET /api/embed/local` for
-        `setup`. Any request body is ignored.
+        Starts `rhebok embed-setup`, which sets up embedding with no Ollama, as
+        a child process whose output goes to `db.log`, and returns at once.
+        It checks for ONNX Runtime, downloads and verifies the EmbeddingGemma-2
+        model (about 1.1 GB), and only then writes the Gemma preset and
+        `embed.backend = "local"` to config.toml. It connects no agent and
+        touches nothing else. It never changes a saved embedding model: a
+        config.toml that names a model other than EmbeddingGemma-2 is refused
+        before anything starts. A config with no model set gets the Gemma
+        preset. Poll `GET /api/embed/local` for `setup`. Any request body is
+        ignored.
       responses:
         "202":
           description: Set up started.
@@ -1425,10 +1450,12 @@ paths:
       operationId: testEmbedding
       summary: Test the embedding connection
       description: |
-        Embeds a short fixed text with the configured backend (local Ollama,
-        the remote endpoint, or the embed process on this computer) and reports whether it worked, how long it took,
-        and the vector's dimensions. A failure is a 200 with `ok: false`. Any
-        request body is ignored.
+        Embeds a short fixed text with the configured backend and reports
+        whether it worked, how long it took, and the dimensions of the vector it
+        got back.
+        The backend is local Ollama, the remote endpoint, or the embed process
+        on this computer. A failure is a 200 with `ok: false`. Any request body
+        is ignored.
       responses:
         "200":
           description: The result of the test.
@@ -1466,10 +1493,10 @@ paths:
       operationId: getVersion
       summary: Get version and update state
       description: |
-        Returns the installed version, the result of the last release check,
-        whether a newer release exists, and the state of an update that is
-        running or has finished. With `refresh=1` it checks for a release first,
-        which contacts GitHub.
+        Returns the installed version, the last release check's result, whether
+        a newer release exists, and the state of an update that is running or
+        has finished.
+        With `refresh=1` it checks for a release first, which contacts GitHub.
       parameters:
         - name: refresh
           in: query
@@ -1503,10 +1530,11 @@ paths:
       operationId: startUpdate
       summary: Start a self-update
       description: |
-        Starts `rhebok update --yes --quiet` as a child process whose output
-        goes to `db.log`, and returns at once. Follow it with
-        `GET /api/version`, whose `update` field carries the phase. Any request
-        body is ignored.
+        Starts a self-update: runs `rhebok update --yes --quiet` as a child
+        process whose output goes to `db.log`, and returns at once without
+        waiting for it.
+        Follow it with `GET /api/version`, whose `update` field carries the
+        phase. Any request body is ignored.
       responses:
         "202":
           description: The update process started.
@@ -1543,8 +1571,9 @@ paths:
       description: |
         Starts `rhebok restart` with the installed binary in its own process
         group, which stops the running dashboard and any running index and
-        starts them again. Returns at once with the new child's pid and this
-        dashboard's pid. Any request body is ignored.
+        starts them again.
+        Returns at once with the new child's pid and this dashboard's pid. Any
+        request body is ignored.
       responses:
         "202":
           description: The restart process started.
