@@ -7,6 +7,7 @@ use rhebok::config::{Config, Profile, Surface};
 use rhebok::index::{discover, reindex_swap_with, Indexer, RebuildMode};
 use rhebok::retrieve::Retriever;
 use rhebok::setup::agents::AgentId;
+use rhebok::setup::lmstudio_plugin::PluginCmd;
 use rhebok::store::{query::Hit, Store};
 
 #[derive(Parser)]
@@ -219,6 +220,11 @@ enum Cmd {
         /// Do not add rhebok's folder to PATH in your shell profile
         #[arg(long)]
         no_modify_path: bool,
+    },
+    /// Install, update or inspect the LM Studio prompt plugin
+    Plugin {
+        #[command(subcommand)]
+        command: PluginCmd,
     },
     /// Remove rhebok: the binary, the plugin, the PATH link, and every agent connection
     Uninstall {
@@ -1518,6 +1524,9 @@ fn main() -> Result<()> {
         }
         Cmd::Dashboard { port, no_open } => {
             rhebok::dashboard::serve(port, !no_open)?;
+        }
+        Cmd::Plugin { command } => {
+            std::process::exit(rhebok::setup::lmstudio_plugin::run(command)?);
         }
         Cmd::Restart => {
             let paths = rhebok::setup::Paths::from_env();

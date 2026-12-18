@@ -1,0 +1,23 @@
+{
+  "name": "lms-plugin-rhebok",
+  "version": "0.1.0",
+  "description": "Inject rhebok context into the next LM Studio prompt",
+  "main": "index.js",
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit --skipLibCheck --target ES2022 --module commonjs --moduleResolution node src/index.ts .lmstudio/entry.ts",
+    "test": "node test/preprocessor.test.mjs",
+    "dev": "lms dev"
+  },
+  "author": "rhebok",
+  "license": "MIT",
+  "dependencies": {
+    "@lmstudio/sdk": "1.4.0"
+  },
+  "devDependencies": {
+    "@lmstudio/sdk": "1.4.0",
+    "esbuild": "0.28.2",
+    "typescript": "^5.9.0",
+    "@types/node": "^20.14.8"
+  }
+}
