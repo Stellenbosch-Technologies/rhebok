@@ -1,6 +1,9 @@
 use super::files::{self, unparseable};
 use super::json_config::{self, EntryState, PromptHook};
-use super::{Agent, AgentEnv, Capabilities, Change, ConnectOptions, Detected, Status};
+use super::{
+    agent_metadata, Agent, AgentEnv, AgentId, AgentMetadata, Capabilities, Change, ConnectOptions,
+    Detected, Status,
+};
 use super::{MCP_ARGS, SERVER_NAME};
 use anyhow::Result;
 use std::path::{Path, PathBuf};
@@ -256,12 +259,23 @@ fn toml_shape_error(file: &Path, what: String) -> anyhow::Error {
 }
 
 impl Agent for Codex {
-    fn id(&self) -> &'static str {
-        "codex"
-    }
-
-    fn display_name(&self) -> &'static str {
-        "OpenAI Codex CLI"
+    fn metadata(&self) -> &'static AgentMetadata {
+        static META: AgentMetadata = agent_metadata(
+            AgentId::Codex,
+            "OpenAI Codex CLI",
+            Capabilities {
+                mcp: true,
+                prompt_hook: true,
+                instructions: true,
+                transcripts: true,
+                session_hook: false,
+            },
+            "MCP tools, context on every prompt, and its sessions indexed",
+            "https://github.com/openai/codex",
+            false,
+            false,
+        );
+        &META
     }
 
     fn detect(&self, env: &AgentEnv) -> Detected {
@@ -375,16 +389,6 @@ impl Agent for Codex {
             }
         }
         Ok(change)
-    }
-
-    fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            mcp: true,
-            prompt_hook: true,
-            instructions: true,
-            transcripts: true,
-            ..Capabilities::default()
-        }
     }
 
     fn snippet(&self, env: &AgentEnv) -> Option<String> {

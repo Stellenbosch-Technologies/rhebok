@@ -1,15 +1,20 @@
 use super::files::Unparseable;
-use super::{Agent, AgentEnv, AgentError, Change, ConnectOptions};
+use super::{Agent, AgentEnv, AgentError, AgentId, Change, ConnectOptions};
+use clap::ValueEnum;
 use serde_json::{json, Value};
 
 pub fn agent_json(agent: &dyn Agent, env: &AgentEnv) -> Value {
     let status = agent.status(env);
+    let metadata = agent.metadata();
     let mut v = json!({
-        "id": agent.id(),
-        "name": agent.display_name(),
+        "id": metadata.id.as_str(),
+        "name": metadata.name,
+        "gives": metadata.gives,
+        "homepage": metadata.homepage,
+        "recommended": metadata.recommended,
         "detected": agent.detect(env),
         "status": { "state": status.state() },
-        "capabilities": agent.capabilities(),
+        "capabilities": metadata.capabilities,
         "snippet": agent.snippet(env),
     });
     if let Some(reason) = status.reason() {
@@ -30,6 +35,7 @@ pub fn snippets(env: &AgentEnv) -> Value {
 
 pub fn list(env: &AgentEnv) -> Value {
     let agents = super::all();
+    let metas: Vec<_> = agents.iter().map(|a| *a.metadata()).collect();
     let rows: Vec<Value> = std::thread::scope(|s| {
         let handles: Vec<_> = agents
             .iter()
@@ -37,9 +43,16 @@ pub fn list(env: &AgentEnv) -> Value {
             .collect();
         handles
             .into_iter()
-            .map(|h| {
-                h.join()
-                    .unwrap_or_else(|_| json!({ "error": "agent probe panicked" }))
+            .zip(metas)
+            .map(|(h, meta)| {
+                h.join().unwrap_or_else(|_| {
+                    json!({
+                        "id": meta.id.as_str(),
+                        "name": meta.name,
+                        "status": { "state": "broken" },
+                        "error": "agent probe panicked",
+                    })
+                })
             })
             .collect()
     });
@@ -91,6 +104,12 @@ impl From<anyhow::Error> for AgentFailure {
     }
 }
 
+impl From<AgentError> for AgentFailure {
+    fn from(e: AgentError) -> Self {
+        anyhow::Error::new(e).into()
+    }
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct AgentChanged {
     pub agent: Value,
@@ -99,9 +118,11 @@ pub struct AgentChanged {
 
 fn outcome(
     env: &AgentEnv,
-    id: &str,
+    raw_id: &str,
     act: impl FnOnce(&dyn Agent) -> anyhow::Result<Change>,
 ) -> Result<AgentChanged, AgentFailure> {
+    let id = <AgentId as ValueEnum>::from_str(raw_id, false)
+        .map_err(|_| AgentError::Unknown(raw_id.to_string()))?;
     let agent = super::find(id)?;
     let change = act(agent.as_ref())?;
     Ok(AgentChanged {

@@ -53,7 +53,7 @@ You need:
   Run `ollama list` to check that it is running.
 - **At least one coding agent.** Claude Code is the main one, and its
   `claude` command must be on your PATH. rhebok can also connect to Codex,
-  Gemini CLI, Cursor and Claude Desktop; see
+  Gemini CLI, Cursor, Claude Desktop and Hermes Agent; see
   [Connect other agents](usage.md#connect-other-agents).
 
 ## Step 1: Download and install rhebok
@@ -199,7 +199,7 @@ program is installed the mod injects nothing and the status line reads
    model (`qwen3:4b-instruct`, about 2.5 GB). This one is optional; see
    [About the models](#about-the-models).
 6. Lists the other coding agents it found (Codex, Gemini CLI, Cursor,
-   Claude Desktop) and asks before connecting each one.
+   Claude Desktop and Hermes Agent) and asks before connecting each one.
 
 It prints what it did. Read the last lines:
 
@@ -321,6 +321,19 @@ yourself.
 - **Claude Desktop:** restart it.
 - **Gemini CLI and Cursor:** they pick rhebok up in their next session.
 
+### Hermes Agent
+
+If Hermes Agent is installed, `rhebok install` offers it too; or run
+`rhebok connect hermes` directly. Quit and reopen Hermes so the MCP server
+and the plugin load. Verify with:
+
+```bash
+hermes mcp list --json | grep rhebok
+hermes plugins list | grep rhebok
+```
+
+Both should show the `rhebok` server/plugin, with the plugin enabled.
+
 ## Step 5: Check it works
 
 ```bash
@@ -423,8 +436,8 @@ link there that belongs to another program. Both print a warning for it.
 Your notes are never touched. If Homebrew installed rhebok, finish with
 `brew uninstall rhebok`, which removes the program itself.
 
-Plain `rhebok uninstall` removes the program, the Claude Code plugin and its
-cache, the `rhebok` links on your PATH, and rhebok's entries in every
+Plain `rhebok uninstall` removes the program, the Claude Code and Hermes plugins
+and their caches, the `rhebok` links on your PATH, and rhebok's entries in every
 connected agent. It keeps everything else, so a reinstall picks up where you
 left off: the config, the index, your memories, the golden set, the backup key
 and the Drive token. It prints where the config and the index are.

@@ -5,11 +5,14 @@ pub mod codex;
 pub mod cursor;
 pub mod files;
 pub mod gemini;
+pub mod hermes;
+pub mod hermes_plugin;
 pub mod json_config;
 
 use super::claude::ClaudeCli;
 use super::Paths;
 use anyhow::Result;
+use clap::ValueEnum;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -18,12 +21,37 @@ pub const SERVER_NAME: &str = "rhebok";
 pub const LEGACY_SERVER_NAME: &str = "br8n";
 pub const MCP_ARGS: [&str; 1] = ["mcp"];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[value(rename_all = "kebab-case")]
+pub enum AgentId {
+    ClaudeCode,
+    Codex,
+    ClaudeDesktop,
+    Cursor,
+    Gemini,
+    Hermes,
+}
+
+impl AgentId {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AgentId::ClaudeCode => "claude-code",
+            AgentId::Codex => "codex",
+            AgentId::ClaudeDesktop => "claude-desktop",
+            AgentId::Cursor => "cursor",
+            AgentId::Gemini => "gemini",
+            AgentId::Hermes => "hermes",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct AgentEnv {
     pub home: PathBuf,
     pub app_config: PathBuf,
     pub codex_home: PathBuf,
     pub applications: PathBuf,
+    pub hermes_home: PathBuf,
     pub search_path: Vec<PathBuf>,
     pub paths: Paths,
     pub claude: ClaudeCli,
@@ -48,11 +76,16 @@ impl AgentEnv {
         let codex_home = codex_home_from(std::env::var_os("CODEX_HOME"), &home);
         let claude = ClaudeCli::first_available(&ClaudeCli::candidates(Some(&home)));
         let search_path = search_path_from(std::env::var_os("PATH"));
+        let hermes_home = std::env::var_os("HERMES_HOME")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".hermes"));
         AgentEnv {
             home,
             app_config,
             codex_home,
             applications: PathBuf::from("/Applications"),
+            hermes_home,
             search_path,
             paths,
             claude,
@@ -67,6 +100,7 @@ impl AgentEnv {
             app_config: home.join(".config"),
             codex_home: home.join(".codex"),
             applications: home.join("Applications"),
+            hermes_home: home.join(".hermes"),
             search_path,
             paths,
             claude: ClaudeCli::at(Path::new("/nonexistent/claude")),
@@ -185,6 +219,37 @@ impl Capabilities {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct AgentMetadata {
+    pub id: AgentId,
+    pub name: &'static str,
+    pub capabilities: Capabilities,
+    pub gives: &'static str,
+    pub homepage: &'static str,
+    pub recommended: bool,
+    pub managed_by_install: bool,
+}
+
+const fn agent_metadata(
+    id: AgentId,
+    name: &'static str,
+    capabilities: Capabilities,
+    gives: &'static str,
+    homepage: &'static str,
+    recommended: bool,
+    managed_by_install: bool,
+) -> AgentMetadata {
+    AgentMetadata {
+        id,
+        name,
+        capabilities,
+        gives,
+        homepage,
+        recommended,
+        managed_by_install,
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct ConnectOptions {
     pub instructions: bool,
@@ -240,13 +305,11 @@ pub enum AgentError {
 }
 
 pub trait Agent: Send + Sync {
-    fn id(&self) -> &'static str;
-    fn display_name(&self) -> &'static str;
+    fn metadata(&self) -> &'static AgentMetadata;
     fn detect(&self, env: &AgentEnv) -> Detected;
     fn status(&self, env: &AgentEnv) -> Status;
     fn connect(&self, env: &AgentEnv, opts: &ConnectOptions) -> Result<Change>;
     fn disconnect(&self, env: &AgentEnv) -> Result<Change>;
-    fn capabilities(&self) -> Capabilities;
     fn snippet(&self, env: &AgentEnv) -> Option<String>;
     fn instructions(&self, _env: &AgentEnv) -> Option<bool> {
         None
@@ -267,7 +330,7 @@ pub fn refuse_uninstall_while_blocked(env: &AgentEnv) -> Result<()> {
         if let Some(reason) = agent.blocked_disconnect(env) {
             return Err(AgentError::Unavailable(format!(
                 "{reason}. Nothing was removed. Quit {}, then run `rhebok uninstall` again from a terminal",
-                agent.display_name()
+                agent.metadata().name
             ))
             .into());
         }
@@ -275,36 +338,58 @@ pub fn refuse_uninstall_while_blocked(env: &AgentEnv) -> Result<()> {
     Ok(())
 }
 
+fn connector(id: AgentId) -> Box<dyn Agent> {
+    match id {
+        AgentId::ClaudeCode => Box::new(claude_code::ClaudeCode),
+        AgentId::Codex => Box::new(codex::Codex),
+        AgentId::ClaudeDesktop => Box::new(claude_desktop::ClaudeDesktop),
+        AgentId::Cursor => Box::new(cursor::Cursor),
+        AgentId::Gemini => Box::new(gemini::Gemini),
+        AgentId::Hermes => Box::new(hermes::Hermes),
+    }
+}
+
 pub fn all() -> Vec<Box<dyn Agent>> {
-    vec![
-        Box::new(claude_code::ClaudeCode),
-        Box::new(codex::Codex),
-        Box::new(claude_desktop::ClaudeDesktop),
-        Box::new(cursor::Cursor),
-        Box::new(gemini::Gemini),
-    ]
+    AgentId::value_variants()
+        .iter()
+        .map(|id| connector(*id))
+        .collect()
 }
 
 pub fn ids() -> Vec<&'static str> {
-    all().iter().map(|a| a.id()).collect()
+    AgentId::value_variants()
+        .iter()
+        .map(|id| id.as_str())
+        .collect()
 }
 
-pub fn find(id: &str) -> Result<Box<dyn Agent>> {
-    all()
-        .into_iter()
-        .find(|a| a.id() == id)
-        .ok_or_else(|| AgentError::Unknown(id.to_string()).into())
+pub fn find(id: AgentId) -> Result<Box<dyn Agent>> {
+    Ok(connector(id))
 }
 
 pub fn connect(agent: &dyn Agent, env: &AgentEnv, opts: &ConnectOptions) -> Result<Change> {
-    if opts.instructions && !agent.capabilities().instructions {
+    if opts.instructions && !agent.metadata().capabilities.instructions {
+        let supporters = instructions_supporters();
+        let who = if supporters.is_empty() {
+            "nobody".to_string()
+        } else {
+            supporters.join(", ")
+        };
         return Err(AgentError::BadOption(format!(
-            "{} takes no instructions file; only codex does",
-            agent.id()
+            "{} takes no instructions file; only these support it: {who}",
+            agent.metadata().id.as_str()
         ))
         .into());
     }
     agent.connect(env, opts)
+}
+
+pub fn instructions_supporters() -> Vec<&'static str> {
+    all()
+        .iter()
+        .filter(|a| a.metadata().capabilities.instructions)
+        .map(|a| a.metadata().id.as_str())
+        .collect()
 }
 
 pub fn with_binary_check(status: Status, env: &AgentEnv) -> Status {
@@ -386,8 +471,9 @@ pub struct AgentsReport {
 }
 
 pub fn describe(agent: &dyn Agent, change: &Change) -> String {
+    let id = agent.metadata().id.as_str();
     if change.is_empty() {
-        return format!("{}: already connected, nothing changed", agent.id());
+        return format!("{id}: already connected, nothing changed");
     }
     let mut parts = Vec::new();
     if !change.files.is_empty() {
@@ -413,7 +499,7 @@ pub fn describe(agent: &dyn Agent, change: &Change) -> String {
         ));
     }
     parts.extend(change.notes.iter().cloned());
-    format!("{}: {}", agent.id(), parts.join("; "))
+    format!("{id}: {}", parts.join("; "))
 }
 
 pub fn offer_after_install(
@@ -423,19 +509,20 @@ pub fn offer_after_install(
     confirm: fn(&str, bool) -> bool,
 ) -> AgentsReport {
     let mut r = AgentsReport::default();
-    for agent in all().into_iter().filter(|a| a.id() != claude_code::ID) {
+    for agent in all()
+        .into_iter()
+        .filter(|a| !a.metadata().managed_by_install)
+    {
+        let id = agent.metadata().id.as_str();
+        let name = agent.metadata().name;
         let status = agent.status(env);
         if let Some(reason) = agent.blocked_connect(env) {
             match &status {
                 Status::Stale(stale) => r.warnings.push(format!(
-                    "{}: {stale}; {reason}. Quit it, then run `rhebok connect {}` from a terminal",
-                    agent.id(),
-                    agent.id()
+                    "{id}: {stale}; {reason}. Quit it, then run `rhebok connect {id}` from a terminal"
                 )),
                 Status::NotConnected if !quiet && agent.detect(env).installed => r.lines.push(format!(
-                    "{}: detected, not connected; it is running, so quit it before you run `rhebok connect {}`",
-                    agent.id(),
-                    agent.id()
+                    "{id}: detected, not connected; it is running, so quit it before you run `rhebok connect {id}`"
                 )),
                 _ => {}
             }
@@ -443,37 +530,31 @@ pub fn offer_after_install(
         }
         let wanted = match &status {
             Status::Connected => {
-                r.lines.push(format!("{}: connected", agent.id()));
+                r.lines.push(format!("{id}: connected"));
                 false
             }
             Status::Stale(_) => true,
             Status::Broken(reason) => {
-                r.warnings.push(format!("{}: {reason}", agent.id()));
+                r.warnings.push(format!("{id}: {reason}"));
                 false
             }
             Status::NotConnected => {
                 !quiet
                     && agent.detect(env).installed
-                    && (yes
-                        || confirm(
-                            &format!("connect rhebok to {} as well?", agent.display_name()),
-                            false,
-                        ))
+                    && (yes || confirm(&format!("connect rhebok to {name} as well?"), false))
             }
         };
         if !wanted {
             if status == Status::NotConnected && !quiet && agent.detect(env).installed {
                 r.lines.push(format!(
-                    "{}: detected, not connected (run `rhebok connect {}`)",
-                    agent.id(),
-                    agent.id()
+                    "{id}: detected, not connected (run `rhebok connect {id}`)"
                 ));
             }
             continue;
         }
         match agent.connect(env, &ConnectOptions::default()) {
             Ok(change) => r.lines.push(describe(agent.as_ref(), &change)),
-            Err(e) => r.warnings.push(format!("{}: {e:#}", agent.id())),
+            Err(e) => r.warnings.push(format!("{id}: {e:#}")),
         }
     }
     r
@@ -481,15 +562,18 @@ pub fn offer_after_install(
 
 pub fn disconnect_all_but_claude_code(env: &AgentEnv) -> AgentsReport {
     let mut r = AgentsReport::default();
-    for agent in all().into_iter().filter(|a| a.id() != claude_code::ID) {
+    for agent in all()
+        .into_iter()
+        .filter(|a| !a.metadata().managed_by_install)
+    {
+        let id = agent.metadata().id.as_str();
         if agent.status(env) == Status::NotConnected {
             continue;
         }
         match agent.disconnect(env) {
             Ok(change) if change.is_empty() => {}
             Ok(change) => r.lines.push(format!(
-                "disconnected {} ({})",
-                agent.id(),
+                "disconnected {id} ({})",
                 change
                     .files
                     .iter()
@@ -498,9 +582,7 @@ pub fn disconnect_all_but_claude_code(env: &AgentEnv) -> AgentsReport {
                     .collect::<Vec<_>>()
                     .join(", ")
             )),
-            Err(e) => r
-                .warnings
-                .push(format!("could not disconnect {}: {e:#}", agent.id())),
+            Err(e) => r.warnings.push(format!("could not disconnect {id}: {e:#}")),
         }
     }
     r

@@ -715,7 +715,7 @@ pub fn fix_for(check: &InstallCheck, exe: &Path, claude_available: bool) -> Opti
     }
     Some(match check.name {
         "plugin" | "marketplace" | "registration" if claude_available => Fix::Connect {
-            agent: super::agents::claude_code::ID,
+            agent: super::agents::AgentId::ClaudeCode.as_str(),
         },
         "claude" => Fix::Manual {
             text: "install Claude Code (https://claude.com/claude-code), then connect it here"

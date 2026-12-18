@@ -1,5 +1,8 @@
 use super::json_config::{McpJsonAgent, PromptHook};
-use super::{Agent, AgentEnv, Capabilities, Change, ConnectOptions, Detected, Status};
+use super::{
+    agent_metadata, Agent, AgentEnv, AgentId, AgentMetadata, Capabilities, Change, ConnectOptions,
+    Detected, Status,
+};
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 
@@ -34,12 +37,23 @@ impl Gemini {
 }
 
 impl Agent for Gemini {
-    fn id(&self) -> &'static str {
-        "gemini"
-    }
-
-    fn display_name(&self) -> &'static str {
-        "Gemini CLI"
+    fn metadata(&self) -> &'static AgentMetadata {
+        static META: AgentMetadata = agent_metadata(
+            AgentId::Gemini,
+            "Gemini CLI",
+            Capabilities {
+                mcp: true,
+                prompt_hook: true,
+                session_hook: false,
+                transcripts: false,
+                instructions: false,
+            },
+            "MCP tools and context on every prompt",
+            "https://github.com/google-gemini/gemini-cli",
+            false,
+            false,
+        );
+        &META
     }
 
     fn detect(&self, env: &AgentEnv) -> Detected {
@@ -61,14 +75,6 @@ impl Agent for Gemini {
 
     fn disconnect(&self, env: &AgentEnv) -> Result<Change> {
         Self::file_agent(&Self::config_file(env), env).disconnect()
-    }
-
-    fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            mcp: true,
-            prompt_hook: true,
-            ..Capabilities::default()
-        }
     }
 
     fn snippet(&self, env: &AgentEnv) -> Option<String> {

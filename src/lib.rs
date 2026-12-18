@@ -23,6 +23,7 @@ pub mod loaders;
 pub mod mcp;
 pub mod memory;
 pub mod model;
+pub mod own_binary;
 pub mod pack;
 pub mod prehook;
 pub mod project;

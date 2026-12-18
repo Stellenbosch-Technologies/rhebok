@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Agents
+
+- **rhebok connects Hermes Agent**, with the same context injection and MCP
+  tools as Claude Code. `rhebok connect hermes` registers the MCP server and
+  installs/enables the Hermes plugin; `rhebok disconnect hermes` removes both.
+
 ## 0.3.0 — 2026-12-01
 
 ### Upgrading

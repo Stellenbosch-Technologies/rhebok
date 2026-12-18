@@ -1,15 +1,14 @@
-# rhebok for Claude Code
+# rhebok for Claude Code and Hermes
 
-rhebok gives Claude Code your own knowledge base: your notes, papers, saved web
-pages and past Claude Code and Codex sessions, indexed and searched on your
-own machine. Before each prompt it adds the most relevant passages, but only
-when they clear a confidence gate, and Claude can search the knowledge base
-itself through rhebok's MCP tools.
+rhebok gives Claude Code and Hermes Agent your own knowledge base: your notes,
+papers, saved web pages and past Claude Code and Codex sessions, indexed and
+searched on your own machine. Before each prompt it adds the most relevant
+passages, but only when they clear a confidence gate, and the agent can search
+the knowledge base itself through rhebok's MCP tools.
 
-## You also need the rhebok program
-
-This plugin connects rhebok to Claude Code. The indexing and searching are done
-by the `rhebok` program, which you install separately:
+This page describes the Claude Code plugin. `rhebok connect hermes` installs a
+separate Hermes plugin under `~/.hermes/plugins/rhebok` with the same context
+injection and MCP tools; see [Install](../docs/install.md) for the Hermes steps.
 
 ```bash
 curl -fsSL https://github.com/Stellenbosch-Technologies/rhebok/releases/latest/download/install.sh | sh

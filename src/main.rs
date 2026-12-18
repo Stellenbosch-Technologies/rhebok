@@ -1,9 +1,10 @@
 use anyhow::Result;
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use rhebok::budget::{escape_reserved_tags, one_line, quote_lines, CONTEXT_PREAMBLE};
 use rhebok::config::{Config, Profile, Surface};
 use rhebok::index::{discover, reindex_swap_with, Indexer, RebuildMode};
 use rhebok::retrieve::Retriever;
+use rhebok::setup::agents::AgentId;
 use rhebok::store::{query::Hit, Store};
 
 #[derive(Parser)]
@@ -170,23 +171,23 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Connect rhebok to one or more agents: claude-code, codex, claude-desktop, cursor, gemini
+    /// Connect rhebok to one or more agents
     Connect {
-        agents: Vec<String>,
-        /// Codex only: also add a marked guidance block to Codex's global AGENTS.md
+        agents: Vec<AgentId>,
+        /// Add a marked guidance block where the agent supports instructions
         #[arg(long)]
         instructions: bool,
         /// Connect every agent found on this machine
         #[arg(long, conflicts_with = "agents")]
         all_detected: bool,
         /// Print a config snippet instead of writing anything: an agent id, `mcp-json` or `codex-toml`
-        #[arg(long, value_name = "TARGET", conflicts_with_all = ["agents", "all_detected", "instructions"])]
-        print: Option<String>,
+        #[arg(long, value_name = "TARGET", value_parser = parse_print_target, conflicts_with_all = ["agents", "all_detected", "instructions"])]
+        print: Option<PrintTarget>,
     },
     /// Remove rhebok from one or more agents' configuration
     Disconnect {
         #[arg(required = true)]
-        agents: Vec<String>,
+        agents: Vec<AgentId>,
     },
     /// Install rhebok into its own directory, register it with Claude Code, and offer other agents
     Install {
@@ -542,6 +543,25 @@ fn connect_endpoint(url: &str, interactive: bool) -> Result<ChosenEndpoint> {
     })
 }
 
+#[derive(Debug, Clone, Copy)]
+enum PrintTarget {
+    McpJson,
+    CodexToml,
+    Agent(AgentId),
+}
+
+fn parse_print_target(value: &str) -> Result<PrintTarget, String> {
+    match value {
+        "mcp-json" => Ok(PrintTarget::McpJson),
+        "codex-toml" => Ok(PrintTarget::CodexToml),
+        _ => <AgentId as ValueEnum>::from_str(value, false)
+            .map(PrintTarget::Agent)
+            .map_err(|_| {
+                format!("unknown agent `{value}`; expected an agent id, `mcp-json` or `codex-toml`")
+            }),
+    }
+}
+
 fn run_agents(json: bool) -> Result<()> {
     use rhebok::setup::agents;
     let env = agents::AgentEnv::from_env();
@@ -567,13 +587,13 @@ fn run_agents(json: bool) -> Result<()> {
         };
         println!(
             "{:<16} {:<22} {:<16} {}",
-            agent.id(),
+            agent.metadata().id.as_str(),
             seen,
             status.state().replace('_', " "),
-            agent.capabilities().names().join(", ")
+            agent.metadata().capabilities.names().join(", ")
         );
         if let Some(r) = status.reason() {
-            reasons.push(format!("  {}: {r}", agent.id()));
+            reasons.push(format!("  {}: {r}", agent.metadata().id.as_str()));
         }
     }
     for r in reasons {
@@ -583,18 +603,18 @@ fn run_agents(json: bool) -> Result<()> {
 }
 
 fn run_connect(
-    ids: Vec<String>,
+    ids: Vec<AgentId>,
     instructions: bool,
     all_detected: bool,
-    print: Option<String>,
+    print: Option<PrintTarget>,
 ) -> Result<()> {
     use rhebok::setup::agents;
     let env = agents::AgentEnv::from_env();
     if let Some(target) = print {
-        let text = match target.as_str() {
-            "mcp-json" => agents::mcp_json_snippet(&env),
-            "codex-toml" => agents::codex_toml_snippet(&env),
-            id => agents::find(id)?.snippet(&env).unwrap_or_default(),
+        let text = match target {
+            PrintTarget::McpJson => agents::mcp_json_snippet(&env),
+            PrintTarget::CodexToml => agents::codex_toml_snippet(&env),
+            PrintTarget::Agent(id) => agents::find(id)?.snippet(&env).unwrap_or_default(),
         };
         print!("{text}");
         return Ok(());
@@ -611,25 +631,26 @@ fn run_connect(
         );
     } else {
         ids.iter()
-            .map(|id| agents::find(id))
+            .map(|id| agents::find(*id))
             .collect::<Result<_>>()?
     };
+    let supporters = agents::instructions_supporters().join(", ");
     let mut failed = 0;
     for agent in &chosen {
         let opts = agents::ConnectOptions {
-            instructions: instructions && agent.capabilities().instructions,
+            instructions: instructions && agent.metadata().capabilities.instructions,
         };
-        if instructions && !agent.capabilities().instructions && !all_detected {
+        if instructions && !agent.metadata().capabilities.instructions && !all_detected {
             eprintln!(
-                "! {}: --instructions applies to codex only; ignored",
-                agent.id()
+                "! {}: --instructions applies to: {supporters}; ignored",
+                agent.metadata().id.as_str()
             );
         }
         match agents::connect(agent.as_ref(), &env, &opts) {
             Ok(change) => println!("{}", agents::describe(agent.as_ref(), &change)),
             Err(e) => {
                 failed += 1;
-                eprintln!("! {}: {e:#}", agent.id());
+                eprintln!("! {}: {e:#}", agent.metadata().id.as_str());
             }
         }
     }
@@ -642,18 +663,21 @@ fn run_connect(
     Ok(())
 }
 
-fn run_disconnect(ids: Vec<String>) -> Result<()> {
+fn run_disconnect(ids: Vec<AgentId>) -> Result<()> {
     use rhebok::setup::agents;
     let env = agents::AgentEnv::from_env();
     let chosen = ids
         .iter()
-        .map(|id| agents::find(id))
+        .map(|id| agents::find(*id))
         .collect::<Result<Vec<_>>>()?;
     let mut failed = 0;
     for agent in &chosen {
         match agent.disconnect(&env) {
             Ok(change) if change.is_empty() => {
-                println!("{}: not connected, nothing changed", agent.id())
+                println!(
+                    "{}: not connected, nothing changed",
+                    agent.metadata().id.as_str()
+                )
             }
             Ok(change) => {
                 let mut parts: Vec<String> = change
@@ -662,11 +686,15 @@ fn run_disconnect(ids: Vec<String>) -> Result<()> {
                     .map(|f| format!("updated {}", f.display()))
                     .collect();
                 parts.extend(change.notes.iter().cloned());
-                println!("{}: disconnected ({})", agent.id(), parts.join("; "));
+                println!(
+                    "{}: disconnected ({})",
+                    agent.metadata().id.as_str(),
+                    parts.join("; ")
+                );
             }
             Err(e) => {
                 failed += 1;
-                eprintln!("! {}: {e:#}", agent.id());
+                eprintln!("! {}: {e:#}", agent.metadata().id.as_str());
             }
         }
     }
@@ -811,6 +839,7 @@ fn render_hit(h: &Hit, styled: bool) -> String {
 }
 
 fn main() -> Result<()> {
+    rhebok::own_binary::remember();
     let cli = Cli::parse();
     let cfg = Config::load();
 
@@ -2342,6 +2371,22 @@ mod tests {
         for styled in [true, false] {
             let out = render_hit(&h, styled);
             assert_eq!(out.matches("notes/setup.md").count(), 1);
+        }
+    }
+
+    #[test]
+    fn print_targets_do_not_collide_with_agent_ids() {
+        assert!(matches!(
+            parse_print_target("mcp-json"),
+            Ok(PrintTarget::McpJson)
+        ));
+        assert!(matches!(
+            parse_print_target("codex-toml"),
+            Ok(PrintTarget::CodexToml)
+        ));
+        for id in AgentId::value_variants() {
+            assert_ne!(id.as_str(), "mcp-json");
+            assert_ne!(id.as_str(), "codex-toml");
         }
     }
 }

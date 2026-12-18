@@ -12,6 +12,37 @@ fn rhebok(tmp: &std::path::Path) -> Command {
 }
 
 #[test]
+fn connect_rejects_an_unknown_agent_id_with_clap_exit_two() {
+    let t = tempfile::tempdir().unwrap();
+    let out = rhebok(t.path()).args(["connect", "vim"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("invalid value"), "{err}");
+    assert!(err.contains("vim"), "{err}");
+    assert!(err.contains("claude-code"), "{err}");
+}
+
+#[test]
+fn connect_print_accepts_an_agent_and_both_snippets() {
+    let t = tempfile::tempdir().unwrap();
+    rhebok(t.path())
+        .args(["connect", "--print", "claude-code"])
+        .assert()
+        .success()
+        .stdout(contains("claude plugin"));
+    rhebok(t.path())
+        .args(["connect", "--print", "mcp-json"])
+        .assert()
+        .success()
+        .stdout(contains("mcpServers"));
+    rhebok(t.path())
+        .args(["connect", "--print", "codex-toml"])
+        .assert()
+        .success()
+        .stdout(contains("mcp_servers"));
+}
+
+#[test]
 fn status_on_a_fresh_machine_reports_empty_and_exits_zero() {
     let t = tempfile::tempdir().unwrap();
     rhebok(t.path())

@@ -19,17 +19,6 @@ export const CAPABILITIES: [keyof AgentCapabilities, string][] = [
   ["instructions", "instructions"],
 ];
 
-export const AGENT_HINTS: Record<AgentId, { gives: string; url: string }> = {
-  "claude-code": {
-    gives: "the rhebok plugin: MCP tools, context on every prompt and at session start, and its sessions indexed",
-    url: "https://claude.com/claude-code",
-  },
-  codex: { gives: "MCP tools, context on every prompt, and its sessions indexed", url: "https://github.com/openai/codex" },
-  "claude-desktop": { gives: "rhebok's MCP tools in chat", url: "https://claude.ai/download" },
-  cursor: { gives: "rhebok's MCP tools in the editor's agent", url: "https://cursor.com" },
-  gemini: { gives: "MCP tools and context on every prompt", url: "https://github.com/google-gemini/gemini-cli" },
-};
-
 export const primaryButton =
   "px-3.5 py-1.5 bg-accent text-white rounded-md text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed";
 export const secondaryButton =
@@ -145,7 +134,7 @@ export function ChangeReport({ outcome, name }: { outcome: Outcome; name: string
           : `${verb} ${name}.`}
       </span>
       <Paths label="Files written" paths={c.files} />
-      <Paths label="Originals kept as .rhebok-bak" paths={c.backups} />
+      <Paths label="Backups" paths={c.backups} />
       {c.notes.length > 0 && (
         <ul className="flex flex-col gap-0.5 list-disc pl-4">
           {c.notes.map((n) => (

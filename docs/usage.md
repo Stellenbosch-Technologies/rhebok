@@ -243,6 +243,7 @@ rhebok connect --print mcp-json    # print a config snippet for any other MCP cl
 | `gemini` | `mcpServers.rhebok` and a `BeforeAgent` hook in `~/.gemini/settings.json` | MCP tools, context injected into each prompt |
 | `cursor` | `mcpServers.rhebok` in `~/.cursor/mcp.json` | MCP tools |
 | `claude-desktop` | `mcpServers.rhebok` in `claude_desktop_config.json` (`~/Library/Application Support/Claude/` on macOS, `~/.config/Claude/` on Linux) | MCP tools |
+| `hermes` | the Hermes plugin at `~/.hermes/plugins/rhebok`, enabled with `hermes plugins enable rhebok`, with the MCP server registered by `hermes mcp add rhebok` | MCP tools, context injected before each prompt, session index |
 
 Every entry runs the installed binary by its absolute path
 (`<data>/rhebok/bin/rhebok mcp`), so run `rhebok install` first. Connecting
@@ -255,7 +256,8 @@ If the file holds only rhebok's entries, and held nothing else before rhebok
 first changed it, disconnect deletes the file and its backup instead of leaving
 an empty file behind. A file reached through a symlink is never deleted.
 `rhebok uninstall` disconnects every agent. Codex asks you to trust a new hook
-once (`/hooks`); Claude Desktop needs a restart to load the server. The
+once (`/hooks`); Claude Desktop needs a restart to load the server. Hermes
+needs a restart to load the MCP server and plugin. The
 dashboard's Integrations tab (through `/api/agents`) drives the same code.
 
 Claude Desktop saves `claude_desktop_config.json` from memory while it runs,

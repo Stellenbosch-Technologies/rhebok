@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Agent, ConfigState, getConfig, Stats } from "../api";
 import { ErrorBanner } from "../components";
-import { AGENT_HINTS, AgentCard, secondaryButton, useAgentActions, useAgents } from "../integrations/agents";
+import { AgentCard, secondaryButton, useAgentActions, useAgents } from "../integrations/agents";
 
 function Snippet({ label, text }: { label: string; text: string }) {
   const [copied, setCopied] = useState<"yes" | "no" | null>(null);
@@ -103,8 +103,8 @@ export default function IntegrationsTab({
               {missing.map((a) => (
                 <div key={a.id} className="flex items-center gap-3 py-2" data-missing={a.id}>
                   <span className="text-sm font-semibold w-[130px] shrink-0">{a.name}</span>
-                  <span className="text-sm text-muted grow">rhebok would give it {AGENT_HINTS[a.id].gives}.</span>
-                  <a href={AGENT_HINTS[a.id].url} target="_blank" rel="noreferrer" className="text-xs font-semibold text-accent underline shrink-0">
+                  <span className="text-sm text-muted grow">rhebok would give it {a.gives}.</span>
+                  <a href={a.homepage} target="_blank" rel="noreferrer" className="text-xs font-semibold text-accent underline shrink-0">
                     Get {a.name}
                   </a>
                 </div>
