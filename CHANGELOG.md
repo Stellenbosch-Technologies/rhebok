@@ -25,6 +25,15 @@
   is missing or slow. Install the binary separately; the plugin does not bundle
   it. See [Install](docs/install.md) and [Usage](docs/usage.md).
 
+- **rhebok can prepend context to LM Studio prompts.** `rhebok plugin install
+  lmstudio` writes the LM Studio prompt preprocessor under
+  `~/.lmstudio/extensions/plugins/rhebok/rhebok`, bakes in the installed
+  binary path, and ships a compiled production entry point and preprocessor
+  test. `status`, `update` (with a backup for modified plugins) and
+  `uninstall` (which leaves edits alone) are included. The plugin fails open
+  when `rhebok context` is missing, slow, or returns no block. See
+  [LM Studio](docs/lmstudio-plugin.md).
+
 ## 0.3.0 — 2026-12-01
 
 ### Upgrading

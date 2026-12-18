@@ -2,6 +2,7 @@ pub mod agents;
 pub mod app;
 pub mod claude;
 pub mod install;
+pub mod lmstudio_plugin;
 pub mod local;
 pub mod migrate;
 pub mod model;
