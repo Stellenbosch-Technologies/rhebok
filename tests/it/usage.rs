@@ -48,10 +48,41 @@ fn concurrent_writers_do_not_lose_or_interleave_records() {
         map.values().all(|u| u.last_used.is_some()),
         "a folded record means the document was retrieved, so last_used is set"
     );
-    assert!(
-        pending_logs(t.path()).is_empty(),
-        "a folded log must be removed"
-    );
+    let logs = pending_logs(t.path());
+    assert_eq!(logs.len(), 1, "the running process keeps its log");
+    assert_eq!(std::fs::metadata(&logs[0]).unwrap().len(), 0);
+}
+
+#[test]
+#[cfg(unix)]
+fn folds_while_a_writer_is_still_recording() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = db(dir.path());
+    let live_log = db.with_extension(format!("usage.{}", std::process::id()));
+    let dead_log = db.with_extension("usage.2147483647");
+    std::fs::write(&dead_log, "1 dead\n").unwrap();
+    rhebok::usage::record(&db, &["first".to_string()]);
+    let start = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        let start = &start;
+        let db = &db;
+        let writer = scope.spawn(move || {
+            start.wait();
+            for i in 0..500 {
+                rhebok::usage::record(db, &[format!("live-{i}")]);
+            }
+        });
+        start.wait();
+        while !writer.is_finished() {
+            rhebok::usage::fold(db).unwrap();
+        }
+        writer.join().unwrap();
+    });
+    rhebok::usage::fold(&db).unwrap();
+    let map = rhebok::usage::load(&db).unwrap();
+    assert_eq!(map.len(), 502);
+    assert_eq!(std::fs::metadata(live_log).unwrap().len(), 0);
+    assert!(!dead_log.exists());
 }
 
 #[test]
