@@ -341,3 +341,138 @@ fn a_quoted_empty_lifecycle_value_is_dropped_like_a_null_one() {
         doc.meta.get("superseded_by")
     );
 }
+
+#[test]
+fn a_single_scalar_tag_is_kept_and_does_not_cost_the_title() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("note.md");
+    std::fs::write(&path, "---\ntitle: Keep me\ntags: rust\n---\n\nbody").unwrap();
+    let doc = MarkdownLoader::load_file(&path).unwrap();
+    assert_eq!(
+        doc.tags,
+        vec!["rust".to_string()],
+        "a single scalar tag was dropped"
+    );
+    assert_eq!(doc.title, "Keep me");
+}
+
+#[test]
+fn a_numeric_title_is_kept_and_an_unquoted_numeric_id_is_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("note.md");
+    std::fs::write(&path, "---\ntitle: 2024\nid: 0004\ntags: rust\n---\n\nbody").unwrap();
+    let doc = MarkdownLoader::load_file(&path).unwrap();
+    assert_eq!(doc.title, "2024", "a numeric title was dropped");
+    assert_eq!(
+        doc.meta.get("id"),
+        None,
+        "an unquoted id must not be stored as the rewritten number"
+    );
+    assert_eq!(doc.tags, vec!["rust".to_string()]);
+}
+
+#[test]
+fn a_quoted_id_keeps_its_leading_zeros() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("note.md");
+    std::fs::write(
+        &path,
+        "---\ntitle: Quoted\nid: \"0004\"\ntags: rust\n---\n\nbody",
+    )
+    .unwrap();
+    let doc = MarkdownLoader::load_file(&path).unwrap();
+    assert_eq!(doc.meta["id"], "0004");
+}
+
+#[test]
+fn a_list_in_a_lifecycle_field_keeps_the_rest_of_the_note() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("note.md");
+    std::fs::write(
+        &path,
+        "---\ntitle: Listed\ntags: [rust, [nested, list], go]\nsupersedes: [ADR-0001, ADR-0002]\nsuperseded-by:\n  - \"[[ADR-0005]]\"\nstatus: accepted\n---\n\nbody",
+    )
+    .unwrap();
+    let doc = MarkdownLoader::load_file(&path).unwrap();
+    assert_eq!(
+        doc.title, "Listed",
+        "a list in a lifecycle field dropped the title"
+    );
+    assert_eq!(
+        doc.tags,
+        vec!["rust".to_string(), "go".to_string()],
+        "a nested list dropped the tags"
+    );
+    assert_eq!(doc.meta.get("supersedes"), None);
+    assert_eq!(doc.meta.get("superseded_by"), None);
+    assert_eq!(
+        doc.meta["status"], "accepted",
+        "the status was dropped with the list"
+    );
+}
+
+#[test]
+fn a_single_tag_line_of_commas_or_spaces_splits_into_tags() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("note.md");
+    std::fs::write(&path, "---\ntitle: Split\ntags: rust, go\n---\n\nbody").unwrap();
+    let doc = MarkdownLoader::load_file(&path).unwrap();
+    assert_eq!(doc.tags, vec!["rust".to_string(), "go".to_string()]);
+
+    std::fs::write(&path, "---\ntitle: Split\ntags: rust go\n---\n\nbody").unwrap();
+    let doc = MarkdownLoader::load_file(&path).unwrap();
+    assert_eq!(doc.tags, vec!["rust".to_string(), "go".to_string()]);
+}
+
+#[test]
+fn a_null_item_in_a_tag_list_is_skipped() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("note.md");
+    std::fs::write(&path, "---\ntitle: Null\ntags: [rust, ~]\n---\n\nbody").unwrap();
+    let doc = MarkdownLoader::load_file(&path).unwrap();
+    assert_eq!(doc.tags, vec!["rust".to_string()]);
+    assert_eq!(doc.title, "Null");
+}
+
+#[test]
+fn numbers_and_booleans_inside_a_tag_list_become_tags() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("note.md");
+    std::fs::write(
+        &path,
+        "---\ntitle: Mixed\ntags: [2024, 1.5, true, rust]\n---\n\nbody",
+    )
+    .unwrap();
+    let doc = MarkdownLoader::load_file(&path).unwrap();
+    assert_eq!(
+        doc.tags,
+        vec![
+            "2024".to_string(),
+            "1.5".to_string(),
+            "true".to_string(),
+            "rust".to_string()
+        ],
+        "numeric and boolean list items were dropped"
+    );
+    assert_eq!(doc.title, "Mixed");
+}
+
+#[test]
+fn a_float_status_is_kept_and_a_boolean_supersedes_is_not_stored_as_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("note.md");
+    std::fs::write(
+        &path,
+        "---\ntitle: Flags\nstatus: 1.5\nsupersedes: false\ntags: rust\n---\n\nbody",
+    )
+    .unwrap();
+    let doc = MarkdownLoader::load_file(&path).unwrap();
+    assert_eq!(doc.meta["status"], "1.5", "a float status was dropped");
+    assert_eq!(
+        doc.meta.get("supersedes"),
+        None,
+        "a boolean supersedes must be ignored, not stored as the text \"false\""
+    );
+    assert_eq!(doc.title, "Flags");
+    assert_eq!(doc.tags, vec!["rust".to_string()]);
+}
