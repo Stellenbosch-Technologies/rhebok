@@ -64,9 +64,6 @@ pub(in crate::dashboard) fn failure_message(e: anyhow::Error) -> Result<String, 
     if let Some(refused) = e.downcast_ref::<crate::retrieve::PackRefused>() {
         return Ok(refused.to_string());
     }
-    if let Some(missing) = e.downcast_ref::<crate::store::VectorExtensionMissing>() {
-        return Ok(missing.to_string());
-    }
     Err(e)
 }
 

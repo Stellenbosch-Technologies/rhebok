@@ -276,10 +276,8 @@ fn gather(
             }
             hits
         }
-        // A hard error here is almost always `open_existing` refusing to load
-        // the `vector` extension — a build/link misconfiguration, not a
-        // transient condition. Silently returning made that failure
-        // indistinguishable from an honest no-match, forever. The hook still
+        // Silently returning made a hard error indistinguishable from an
+        // honest no-match, forever. The hook still
         // exits 0 and never blocks the prompt; stderr is the only channel
         // left to say this happened, since stdout carries the hook's JSON
         // contract.

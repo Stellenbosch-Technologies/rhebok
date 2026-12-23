@@ -28,8 +28,7 @@ permissions:
   contents: read
 
 # Tests never reach a live Ollama server or make live model calls; anything
-# that would need one is a unit test against a mock or is skipped. They are not
-# offline: the first store open downloads LadybugDB's vector extension.
+# that would need one is a unit test against a mock or is skipped.
 #
 # No RUSTFLAGS here. An env var overrides .cargo/config.toml entirely, and the
 # committed config now carries the correct per-target flags — including the

@@ -494,11 +494,9 @@ pub fn gather(cfg: &Config) -> StatusReport {
     let opened = crate::store::Store::open_existing(&db, cfg.embed.dimensions);
     // A missing index (fresh machine, `rhebok index` never run) is a
     // normal empty state — `open_existing`'s own "no index at ..."
-    // error names it. Any other failure to open — most often
-    // `LOAD EXTENSION vector` refusing to load — is a broken build,
-    // and must say so on both stderr and in the status line itself.
-    // Rendering it as "documents: 0" would read as an empty knowledge
-    // base instead of a link/toolchain problem the user needs to fix.
+    // error names it. Any other failure to open must say so on both
+    // stderr and in the status line itself. Rendering it as
+    // "documents: 0" would read as an empty knowledge base.
     let store_unavailable = match &opened {
         Ok(_) => None,
         Err(e) if e.downcast_ref::<crate::store::NoIndex>().is_some() => None,
@@ -506,10 +504,7 @@ pub fn gather(cfg: &Config) -> StatusReport {
             eprintln!("rhebok: status — the store could not be opened: {e:#}");
             Some(StoreUnavailable {
                 error: format!("{e:#}"),
-                summary: e
-                    .downcast_ref::<crate::store::VectorExtensionMissing>()
-                    .map(ToString::to_string)
-                    .unwrap_or_else(|| "could not open (see stderr)".to_string()),
+                summary: "could not open (see stderr)".to_string(),
             })
         }
     };

@@ -569,54 +569,33 @@ fn a_document_with_no_status_key_lands_on_proposed_not_current() {
 }
 
 #[test]
-fn store_open_drops_a_legacy_chunk_vec_index() {
+fn store_open_drops_a_legacy_chunk_vec_index_or_refuses_to_write_beside_it() {
     let dir = tmpdb();
-
-    {
-        let store = Store::open(dir.path(), 4).unwrap();
-        let doc = Document::new(SourceType::Markdown, "file:///a.md", "A", "hello world");
-        store.upsert_document(&doc).unwrap();
-        let chunk = Chunk {
-            id: Chunk::id(&doc.id, 0),
-            doc_id: doc.id.clone(),
-            ord: 0,
-            text: "hello world".into(),
-            embed_text: "A > hello world".into(),
-            heading_path: "A".into(),
-            page_no: None,
-        };
-        store
-            .insert_chunks(&doc.id, &[chunk], &[vec![1.0, 0.0, 0.0, 0.0]])
-            .unwrap();
-        assert!(
-            !store.has_legacy_vector_index().unwrap(),
-            "a freshly opened store must start with no chunk_vec index"
-        );
-    }
-
-    {
-        let db = lbug::Database::new(dir.path().join("graph.kz"), lbug::SystemConfig::default())
-            .unwrap();
-        let conn = lbug::Connection::new(&db).unwrap();
-        let _ = conn.query("INSTALL vector");
-        conn.query("LOAD EXTENSION vector").unwrap();
-        conn.query("CALL CREATE_VECTOR_INDEX('Chunk','chunk_vec','embedding', metric := 'cosine')")
-            .unwrap();
-        let mut rows = conn.query("CALL SHOW_INDEXES() RETURN *").unwrap();
-        assert!(
-            rows.any(|row| row
-                .get(1)
-                .is_some_and(|v| format!("{v:?}").contains("chunk_vec"))),
-            "test setup must actually create the legacy chunk_vec index"
-        );
-    }
-
-    let store = Store::open(dir.path(), 4).unwrap();
+    std::fs::copy(
+        common::legacy_chunk_vec_database(),
+        dir.path().join("graph.kz"),
+    )
+    .unwrap();
     assert!(
-        !store.has_legacy_vector_index().unwrap(),
-        "Store::open must drop a legacy chunk_vec index found on disk — \
-         leaving it risks a SIGSEGV the next time a chunk is written with no embedding"
+        Store::open_existing(dir.path(), 1024)
+            .unwrap()
+            .has_legacy_vector_index()
+            .unwrap(),
+        "the fixture must carry the legacy chunk_vec index"
     );
+
+    match Store::open(dir.path(), 1024) {
+        Ok(store) => assert!(
+            !store.has_legacy_vector_index().unwrap(),
+            "a store opened for writing beside chunk_vec risks a SIGSEGV on the next chunk \
+             written with no embedding"
+        ),
+        Err(e) => assert!(
+            e.downcast_ref::<rhebok::store::LegacyVectorIndex>()
+                .is_some(),
+            "{e:#}"
+        ),
+    }
 }
 
 #[test]

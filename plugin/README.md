@@ -49,8 +49,7 @@ binary requirement.
 
 By default rhebok embeds your files with a local model through Ollama and
 keeps its index on your disk. It has no telemetry. It goes online only to
-check for a newer release, to download its vector-search extension the first
-time it builds an index, to fetch the OCR model the first time it reads a
+check for a newer release, to fetch the OCR model the first time it reads a
 scanned PDF, and to fetch pages you add with `rhebok add <url>`. If you turn
 them on, it also sends text to an embedding endpoint you choose (every note it
 indexes, and the text of each prompt it searches for) and backs up to your own

@@ -31,9 +31,7 @@ openssl@3` on macOS; `libssl-dev` and `pkg-config` on Linux), `curl` and
 
 The first build needs network access. Run `scripts/fetch-lbug.sh` once
 first: it downloads the LadybugDB library rhebok is pinned to and checks its
-checksum. The tests need no Ollama, but the first test that opens a database
-downloads LadybugDB's `vector` extension into `~/.lbdb`, so the first
-`cargo test` needs network access too.
+checksum. The tests need no Ollama.
 
 ```bash
 scripts/fetch-lbug.sh       # once, and again after a LadybugDB bump
