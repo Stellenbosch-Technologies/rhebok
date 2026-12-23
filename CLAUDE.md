@@ -57,15 +57,18 @@ that cache does not keep. To bump lbug, change
 commit, and expect `scripts/third-party-notices.sh` to fail until its
 LadybugDB map is updated too (see "Release archives" below).
 
-The network is needed a second time on first use. The first store opened for
-writing runs `INSTALL vector`, which downloads lbug's `vector` extension from
-`https://extension.ladybugdb.com/` into `$HOME/.lbdb/extension`
-(`tests/it/store.rs` issues `INSTALL vector` too). A reader with no extension
-fails with `VectorExtensionMissing`, which names that directory. `rhebok
-status` prints it on its store line, search tiers 2-4 fail with it when the
-pack has no `pack.graph`, and the dashboard shows it instead of "the index is
-busy". The write path reports a failed `INSTALL`/`LOAD` on stderr and still
-writes the index. A pack with `pack.graph` keeps answering at every tier.
+**No new database needs lbug's `vector` extension, and nothing may make one
+need it.** lbug deletes old extensions from `https://extension.ladybugdb.com/`:
+the 0.19 files this build would load were gone by 2026-12-23, and every first
+`rhebok index` on a new machine then wrote an index no reader could open.
+Nothing here queries a vector index in lbug (the pack does that), so only a
+database that still carries the legacy `chunk_vec` index loads the extension,
+in `Store::open`, to drop it. Without the extension that open fails with
+`LegacyVectorIndex` and writes nothing; `rhebok index --compact` and `rhebok
+memory rebuild` read the old store and write a new one, so both repair it.
+Readers load nothing. `tests/it/cli.rs` runs the binary under a home where no
+extension can be installed, and `tests/fixtures/legacy-chunk-vec.kz` is a
+stored database with the index, because CI cannot build one any more.
 
 ## Build and test layout
 
@@ -86,13 +89,11 @@ feature-off build cannot rot. A test that needs a feature is gated on it —
 
 **The release profile is thin LTO, `codegen-units = 1`, `strip = true`.** It
 makes a smaller, faster binary, and nothing a developer runs builds it.
-Stripping and LTO are exactly what can drop the symbols lbug's dlopen'd
-`vector` extension resolves against the executable, and the ONLY check that
-this profile still exports them is `scripts/release-smoke.sh` assertion 5 (a
-`--quality 2` search, which opens the store). It runs on every packaged
-release target, but for Linux, where the export-dynamic flag spelling differs,
-it is the only check anywhere: the perf job and the runtime-budget gate both
-stay on tier 1 and never load the extension.
+Stripping and LTO can drop the symbols lbug's dlopen'd `vector` extension
+resolves against the executable, and nothing checks for that: the extension
+can no longer be downloaded in CI, and only a database with the legacy
+`chunk_vec` index loads it. If the symbols go missing, `Store::open` refuses
+such a database and names the repair.
 
 **Release archives hold exactly three files, and `rhebok update` accepts
 any added regular file at the archive root.** `scripts/package-release.sh` packs `rhebok`, `LICENSE` and
@@ -295,7 +296,7 @@ connection that prepared it, under that mutex. `is_cacheable` refuses `CALL`
 statements and DDL. A `CALL` table function is evaluated when the statement is
 PREPARED: with `CALL SHOW_INDEXES()` cached, `has_legacy_vector_index` kept
 reporting `chunk_vec` after `drop_legacy_vector_index` had dropped it, and
-`store_open_drops_a_legacy_chunk_vec_index` caught it. That drop is not
+the test that opens a legacy database caught it. That drop is not
 housekeeping. Older binaries built `chunk_vec`, an HNSW index on
 `Chunk`, and databases they wrote still carry it. A chunk written with a NULL
 `embedding` beside that index (`rhebok index --no-embed`, then `--backfill`)

@@ -5,15 +5,7 @@
 #
 # Every assertion runs; each prints what it checked and what it saw; the exit
 # status is 1 at the end if any failed. Needs no Ollama: the corpus is indexed
-# with --no-embed and searched by keyword. Needs the network once, for lbug's
-# `INSTALL vector` on the first store open (it writes under $HOME/.lbdb).
-#
-# Assertion 5 is the export-dynamic probe. A tier-2 search opens the store
-# through `open_existing`, whose `LOAD EXTENSION vector` is a hard error, and
-# without `-Wl,-export_dynamic` that load fails ("symbol not found in flat
-# namespace"). Tier 1
-# never opens the database, and `rhebok index` swallows extension-load errors
-# on the write path by design, so neither of those can catch it.
+# with --no-embed and searched by keyword. Needs no network.
 set -u
 
 ARCHIVE="${1:?usage: release-smoke.sh <tarball> <version> [app archive]}"
@@ -76,7 +68,7 @@ ok "3 index --no-embed" "$(has "$OUT" "indexed: 2 added")" "found" "$OUT"
 OUT="$("$BIN" search --quality 1 citric acid 2>&1)"
 ok "4 search --quality 1" "$(has "$OUT" "Kettle descaling")" "found" "$OUT"
 
-# 5. Tier 2 opens the database: the vector extension must load (see header).
+# 5. Tier 2 answers with the graph stage on.
 OUT="$("$BIN" search --quality 2 citric acid 2>&1)"
 ok "5 search --quality 2" "$(has "$OUT" "Kettle descaling")" "found" "$OUT"
 

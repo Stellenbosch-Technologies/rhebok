@@ -10,14 +10,14 @@ use std::path::Path;
 
 #[derive(Debug, thiserror::Error)]
 #[error(
-    "lbug's `vector` extension is not installed under {}; it is downloaded from \
-     https://extension.ladybugdb.com/ the first time `rhebok index` runs, so run `rhebok index` \
-     once with network access. Until then the prompt hook still answers from the retrieval pack, \
-     but `rhebok status`, search tiers 2-4 and the dashboard cannot open the index",
-    dir.display()
+    "an older version of rhebok built this database with a vector index that only lbug's `vector` \
+     extension can remove, and the extension could not be loaded from {}. Nothing was changed. Run \
+     `rhebok index --compact` to rebuild the index without it, or `rhebok memory rebuild` if this \
+     is the memory store; neither needs the extension",
+    extension_dir.display()
 )]
-pub struct VectorExtensionMissing {
-    pub dir: std::path::PathBuf,
+pub struct LegacyVectorIndex {
+    pub extension_dir: std::path::PathBuf,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -26,20 +26,7 @@ pub struct NoIndex {
     pub path: std::path::PathBuf,
 }
 
-fn explain_vector_load_failure(e: anyhow::Error) -> anyhow::Error {
-    let dir = lbug_extension_dir();
-    if format!("{e:#}").contains("has not been installed") {
-        e.context(VectorExtensionMissing { dir })
-    } else {
-        e.context(format!(
-            "lbug's `vector` extension could not be loaded from {}; a build linked without the \
-             export-dynamic flag fails exactly here",
-            dir.display()
-        ))
-    }
-}
-
-pub fn lbug_extension_dir() -> std::path::PathBuf {
+fn lbug_extension_dir() -> std::path::PathBuf {
     std::env::var_os("HOME")
         .map(std::path::PathBuf::from)
         .unwrap_or_default()
@@ -177,9 +164,8 @@ impl Store {
             commits: CommitLedger::default(),
             statements: Default::default(),
         };
-        store.load_extensions()?;
-        store.init_schema(dims)?;
         store.drop_legacy_vector_index()?;
+        store.init_schema(dims)?;
         Ok(store)
     }
 
@@ -221,30 +207,12 @@ impl Store {
                 .context("open ladybug database")?,
         );
         let conn = Store::connect(&db).context("open connection")?;
-        let store = Store {
+        Ok(Store {
             conn: std::mem::ManuallyDrop::new(conn),
             _db: std::mem::ManuallyDrop::new(db),
             commits: CommitLedger::default(),
             statements: Default::default(),
-        };
-        store.load_extensions_for_read()?;
-        Ok(store)
-    }
-
-    /// Load — but do not install — the extensions a reader needs, and FAIL
-    /// if they will not load.
-    ///
-    /// `load_extensions` swallows errors with `let _ =`, which is right on the
-    /// write path (a fresh database installs them) and wrong here. Without the
-    /// `vector` extension every `QUERY_VECTOR_INDEX` call errors, retrieval
-    /// returns nothing, and the hook exits 0 — the exact shape of a silent
-    /// pipeline break that is indistinguishable from an honest no-match. The
-    /// dlopen'd extensions also need the export-dynamic linker flag; when that
-    /// is missing this is the line that says so out loud.
-    fn load_extensions_for_read(&self) -> Result<()> {
-        self.exec("LOAD EXTENSION vector", vec![])
-            .map(|_| ())
-            .map_err(explain_vector_load_failure)
+        })
     }
 
     /// SAFETY: `db` is a `Box<Database>` owned by the `Store` being constructed
@@ -368,37 +336,18 @@ impl Store {
         }
     }
 
-    fn load_extensions(&self) -> Result<()> {
-        // Verified in Spike 1: the syntax is `LOAD EXTENSION <name>`, and each
-        // statement must be its own call — a single `;`-separated string silently
-        // runs only the first. Requires -Wl,-export_dynamic (see Global Constraints).
-        // `fts` is gone: nothing builds or queries lbug's FTS index any more —
-        // the pack serves BM25 now (see `schema.rs`'s comment on the retired
-        // `FTS_INDEX`/`FTS_DROP` constants). Dropping this extension from the
-        // WRITE path is safe only because of a gate upstream, not because an
-        // unloaded index is harmless: in lbug 0.19.1 an INSERT or DELETE
-        // against a table carrying an index whose extension is not loaded
-        // throws, and every schema-version-2 database still carries
-        // `chunk_fts`. `Indexer::check_model` refuses a v2 database before
-        // the first `Chunk` write, so a v2 index hits that reindex message
-        // instead of the lbug exception — a caller that writes to the store
-        // without going through `check_model` first would need to re-check
-        // this.
-        let installed = self.exec("INSTALL vector", vec![]).map(|_| ());
-        if let Err(load) = self.exec("LOAD EXTENSION vector", vec![]) {
-            let why = explain_vector_load_failure(load);
-            match installed {
-                Ok(()) => eprintln!("rhebok: {why:#}"),
-                Err(install) => {
-                    eprintln!("rhebok: {why:#}\nrhebok: installing it failed too: {install:#}")
-                }
-            }
-            eprintln!(
-                "rhebok: the index is still written, but every reader of it will refuse until \
-                 the extension loads"
-            );
+    fn load_vector_extension(&self) -> Result<()> {
+        if self.exec("LOAD EXTENSION vector", vec![]).is_ok() {
+            return Ok(());
         }
-        Ok(())
+        self.exec("INSTALL vector", vec![])
+            .and_then(|_| self.exec("LOAD EXTENSION vector", vec![]))
+            .map(|_| ())
+            .map_err(|e| {
+                e.context(LegacyVectorIndex {
+                    extension_dir: lbug_extension_dir(),
+                })
+            })
     }
 
     pub fn init_schema(&self, dims: usize) -> Result<()> {
@@ -428,6 +377,7 @@ impl Store {
         if !self.has_legacy_vector_index()? {
             return Ok(());
         }
+        self.load_vector_extension()?;
         self.exec_literal(schema::LEGACY_VEC_DROP).context(
             "could not drop the legacy `chunk_vec` vector index found on this database — \
              leaving it in place risks a SIGSEGV the next time a chunk is written with no \

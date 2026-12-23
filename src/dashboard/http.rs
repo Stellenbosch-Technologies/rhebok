@@ -530,10 +530,6 @@ pub(in crate::dashboard) fn error_response(
             "503 Service Unavailable",
             serde_json::json!({ "error": error }),
         ),
-        DashboardError::VectorExtensionMissing(_) => (
-            "500 Internal Server Error",
-            serde_json::json!({ "error": error, "stable": true }),
-        ),
         DashboardError::CliMissing { fix } => (
             "503 Service Unavailable",
             serde_json::json!({ "error": error, "fix": fix }),
@@ -642,9 +638,6 @@ mod tests {
                 serde_json::json!({ "error": "busy" })
             )
         );
-        let (line, body) = status(DashboardError::VectorExtensionMissing("gone".into()));
-        assert_eq!(line, "500 Internal Server Error");
-        assert_eq!(body["stable"], true);
         let (line, body) = status(DashboardError::CliMissing {
             fix: "install it".into(),
         });
@@ -673,40 +666,11 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_vector_extension_is_reported_as_itself_and_never_as_a_busy_index() {
-        let missing = || {
-            anyhow::anyhow!("Catalog exception: extension vector has not been installed").context(
-                crate::store::VectorExtensionMissing {
-                    dir: std::path::PathBuf::from("/home/someone/.lbdb/extension"),
-                },
-            )
-        };
-        let message = missing()
-            .downcast_ref::<crate::store::VectorExtensionMissing>()
-            .unwrap()
-            .to_string();
-        assert!(
-            message.contains("/home/someone/.lbdb/extension"),
-            "{message}"
-        );
-
-        let out =
-            core::search::failure_message(missing().context("open the store for graph expansion"))
-                .expect("a missing extension is a stable state, so search answers it with a 200");
-        assert_eq!(out, message);
-
-        let (status, body) = error_response(&DashboardError::from(
-            missing().context("open the store for /api/stats"),
-        ));
-        assert_eq!(status, "500 Internal Server Error");
-        assert_eq!(body["error"], message);
-        assert_eq!(body["stable"], true);
-
+    fn a_store_that_cannot_be_read_right_now_is_a_503_to_retry() {
         let (status, body) =
             error_response(&DashboardError::from(anyhow::anyhow!("database is locked")));
         assert_eq!(status, "503 Service Unavailable");
         assert_eq!(body["error"], "database is locked");
-        assert!(body.get("stable").is_none(), "{body}");
     }
 
     /// A `%` immediately followed by a literal (not percent-encoded)

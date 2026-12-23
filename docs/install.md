@@ -15,9 +15,8 @@ sits in the same folder on macOS and in `~/.config/rhebok` on Linux.
 
 rhebok also touches a few things outside those folders: a `rhebok` link on
 your PATH, the Claude Code plugin registration and its cache under
-`~/.claude/plugins`, the config file of each agent you connect (it keeps the
-original beside it as `<file>.rhebok-bak`), and the vector-search extension
-that the database library keeps under `~/.lbdb`. See [Uninstall](#uninstall)
+`~/.claude/plugins`, and the config file of each agent you connect (it keeps
+the original beside it as `<file>.rhebok-bak`). See [Uninstall](#uninstall)
 for what each command removes.
 
 On a Mac, `rhebok install` also places `Rhebok.app`, the native dashboard,
@@ -466,8 +465,8 @@ Three things stay behind either way:
   `ollama rm qwen3:4b-instruct`.
 - **The backup schedule, if you set one** with `rhebok backup schedule`.
   Remove it first with `rhebok backup schedule --uninstall`.
-- **The vector-search extension** that LadybugDB, rhebok's database library,
-  downloaded to `~/.lbdb`. Delete that folder if no other program uses
+- **`~/.lbdb`, if an older rhebok made it.** Versions up to 0.3.0 downloaded a
+  LadybugDB extension there. Delete that folder if no other program uses
   LadybugDB.
 
 ## Build from source
@@ -507,8 +506,8 @@ to build and place the app.
 Then continue at [Step 2](#step-2-answer-the-installers-questions).
 
 The linker flags rhebok needs are in `.cargo/config.toml`. If you set
-`RUSTFLAGS`, cargo ignores that file and the database extensions silently
-fail to load.
+`RUSTFLAGS`, cargo ignores that file, and rhebok cannot load the LadybugDB
+extension that removes the vector index an old database can carry.
 
 A source build has the same version number as the release, so `rhebok update`
 reports it as current. Run `rhebok update` only when you want the release
