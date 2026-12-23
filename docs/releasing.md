@@ -11,9 +11,9 @@ This is for maintainers.
 There is no tag step. Bump `version` in `Cargo.toml` (and the `rhebok` entry
 in `Cargo.lock`), in `plugin/.claude-plugin/plugin.json` (a test fails
 while they differ, because a plugin installed from a marketplace reads its
-version from that file) and in `info.version` of `fern/openapi/dashboard.yml`
-(a test fails while that differs too), add a `## <version> — <date>` section to
-`CHANGELOG.md`, and merge to `main`. The `release` workflow builds every
+version from that file), in `plugin/hermes/plugin.yaml`, and in `info.version`
+of `fern/openapi/dashboard.yml` (a test fails while that differs too), add a
+`## <version> — <date>` section to `CHANGELOG.md`, and merge to `main`. The `release` workflow builds every
 target, runs `scripts/release-smoke.sh` against each packaged tarball, and
 publishes `v<version>` with all of them, `install.sh` and the MCP bundle at
 once. Then update the Homebrew formula, as [Homebrew](#homebrew) describes.
@@ -70,7 +70,7 @@ alongside the `notices` job. Each uploads its binary as a short-lived
 the notices, packs the archives, runs `scripts/release-smoke.sh` (on macOS
 with the app archive too, which runs `scripts/app-smoke.sh`), and on x86_64
 Linux runs the runtime budget gate. The macOS CLI build is the longest job,
-so the workflow takes about TIMING_PLACEHOLDER between the merge and the
+so the workflow takes about half an hour between the merge and the
 release being published.
 `rhebok update` in that window reports the previous release as the latest.
 
