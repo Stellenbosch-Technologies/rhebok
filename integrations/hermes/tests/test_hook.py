@@ -2,7 +2,7 @@
 
 Run from the repository root:
 
-    python3 -m unittest discover -s plugin/hermes/tests -v
+    python3 -m unittest discover -s integrations/hermes/tests -v
 
 The tests use a fake `rhebok` on PATH, so they need no Hermes installation
 and no model. Every test gets a fresh fake whose log records the arguments and

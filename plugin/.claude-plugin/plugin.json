@@ -10,6 +10,7 @@
   "icon": "./icon.png",
   "documentationUrl": "https://github.com/Stellenbosch-Technologies/rhebok/tree/main/docs",
   "supportUrl": "https://github.com/Stellenbosch-Technologies/rhebok/issues",
+  "privacyPolicyUrl": "https://github.com/Stellenbosch-Technologies/rhebok/blob/main/docs/privacy.md",
   "repository": "https://github.com/Stellenbosch-Technologies/rhebok",
   "license": "AGPL-3.0-only",
   "keywords": ["search", "memory", "rag", "notes", "knowledge-base", "local-first", "mcp"],

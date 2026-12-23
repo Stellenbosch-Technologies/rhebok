@@ -37,28 +37,51 @@ nothing.
   follow its links, re-index it, and save and forget memories.
 - Slash commands, among them `/rhebok-search`, `/rhebok-status` and `/rhebok-index`.
 
-## Hermes Agent
+## Try it
 
-rhebok also injects the same context into Hermes Agent. Install the `rhebok`
-program, run `rhebok connect hermes`, and restart Hermes; or install the
-`rhebok` plugin from the Hermes catalog. The Hermes plugin lives in
-`plugin/hermes/` and its own README covers the catalog path and the separate
-binary requirement.
+After `rhebok install` has indexed a folder of your notes, ask Claude Code:
+
+1. **Find a decision you wrote down.** "What did we decide about the database
+   for the billing service, and why?" Claude answers from your notes and names
+   the file. `/rhebok-search billing database decision` shows the matching
+   passages themselves.
+2. **Reuse an earlier fix.** "How did we fix the flaky login test last time?"
+   Claude searches your past sessions and summarizes what worked.
+3. **Save a rule for later sessions.** "Remember: always run the linter before
+   you commit." Claude saves it as a lesson, and later sessions in that project
+   start with it. `/rhebok-memories` lists what is saved.
+
+If a question finds nothing, run `/rhebok-status` to see what is indexed.
 
 ## Where your data goes
 
 By default rhebok embeds your files with a local model through Ollama and
-keeps its index on your disk. It has no telemetry. It goes online only to
-check for a newer release, to fetch the OCR model the first time it reads a
-scanned PDF, and to fetch pages you add with `rhebok add <url>`. If you turn
-them on, it also sends text to an embedding endpoint you choose (every note it
-indexes, and the text of each prompt it searches for) and backs up to your own
-S3 bucket or Google Drive.
+keeps its index on your disk. That index includes your past Claude Code and
+Codex sessions, unless you set `index_transcripts = false`. The passages rhebok
+adds to a prompt go to your model provider with that prompt.
+
+rhebok has no telemetry. It goes online only to check for a newer release, to
+fetch an embedding or OCR model it needs, and to fetch pages you add with
+`rhebok add <url>`. If you turn them on, it also sends text to an embedding
+endpoint you choose (every note it indexes, and the text of each prompt it
+searches for), sends scanned pages to an OCR service you choose, and backs up to
+your own S3 bucket or Google Drive.
 
 Retrieved text is added to your prompts as reference data, marked so that it
 cannot pass as your own words. The
 [security model](https://github.com/Stellenbosch-Technologies/rhebok/blob/main/docs/security-model.md)
 says what can reach your prompts and how to limit it.
+The [privacy policy](https://github.com/Stellenbosch-Technologies/rhebok/blob/main/docs/privacy.md)
+says what is stored, what leaves your machine, and how to delete it.
+
+## Help
+
+The [troubleshooting guide](https://github.com/Stellenbosch-Technologies/rhebok/blob/main/docs/troubleshooting.md)
+covers the common problems. Report a bug in an
+[issue](https://github.com/Stellenbosch-Technologies/rhebok/issues), ask a
+question in [Discussions](https://github.com/Stellenbosch-Technologies/rhebok/discussions),
+and report a security problem
+[privately](https://github.com/Stellenbosch-Technologies/rhebok/security/advisories/new).
 
 rhebok is free software under the
 [GNU AGPL v3.0](https://github.com/Stellenbosch-Technologies/rhebok/blob/main/LICENSE).

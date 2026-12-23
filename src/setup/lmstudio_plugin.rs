@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 #[derive(RustEmbed)]
-#[folder = "plugin/lmstudio"]
+#[folder = "integrations/lmstudio"]
 struct Templates;
 
 const PLUGIN_NAME: &str = "lmstudio";

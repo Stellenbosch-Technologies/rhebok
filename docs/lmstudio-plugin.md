@@ -84,7 +84,7 @@ rhebok plugin uninstall lmstudio
 ## Build
 
 ```sh
-cd plugin/lmstudio
+cd integrations/lmstudio
 npm install
 npm run build
 npm test
