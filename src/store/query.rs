@@ -778,12 +778,16 @@ impl Store {
         Ok(self.exec(&cypher, params)?.collect())
     }
 
-    fn adjacent_to(&self, seeds: &[String], depth: u8) -> Result<Vec<(String, String, i64)>> {
+    fn adjacent_to(
+        &self,
+        seeds: &[String],
+        depth: u8,
+    ) -> Result<Vec<(String, String, String, i64)>> {
         let rows = self.union_by_id(seeds, |id| {
             format!(
                 "MATCH (s:Chunk) WHERE s.id = ${id} \
                  MATCH (s)-[:NEXT_CHUNK*1..{depth}]-(c:Chunk)<-[:HAS_CHUNK]-(:Document) \
-                 RETURN c.id AS id, c.doc_id AS doc, c.ord AS ord"
+                 RETURN s.id AS seed, c.id AS id, c.doc_id AS doc, c.ord AS ord"
             )
         })?;
         Ok(rows
@@ -792,7 +796,8 @@ impl Store {
                 Some((
                     as_string(row.first()?)?,
                     as_string(row.get(1)?)?,
-                    as_i64(row.get(2)?)?,
+                    as_string(row.get(2)?)?,
+                    as_i64(row.get(3)?)?,
                 ))
             })
             .collect())
@@ -830,7 +835,7 @@ impl Store {
     // real lbug 0.19.1 in a spike rather than taken from
     // documentation, which the spec had
     // recorded as unverified.
-    fn linked_from(&self, seeds: &[String], depth: u8) -> Result<Vec<String>> {
+    fn linked_from(&self, seeds: &[String], depth: u8) -> Result<Vec<(String, String)>> {
         let kinds = FOLLOWED_LINK_KINDS
             .iter()
             .map(|k| format!("'{k}'"))
@@ -856,7 +861,7 @@ impl Store {
                     format!(
                         "MATCH (s:Chunk) WHERE s.id = ${id} \
                          MATCH (s)<-[:HAS_CHUNK]-(a:Document){path} WHERE {kinds_match} \
-                         RETURN d.id AS id"
+                         RETURN s.id AS seed, d.id AS id"
                     )
                 })
                 .collect::<Vec<_>>()
@@ -864,7 +869,7 @@ impl Store {
         })?;
         Ok(rows
             .iter()
-            .filter_map(|row| row.first().and_then(as_string))
+            .filter_map(|row| Some((as_string(row.first()?)?, as_string(row.get(1)?)?)))
             .collect())
     }
 
