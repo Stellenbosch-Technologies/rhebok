@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **A new index works without downloading anything.** rhebok loaded
+  LadybugDB's `vector` extension to open every database, and LadybugDB has
+  removed the version rhebok needs from its download server. On a new machine
+  the first `rhebok index` then wrote an index that `rhebok status`, the
+  dashboard and other readers could not open. rhebok does not use that
+  extension for search, so it no longer downloads or loads it. The one
+  exception is a database from an early version that still holds a LadybugDB
+  vector index: rhebok loads the extension if you have it, and otherwise asks
+  you to run `rhebok index --compact` once.
+
 - **Long files can carry a one-line summary into search.** With
   `summarize_long_documents = true` under `[embed]`, rhebok asks the chat model
   in `enrich_model` once per file with more than `long_document_chunks` chunks

@@ -416,9 +416,6 @@ pub fn copy_error(e: &DashboardError) -> DashboardError {
             message: message.clone(),
         },
         DashboardError::Unavailable(m) => DashboardError::Unavailable(m.clone()),
-        DashboardError::VectorExtensionMissing(m) => {
-            DashboardError::VectorExtensionMissing(m.clone())
-        }
         DashboardError::CliMissing { fix } => DashboardError::CliMissing { fix: fix.clone() },
         DashboardError::Internal(m) => DashboardError::Internal(m.clone()),
     }

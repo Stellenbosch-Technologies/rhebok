@@ -1223,9 +1223,6 @@ impl RhebokTools {
         if let Some(refused) = e.downcast_ref::<crate::retrieve::PackRefused>() {
             return refused.to_string();
         }
-        if let Some(missing) = e.downcast_ref::<crate::store::VectorExtensionMissing>() {
-            return missing.to_string();
-        }
         format!("{e:#}")
     }
 

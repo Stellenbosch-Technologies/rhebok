@@ -272,8 +272,7 @@ name. Upload the files to a draft release together with `scripts/install.sh`,
 then publish it.
 
 `scripts/release-smoke.sh` makes ten checks. Among them: the binary reports
-the right version, a tier-2 search opens the database (the only check that
-the export-dynamic linker flag survived the release profile), the archive
+the right version, a tier-2 search answers, the archive
 holds `rhebok`, `LICENSE` and `THIRD-PARTY-NOTICES.md` in that order, and the
 notices list the Rust crates and the font licence.
 

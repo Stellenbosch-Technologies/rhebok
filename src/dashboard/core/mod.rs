@@ -24,7 +24,6 @@ pub enum DashboardError {
     Unprocessable(Vec<crate::config::check::FieldError>),
     AgentRefused { kind: AgentRefusal, message: String },
     Unavailable(String),
-    VectorExtensionMissing(String),
     CliMissing { fix: String },
     Internal(String),
 }
@@ -38,7 +37,6 @@ impl std::fmt::Display for DashboardError {
             | DashboardError::ConfigChanged { message: m, .. }
             | DashboardError::AgentRefused { message: m, .. }
             | DashboardError::Unavailable(m)
-            | DashboardError::VectorExtensionMissing(m)
             | DashboardError::Internal(m) => f.write_str(m),
             DashboardError::Unprocessable(errors) => {
                 let summary = errors
@@ -57,9 +55,6 @@ impl std::error::Error for DashboardError {}
 
 impl From<anyhow::Error> for DashboardError {
     fn from(e: anyhow::Error) -> Self {
-        match e.downcast_ref::<crate::store::VectorExtensionMissing>() {
-            Some(missing) => DashboardError::VectorExtensionMissing(missing.to_string()),
-            None => DashboardError::Unavailable(e.to_string()),
-        }
+        DashboardError::Unavailable(e.to_string())
     }
 }

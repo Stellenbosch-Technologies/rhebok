@@ -1151,39 +1151,110 @@ fn a_missing_onnx_runtime_turns_ocr_off_instead_of_aborting_the_ocr_pass() {
     assert!(!err.contains("panicked"), "got: {err}");
 }
 
-#[test]
-fn status_names_a_missing_vector_extension_and_where_it_was_looked_for() {
-    let t = tempfile::tempdir().unwrap();
-    drop(rhebok::store::Store::open(&t.path().join("db"), 4).unwrap());
+fn home_where_no_lbug_extension_can_be_installed(tmp: &std::path::Path) -> std::path::PathBuf {
+    let home = tmp.join("home");
+    std::fs::create_dir_all(&home).unwrap();
     std::fs::write(
-        t.path().join("config.toml"),
-        "index_transcripts = false\n\n[embed]\ndimensions = 4\nollama_url = \"http://127.0.0.1:1\"\n",
+        home.join(".lbdb"),
+        "a file, so nothing can be installed under it",
     )
     .unwrap();
-    let home = t.path().join("home");
-    std::fs::create_dir_all(&home).unwrap();
+    home
+}
 
-    let out = rhebok(t.path())
-        .env("HOME", &home)
+fn kettle_config(tmp: &std::path::Path) {
+    let notes = tmp.join("notes");
+    std::fs::create_dir_all(&notes).unwrap();
+    std::fs::write(
+        notes.join("kettle.md"),
+        "# Kettle descaling\n\nCitric acid removes limescale from a kettle.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        tmp.join("config.toml"),
+        format!(
+            "index_transcripts = false\nsources = [\"{}\"]\n\n[embed]\nollama_url = \"{}\"\n",
+            notes.display(),
+            common::fake_ollama()
+        ),
+    )
+    .unwrap();
+}
+
+fn succeeds(tmp: &std::path::Path, home: &std::path::Path, args: &[&str]) -> String {
+    let out = rhebok(tmp)
+        .env("HOME", home)
         .env("CODEX_HOME", home.join(".codex"))
-        .arg("status")
+        .args(args)
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&out.stdout);
-    let looked_in = home.join(".lbdb/extension");
-    assert!(
-        text.contains(&format!(
-            "store:      UNAVAILABLE — lbug's `vector` extension is not installed under {}",
-            looked_in.display()
-        )),
-        "{text}\n{}",
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(text.contains("network access"), "{text}");
+    assert!(out.status.success(), "{args:?}: {text}");
+    assert!(!text.contains("extension"), "{args:?}: {text}");
+    text
 }
 
 #[test]
-fn the_dashboard_names_a_missing_vector_extension_instead_of_calling_the_index_busy() {
+fn a_new_index_is_built_updated_and_read_without_the_lbug_extension() {
+    let t = tempfile::tempdir().unwrap();
+    let home = home_where_no_lbug_extension_can_be_installed(t.path());
+    kettle_config(t.path());
+
+    succeeds(t.path(), &home, &["index", "--no-embed"]);
+    succeeds(t.path(), &home, &["index", "--backfill"]);
+    std::fs::write(
+        t.path().join("notes/kettle.md"),
+        "# Kettle descaling\n\nWhite vinegar removes limescale from a kettle.\n",
+    )
+    .unwrap();
+    succeeds(t.path(), &home, &["index"]);
+    succeeds(t.path(), &home, &["index", "--compact"]);
+
+    let status = succeeds(t.path(), &home, &["status"]);
+    assert!(!status.contains("UNAVAILABLE"), "{status}");
+    let documents = status.lines().find(|l| l.starts_with("documents")).unwrap();
+    assert_eq!(documents.split_whitespace().nth(1), Some("1"), "{status}");
+    let found = succeeds(t.path(), &home, &["search", "--quality", "4", "vinegar"]);
+    assert!(found.contains("Kettle descaling"), "{found}");
+}
+
+#[test]
+fn an_index_carrying_the_old_vector_index_is_readable_refuses_writes_and_is_repaired_by_compact() {
+    let t = tempfile::tempdir().unwrap();
+    let home = home_where_no_lbug_extension_can_be_installed(t.path());
+    kettle_config(t.path());
+    std::fs::create_dir_all(t.path().join("db")).unwrap();
+    std::fs::copy(
+        common::legacy_chunk_vec_database(),
+        t.path().join("db/graph.kz"),
+    )
+    .unwrap();
+
+    let status = succeeds(t.path(), &home, &["status"]);
+    assert!(!status.contains("UNAVAILABLE"), "{status}");
+
+    let refused = rhebok(t.path())
+        .env("HOME", &home)
+        .env("CODEX_HOME", home.join(".codex"))
+        .arg("index")
+        .output()
+        .unwrap();
+    let why = String::from_utf8_lossy(&refused.stderr);
+    assert_eq!(refused.status.code(), Some(1), "{why}");
+    assert!(why.contains("`rhebok index --compact`"), "{why}");
+
+    succeeds(t.path(), &home, &["index", "--compact"]);
+    succeeds(t.path(), &home, &["index"]);
+    let found = succeeds(t.path(), &home, &["search", "--quality", "4", "citric"]);
+    assert!(found.contains("Kettle descaling"), "{found}");
+}
+
+#[test]
+fn the_dashboard_reads_the_index_without_the_lbug_extension() {
     use std::io::{BufRead, Read, Write};
     let t = tempfile::tempdir().unwrap();
     drop(rhebok::store::Store::open(&t.path().join("db"), 4).unwrap());
@@ -1192,8 +1263,7 @@ fn the_dashboard_names_a_missing_vector_extension_instead_of_calling_the_index_b
         "index_transcripts = false\n\n[embed]\ndimensions = 4\nollama_url = \"http://127.0.0.1:1\"\n",
     )
     .unwrap();
-    let home = t.path().join("home");
-    std::fs::create_dir_all(&home).unwrap();
+    let home = home_where_no_lbug_extension_can_be_installed(t.path());
 
     let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("rhebok"))
         .env("RHEBOK_DB", t.path().join("db"))
@@ -1229,22 +1299,8 @@ fn the_dashboard_names_a_missing_vector_extension_instead_of_calling_the_index_b
     child.kill().ok();
     child.wait().ok();
 
-    let looked_in = home.join(".lbdb/extension");
     for (path, raw) in answers {
-        let (head, body) = raw.split_once("\r\n\r\n").unwrap();
-        assert!(
-            head.starts_with("HTTP/1.1 500"),
-            "{path}: a missing extension is not a busy index to retry: {head}"
-        );
-        let v: serde_json::Value = serde_json::from_str(body).unwrap();
-        assert_eq!(v["stable"], true, "{path}: {v}");
-        assert!(
-            v["error"]
-                .as_str()
-                .unwrap()
-                .contains(&format!("not installed under {}", looked_in.display())),
-            "{path}: {v}"
-        );
+        assert!(raw.starts_with("HTTP/1.1 200"), "{path}: {raw}");
     }
 }
 

@@ -1,6 +1,6 @@
 use anyhow::Result;
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -30,11 +30,35 @@ pub fn record(db: &Path, doc_ids: &[String]) {
     }
     let ts = crate::memory::now_secs();
     let lines: String = distinct.iter().map(|id| format!("{ts} {id}\n")).collect();
-    let _ = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(log_path(db))
-        .and_then(|mut f| f.write_all(lines.as_bytes()));
+    let path = log_path(db);
+    let open = || {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .append(true)
+            .open(&path)
+    };
+    let _ = open().and_then(|file| append_record(file, open, lines.as_bytes()));
+}
+
+fn append_record(
+    mut file: std::fs::File,
+    open: impl Fn() -> std::io::Result<std::fs::File>,
+    lines: &[u8],
+) -> std::io::Result<()> {
+    file.lock()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        while file.metadata()?.nlink() == 0 {
+            drop(file);
+            file = open()?;
+            file.lock()?;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = open;
+    file.write_all(lines)
 }
 
 pub fn record_hits(db: &Path, hits: &[crate::store::Hit]) {
@@ -76,14 +100,31 @@ fn save(db: &Path, map: &Map) -> Result<()> {
 }
 
 pub fn fold(db: &Path) -> Result<usize> {
-    let logs = pending_logs(db)?;
+    let mut logs = pending_logs(db)?;
     if logs.is_empty() {
         return Ok(0);
     }
     let mut map = load(db)?;
-    let mut folded = 0usize;
-    for log in &logs {
-        for line in std::fs::read_to_string(log)?.lines() {
+    logs.sort_unstable();
+    let mut folded = 0;
+    for batch in logs.chunks(16) {
+        folded += fold_batch(db, &mut map, batch)?;
+    }
+    Ok(folded)
+}
+
+fn fold_batch(db: &Path, map: &mut Map, logs: &[PathBuf]) -> Result<usize> {
+    let mut folded = 0;
+    let mut locked = Vec::with_capacity(logs.len());
+    for path in logs {
+        let mut log = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)?;
+        log.lock()?;
+        let mut text = String::new();
+        log.read_to_string(&mut text)?;
+        for line in text.lines() {
             let Some((ts, id)) = line.split_once(' ') else {
                 continue;
             };
@@ -98,12 +139,20 @@ pub fn fold(db: &Path) -> Result<usize> {
             usage.last_used = Some(usage.last_used.map_or(ts, |prev| prev.max(ts)));
             folded += 1;
         }
+        locked.push((path, log));
     }
     if folded > 0 {
-        save(db, &map)?;
+        save(db, map)?;
     }
-    for log in logs {
-        let _ = std::fs::remove_file(log);
+    for (path, log) in locked {
+        log.set_len(0)?;
+        let pid = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.parse().ok());
+        if pid.is_some_and(|pid| !crate::index::pid_is_alive(pid)) {
+            let _ = std::fs::remove_file(path);
+        }
     }
     Ok(folded)
 }
@@ -131,6 +180,44 @@ pub fn pending(db: &Path) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn completed_batches_survive_a_later_read_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("db");
+        for pid in 100..116 {
+            std::fs::write(
+                db.with_extension(format!("usage.{pid}")),
+                format!("1 doc-{pid}\n"),
+            )
+            .unwrap();
+        }
+        let bad = db.with_extension("usage.999");
+        std::fs::write(&bad, [255]).unwrap();
+        assert!(fold(&db).is_err());
+        assert_eq!(load(&db).unwrap().len(), 16);
+        std::fs::write(&bad, "2 last\n").unwrap();
+        assert_eq!(fold(&db).unwrap(), 1);
+        assert_eq!(load(&db).unwrap().len(), 17);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn writer_reopens_a_log_unlinked_before_it_got_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db.usage.42");
+        let open = || {
+            std::fs::OpenOptions::new()
+                .create(true)
+                .read(true)
+                .append(true)
+                .open(&path)
+        };
+        let old = open().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        append_record(old, open, b"1 reused\n").unwrap();
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "1 reused\n");
+    }
 
     #[test]
     fn only_documents_the_index_still_holds_keep_their_usage() {

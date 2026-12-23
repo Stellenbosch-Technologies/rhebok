@@ -1,6 +1,6 @@
 ---
 headline: "Troubleshoot rhebok: no results, stale index, install errors"
-description: "Fixes for common rhebok problems: no results, files missing from search, a model mismatch, a missing vector extension, local embedding and update messages."
+description: "Fixes for common rhebok problems: no results, files missing from search, a model mismatch, an index from an older version, local embedding and update messages."
 ---
 
 # Troubleshooting
@@ -27,17 +27,18 @@ was built with a different embedding model than the one currently configured.
 Embeddings from different models are not comparable, so `rhebok` refuses to
 mix them. Rebuild with `rhebok index --reindex`.
 
-**`store: UNAVAILABLE`, and the vector extension "is not installed".** rhebok's
-database library, LadybugDB, downloads its `vector` extension from
-`https://extension.ladybugdb.com/` into `~/.lbdb/extension` the first time
-`rhebok index` runs. On a machine that was offline then, the index is written
-but nothing can open it: `rhebok status`, search tiers 2 to 4 and the
-dashboard show this message. The prompt hook still answers at its default
-tier. Run `rhebok index` once with network access, or copy `~/.lbdb/extension`
-from a machine with the same rhebok version and platform. If the message
-instead says the extension "could not be loaded", the binary was built
-without the linker flags in `.cargo/config.toml`, often because `RUSTFLAGS`
-was set; rebuild without it.
+**`rhebok index` says an older version built the database with a vector
+index.** Early versions stored a vector index that only LadybugDB's `vector`
+extension can remove, and LadybugDB no longer offers that extension for the
+version rhebok uses. Your index still answers. Run `rhebok index --compact`
+once: it rebuilds the database from the stored rows, without the extension and
+without embedding anything again. If the message is about the memory store,
+run `rhebok memory rebuild`.
+
+**`store: UNAVAILABLE`, and the vector extension "is not installed".** rhebok
+0.3.0 and older downloaded that extension the first time they built an index,
+and the download no longer exists. Run `rhebok update`. The index you have
+works as it is.
 
 **Past sessions never appear in your prompts.** That is the default. The
 prompt hook weighs transcripts at 0.45, below its gate, so it injects your

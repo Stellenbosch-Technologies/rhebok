@@ -119,8 +119,8 @@ echo "=== 9. publish-first, embed-after does not destroy the index ==="
 # appears, keyword search works without any embedding, the backlog drains,
 # `pack.vec` appears) and would have passed against the broken binary. The
 # crash itself is pinned by `tests/it/store.rs`'s
-# `store_open_drops_a_legacy_chunk_vec_index`, which builds a database
-# carrying `chunk_vec` directly and asserts `Store::open` removes it — the
+# `store_open_drops_a_legacy_chunk_vec_index_or_refuses_to_write_beside_it`,
+# which opens a stored database that carries `chunk_vec` — the
 # guards named above are gone from this binary, and it is that removal, run
 # once per open rather than per write, that keeps a NULL embedding from ever
 # sharing the table with the index again.

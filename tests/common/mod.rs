@@ -611,3 +611,7 @@ pub fn empty_retriever() -> (tempfile::TempDir, Retriever) {
 pub fn dead_pid() -> u32 {
     i32::MAX as u32
 }
+
+pub fn legacy_chunk_vec_database() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/legacy-chunk-vec.kz")
+}
