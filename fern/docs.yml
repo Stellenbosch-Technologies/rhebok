@@ -39,6 +39,9 @@ navigation:
       - page: Security model
         path: ../docs/security-model.md
         slug: security-model
+      - page: Privacy policy
+        path: ../docs/privacy.md
+        slug: privacy
       - page: Troubleshooting
         path: ../docs/troubleshooting.md
         slug: troubleshooting

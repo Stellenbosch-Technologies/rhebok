@@ -215,6 +215,8 @@ Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
   index to S3 or Google Drive
 - [Security model](docs/security-model.md): what can reach your prompts, and
   how to limit it
+- [Privacy policy](docs/privacy.md): what rhebok stores, what leaves your
+  machine, and how to delete it
 - [How rhebok compares](docs/comparison.md) with claude-mem, mem0,
   basic-memory and mcp-memory-service
 - [Troubleshooting](docs/troubleshooting.md)

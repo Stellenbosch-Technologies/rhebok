@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 #[derive(RustEmbed)]
-#[folder = "plugin/hermes"]
+#[folder = "integrations/hermes"]
 struct Templates;
 
 const BIN_MARKER: &str = "RHEBOK_BIN = None";

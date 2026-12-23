@@ -59,9 +59,9 @@ the project root.
 ## Development
 
 ```bash
-hermes plugins validate plugin/hermes --install-deps
-hermes plugins doctor plugin/hermes
-python3 -m unittest discover -s plugin/hermes/tests -v
+hermes plugins validate integrations/hermes --install-deps
+hermes plugins doctor integrations/hermes
+python3 -m unittest discover -s integrations/hermes/tests -v
 ```
 
 The catalog entry pins a commit of this directory. A catalog update is a new
