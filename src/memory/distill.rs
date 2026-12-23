@@ -1,10 +1,11 @@
-use super::{list_at, remember_at, Filter, MemoryKind, Origin, Outcome, Remember};
+use super::{list_at, now_secs, remember_at, Filter, MemoryKind, Origin, Outcome, Remember};
 use crate::config::Config;
 use crate::enrich::{generate_reply, GenerateOpts};
 use crate::loaders::transcript::{SessionAgent, SessionRoots};
 use crate::model::Document;
 use anyhow::{bail, Context, Result};
-use std::collections::HashMap;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 const MIN_TRANSCRIPT_BYTES: u64 = 4096;
@@ -14,6 +15,7 @@ const NUM_CTX: u32 = 8192;
 const NUM_PREDICT: u32 = 400;
 const GENERATE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
 const EPISODE_CONFIDENCE: u8 = 70;
+const LEDGER_FILE: &str = "distill-skipped.json";
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct DistillReport {
@@ -82,7 +84,14 @@ pub fn distill_pending_with(
         report.skipped_idle = true;
         return Ok(report);
     }
-    let known = known_sessions(root)?;
+    let mut known = known_sessions(root)?;
+    for (uri, declined) in read_ledger(root) {
+        known.entry(uri).or_insert(Known {
+            source_hash: declined.source_hash,
+            created: declined.at,
+            source_stamp: declined.source_stamp,
+        });
+    }
     let pending = candidates(
         &distillable(cfg, transcripts),
         cfg.memory.distill_after_hours,
@@ -93,16 +102,61 @@ pub fn distill_pending_with(
         let agent = SessionAgent::from_uri(&doc.uri).unwrap_or(SessionAgent::ClaudeCode);
         match distill_session_as(root, cfg, agent, &path) {
             Ok(Outcome::Saved { .. }) | Ok(Outcome::Replaced { .. }) => report.distilled += 1,
-            Ok(_) => {}
+            Ok(Outcome::Rejected(reason)) => decline(root, &doc, &path, &reason),
+            Ok(Outcome::Duplicate { of }) => decline(
+                root,
+                &doc,
+                &path,
+                &format!("a near-duplicate of the episode {of}"),
+            ),
             Err(e) if is_connection_failure(&e) => {
                 report.latched = Some(format!("{e:#}"));
                 eprintln!("rhebok: distillation stopped for this run — {e:#}");
                 break;
             }
-            Err(e) => eprintln!("rhebok: could not distill {}: {e:#}", path.display()),
+            Err(e) => decline(root, &doc, &path, &format!("{e:#}")),
         }
     }
     Ok(report)
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Declined {
+    source_hash: String,
+    source_stamp: Option<String>,
+    reason: String,
+    at: i64,
+}
+
+fn read_ledger(root: &Path) -> BTreeMap<String, Declined> {
+    std::fs::read_to_string(root.join(LEDGER_FILE))
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn decline(root: &Path, doc: &Document, path: &Path, reason: &str) {
+    eprintln!("rhebok: declined to distill {}: {reason}", path.display());
+    if let Err(e) = record_declined(root, doc, path, reason) {
+        eprintln!("rhebok: could not record {}: {e:#}", path.display());
+    }
+}
+
+fn record_declined(root: &Path, doc: &Document, path: &Path, reason: &str) -> Result<()> {
+    let mut ledger = read_ledger(root);
+    ledger.insert(
+        doc.uri.clone(),
+        Declined {
+            source_hash: doc.content_hash.clone(),
+            source_stamp: crate::index::stamp(path),
+            reason: reason.to_string(),
+            at: now_secs(),
+        },
+    );
+    std::fs::create_dir_all(root).context("create the memory directory")?;
+    let tmp = root.join(format!("{LEDGER_FILE}.tmp"));
+    std::fs::write(&tmp, serde_json::to_vec_pretty(&ledger)?).context("write the ledger")?;
+    std::fs::rename(&tmp, root.join(LEDGER_FILE)).context("replace the ledger")
 }
 
 fn distillable<'a>(cfg: &Config, roots: &'a SessionRoots) -> Vec<(SessionAgent, &'a Path)> {
