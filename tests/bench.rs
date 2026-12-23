@@ -155,6 +155,7 @@ fn bench_report_roundtrips_beside_the_config() {
     rhebok::bench::write_report(&rhebok::bench::BenchReport {
         provenance: Some(provenance.clone()),
         tiers: tiers.clone(),
+        several: Vec::new(),
     })
     .unwrap();
 
@@ -171,6 +172,7 @@ fn bench_report_roundtrips_beside_the_config() {
         Some(rhebok::bench::BenchReport {
             provenance: Some(provenance),
             tiers,
+            several: Vec::new(),
         })
     );
 
@@ -184,8 +186,9 @@ fn bench_report_roundtrips_beside_the_config() {
 // ---------------------------------------------------------------------------
 
 use rhebok::bench::{
-    missing_uris, parse_golden, positive_cases, recall_at_k_any, recommend_threshold,
-    Recommendation, MIN_NEGATIVE_CASES,
+    missing_uris, next_documents, parse_golden, positive_cases, recall_at_k_any,
+    recommend_threshold, render_several, several_cases, Recommendation, SeveralRow,
+    MIN_NEGATIVE_CASES,
 };
 
 #[test]
@@ -494,6 +497,7 @@ fn previous(p: Provenance) -> BenchReport {
     BenchReport {
         provenance: Some(p),
         tiers: tiers(),
+        several: Vec::new(),
     }
 }
 
@@ -1636,4 +1640,171 @@ mod synthetic_pack {
         assert!(stderr.contains("is not empty"), "{stderr}");
         assert_eq!(std::fs::read(out.join("keep.me")).unwrap(), b"x");
     }
+}
+
+const SEVERAL: &str =
+    "[[case]]\nquery = \"q\"\nexpect_all = [\"file:///a.md\", \"file:///b.md\"]\n";
+
+#[test]
+fn an_expect_all_case_is_scored_apart_from_recall() {
+    let golden = parse_golden(SEVERAL).expect("expect_all must parse");
+    assert!(golden.case[0].needs_several());
+    assert!(!golden.case[0].is_negative());
+    assert!(golden.case[0].acceptable().is_empty());
+    assert!(positive_cases(&golden.case).is_empty());
+    assert_eq!(several_cases(&golden.case).len(), 1);
+}
+
+#[test]
+fn an_ordinary_case_does_not_need_several() {
+    let golden = parse_golden(
+        "[[case]]\nquery = \"q\"\nexpect_any = [\"file:///a.md\", \"file:///b.md\"]\n",
+    )
+    .unwrap();
+    assert!(!golden.case[0].needs_several());
+    assert_eq!(positive_cases(&golden.case).len(), 1);
+    assert!(several_cases(&golden.case).is_empty());
+}
+
+#[test]
+fn expect_all_refuses_a_single_document() {
+    for uris in ["[\"file:///a.md\"]", "[\"file:///a.md\", \"file:///a.md\"]"] {
+        let err = parse_golden(&format!("[[case]]\nquery = \"q\"\nexpect_all = {uris}\n"))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("at least two"), "{uris}: {err}");
+        assert!(err.contains("case 1"), "{uris}: {err}");
+    }
+}
+
+#[test]
+fn expect_all_does_not_mix_with_other_expectations() {
+    for other in [
+        "expect = \"file:///c.md\"",
+        "expect_any = [\"file:///c.md\"]",
+        "expect_none = true",
+        "expect_absent = [\"file:///c.md\"]",
+    ] {
+        let err = parse_golden(&format!("{SEVERAL}{other}\n"))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("expect_all"), "{other}: {err}");
+    }
+}
+
+#[test]
+fn a_mistyped_expect_all_uri_is_reported() {
+    let golden = parse_golden(SEVERAL).unwrap();
+    assert_eq!(
+        missing_uris(&golden.case, &["file:///a.md".to_string()]),
+        vec!["file:///b.md".to_string()]
+    );
+}
+
+fn strings(v: &[&str]) -> Vec<String> {
+    v.iter().map(|s| s.to_string()).collect()
+}
+
+fn pooled(doc: &str, relevance: f32) -> rhebok::retrieve::HitSummary {
+    rhebok::retrieve::HitSummary {
+        chunk_id: format!("{doc}:0"),
+        doc_id: doc.into(),
+        title: doc.into(),
+        heading: String::new(),
+        source_type: "markdown".into(),
+        relevance,
+        score: 0.0,
+        excerpt: String::new(),
+        memory_kind: None,
+    }
+}
+
+#[test]
+fn the_control_takes_the_next_unseen_documents_however_weak_they_are() {
+    let pool: Vec<_> = [
+        ("a", 0.9),
+        ("a", 0.8),
+        ("b", 0.7),
+        ("b", 0.65),
+        ("c", 0.6),
+        ("d", 0.1),
+        ("e", 0.05),
+    ]
+    .iter()
+    .map(|(doc, relevance)| pooled(doc, *relevance))
+    .collect();
+    let shown = strings(&["a"]);
+    assert_eq!(next_documents(&pool, &shown, 3), ["b", "c", "d"]);
+    assert_eq!(next_documents(&pool, &shown, 9), ["b", "c", "d", "e"]);
+}
+
+#[test]
+fn the_control_never_spends_a_slot_on_a_memory() {
+    let mut memory = pooled("m", 0.8);
+    memory.memory_kind = Some("lesson".into());
+    let pool = [memory, pooled("b", 0.7)];
+    assert_eq!(next_documents(&pool, &[], 1), ["b"]);
+}
+
+fn several_row(query: &str, tier: &str, today: &[&str], more: &[&str]) -> SeveralRow {
+    SeveralRow {
+        query: query.into(),
+        tier: tier.into(),
+        missing_today: strings(today),
+        missing_more_direct: strings(more),
+        more_direct: 3,
+        incomplete: false,
+    }
+}
+
+#[test]
+fn the_several_table_counts_the_questions_with_nothing_missing() {
+    let table = render_several(&[
+        several_row("q1", "balanced", &[], &[]),
+        several_row("q2", "balanced", &["file:///b.md"], &[]),
+        several_row("q3", "balanced", &["file:///b.md"], &["file:///b.md"]),
+        several_row("q1", "thorough", &["file:///b.md"], &["file:///b.md"]),
+        several_row("q2", "thorough", &["file:///b.md"], &["file:///b.md"]),
+        several_row("q3", "thorough", &["file:///b.md"], &["file:///b.md"]),
+    ]);
+    let lines: Vec<Vec<&str>> = table
+        .lines()
+        .map(|l| l.split_whitespace().collect())
+        .collect();
+    assert!(table.contains("every note found, of 3"), "{table}");
+    assert!(lines.contains(&vec!["balanced", "1", "2"]), "{table}");
+    assert!(lines.contains(&vec!["thorough", "0", "0"]), "{table}");
+    assert!(!table.contains("WARNING"), "{table}");
+}
+
+#[test]
+fn the_several_table_warns_when_a_search_or_the_control_fell_short() {
+    let mut short = several_row("q1", "balanced", &[], &[]);
+    short.more_direct = 1;
+    let mut incomplete = several_row("q2", "balanced", &[], &[]);
+    incomplete.incomplete = true;
+    let table = render_several(&[
+        short,
+        incomplete,
+        several_row("q1", "thorough", &[], &[]),
+        several_row("q2", "thorough", &[], &[]),
+    ]);
+    assert!(
+        table.contains("WARNING balanced: 1 of 2 searches did not finish"),
+        "{table}"
+    );
+    assert!(
+        table.contains("WARNING balanced: 1 of 2 questions had fewer than 3 more documents"),
+        "{table}"
+    );
+    assert!(!table.contains("WARNING thorough"), "{table}");
+}
+
+#[test]
+fn a_report_without_several_rows_still_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bench-latest.json");
+    std::fs::write(&path, r#"{"provenance": null, "tiers": []}"#).unwrap();
+    let report = rhebok::bench::read_report_at(&path).expect("an older report must still read");
+    assert!(report.several.is_empty());
 }

@@ -21,6 +21,7 @@ fn case(query: &str, expect: &str) -> Case {
         query: query.to_string(),
         expect: Some(expect.to_string()),
         expect_any: Vec::new(),
+        expect_all: Vec::new(),
         expect_none: false,
         expect_absent: Vec::new(),
         project: None,
@@ -32,6 +33,7 @@ fn negative(query: &str) -> Case {
         query: query.to_string(),
         expect: None,
         expect_any: Vec::new(),
+        expect_all: Vec::new(),
         expect_none: true,
         expect_absent: Vec::new(),
         project: None,
@@ -627,6 +629,7 @@ fn a_case_that_is_both_negative_and_named_is_not_also_reported_as_an_echo() {
         query: "connection pooler timeout".to_string(),
         expect: Some("file:///pg.md".to_string()),
         expect_any: Vec::new(),
+        expect_all: Vec::new(),
         expect_none: true,
         expect_absent: Vec::new(),
         project: None,
@@ -1012,11 +1015,13 @@ fn contradictory_cases_are_reported_by_check_and_not_only_by_contradictory_cases
         query: "how are sessions dropped under load".to_string(),
         expect: Some("file:///pg.md".to_string()),
         expect_any: Vec::new(),
+        expect_all: Vec::new(),
         expect_none: true,
         expect_absent: Vec::new(),
         project: None,
     });
     cases.push(Case {
+        expect_all: Vec::new(),
         query: "what did I settle on for the long ferment".to_string(),
         expect: None,
         expect_any: vec!["file:///bake.md".to_string()],
@@ -1089,6 +1094,7 @@ fn a_bare_uncommented_stub_is_reported_as_both_faults() {
         query: String::new(),
         expect: None,
         expect_any: Vec::new(),
+        expect_all: Vec::new(),
         expect_none: false,
         expect_absent: Vec::new(),
         project: None,
@@ -1218,4 +1224,66 @@ fn a_line_break_or_tab_in_a_query_does_not_hide_a_title_echo() {
             "separator {separator:?}"
         );
     }
+}
+
+fn several(query: &str, uris: &[&str]) -> Case {
+    Case {
+        expect: None,
+        expect_all: uris.iter().map(|u| u.to_string()).collect(),
+        ..case(query, "")
+    }
+}
+
+#[test]
+fn golden_check_accepts_an_expect_all_case() {
+    let mut cases = clean_bed();
+    cases.push(several(
+        "why do sessions vanish under load",
+        &["file:///pg.md", "file:///bake.md"],
+    ));
+    let report = check_cases(&cases, &enumerated());
+    assert_eq!(report.errors(), 0, "{:?}", report.problems);
+    assert!(unnamed_cases(&cases).is_empty());
+}
+
+#[test]
+fn golden_check_reports_a_missing_expect_all_document() {
+    let mut cases = clean_bed();
+    cases.push(several(
+        "why do sessions vanish under load",
+        &["file:///pg.md", "file:///gone.md"],
+    ));
+    let report = check_cases(&cases, &enumerated());
+    assert_eq!(report.errors(), 1, "{:?}", report.problems);
+    assert!(report.problems[0].text.contains("file:///gone.md"));
+}
+
+#[test]
+fn golden_check_lists_every_malformed_expect_all_case() {
+    let mut cases = clean_bed();
+    cases.push(several("first question", &["file:///pg.md"]));
+    cases.push(Case {
+        expect: Some("file:///bake.md".into()),
+        ..several("second question", &["file:///pg.md", "file:///bake.md"])
+    });
+    let report = check_cases(&cases, &enumerated());
+    let errors: Vec<&str> = report
+        .problems
+        .iter()
+        .filter(|p| p.severity == Severity::Error)
+        .map(|p| p.text.as_str())
+        .collect();
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert!(errors[0].starts_with("case 6 ") && errors[0].contains("at least two"));
+    assert!(errors[1].starts_with("case 7 ") && errors[1].contains("expect_all"));
+}
+
+#[test]
+fn an_expect_all_query_that_echoes_a_title_is_a_warning() {
+    let mut cases = clean_bed();
+    cases.push(several(
+        "connection pooling in production",
+        &["file:///bake.md", "file:///pg.md"],
+    ));
+    assert_eq!(check_cases(&cases, &enumerated()).warnings(), 1);
 }

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **`rhebok bench` can score questions that need several notes.** A golden case
+  may name every note its question needs with `expect_all`. These cases get a
+  table of their own at tiers 2, 3 and 4 and are not counted in recall@5. See
+  [The golden set](docs/configuration.md#the-golden-set).
+
 - **A new index works without downloading anything.** rhebok loaded
   LadybugDB's `vector` extension to open every database, and LadybugDB has
   removed the version rhebok needs from its download server. On a new machine

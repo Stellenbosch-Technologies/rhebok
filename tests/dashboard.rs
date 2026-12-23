@@ -148,6 +148,7 @@ fn stats_says_what_the_last_bench_measured_and_which_tier_each_surface_runs() {
             p95_ms: 90,
             absent: vec![],
         }],
+        several: vec![],
     })
     .unwrap();
     let (status, body) = get(addr, "/api/stats");

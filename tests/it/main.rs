@@ -26,6 +26,7 @@ mod backup_s3;
 #[cfg(feature = "backup")]
 mod backup_snapshot;
 mod bench_footprint;
+mod bench_several;
 #[cfg(feature = "local-embed")]
 mod bulk_backend;
 mod chunk;
