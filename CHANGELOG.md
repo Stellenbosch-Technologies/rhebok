@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.4.0 — 2026-12-23
+
+### First index
+
 - **A new index works without downloading anything.** rhebok loaded
   LadybugDB's `vector` extension to open every database, and LadybugDB has
   removed the version rhebok needs from its download server. On a new machine
@@ -10,7 +14,26 @@
   extension for search, so it no longer downloads or loads it. The one
   exception is a database from an early version that still holds a LadybugDB
   vector index: rhebok loads the extension if you have it, and otherwise asks
-  you to run `rhebok index --compact` once.
+  you to run `rhebok index --compact` once. If `rhebok status` shows
+  `store: UNAVAILABLE` today, `rhebok update` is enough; the index is fine.
+
+### Embedding
+
+- **rhebok can embed without Ollama.** `rhebok install --embed-backend local`
+  downloads EmbeddingGemma 2 (about 1.1 GB) and runs it on your computer's CPU
+  through ONNX Runtime 1.17 or newer, which you install first. One shared
+  background process answers prompts, and it exits when it has been idle. The
+  first prompt after it starts gets no context while the model loads. Indexing
+  still uses Ollama when Ollama has the model. It works on macOS and Linux, only
+  with EmbeddingGemma 2, and `backend = "ollama"` stays the default. You can also
+  set it up from the dashboard's Settings tab. See
+  [Configuration](docs/configuration.md).
+
+- **rhebok starts Ollama when it is not running.** Searches and prompts used to
+  fail until you started it by hand. Now they say that the embedding model is
+  unavailable and start `ollama serve` in the background, so a later request
+  works. rhebok does this only for Ollama's own local address, and at most three
+  times in an hour. Set `start_ollama = false` under `[embed]` to turn it off.
 
 - **Long files can carry a one-line summary into search.** With
   `summarize_long_documents = true` under `[embed]`, rhebok asks the chat model
@@ -25,6 +48,8 @@
   model fails, rhebok waits a day before it asks again. Both settings are in
   the dashboard's Settings tab, under Embedding. See
   [Summaries for long files](docs/configuration.md#summaries-for-long-files).
+
+### Agents
 
 - **rhebok connects Hermes Agent.** `rhebok connect hermes` and
   `rhebok disconnect hermes` register the MCP server with Hermes and install
@@ -43,6 +68,32 @@
   `uninstall` (which leaves edits alone) are included. The plugin fails open
   when `rhebok context` is missing, slow, or returns no block. See
   [LM Studio](docs/lmstudio-plugin.md).
+
+### Search and indexing
+
+- **A superseded note is labelled instead of pushed down.** The prompt hook,
+  `rhebok search` and MCP search now write `(superseded by ...)` with a link to
+  the replacement on the line after the hit. The default of
+  `[weights] superseded` is now 1.0. It was 0.88, which with EmbeddingGemma 2
+  hid old decisions even from questions about their history. Set it lower to
+  hide superseded notes again.
+
+- **A note keeps its title and tags when one field has an unexpected type.**
+  `tags: rust` or `title: 2024` used to make rhebok drop the title, the tags and
+  the status of that note.
+
+- **Records of which documents were used are no longer lost during an index.**
+  A prompt that wrote one while `rhebok index` collected them could lose it.
+
+### Updates
+
+- **A running rhebok that is older than the index says so.** After an update, an
+  MCP server that was still running told you to run `rhebok index --compact`,
+  which could not help. It now tells you to reconnect the server or restart the
+  dashboard.
+
+- **The dashboard reports an update that crashed**, and refuses to start a second
+  update while one runs.
 
 ## 0.3.0 — 2026-12-01
 
