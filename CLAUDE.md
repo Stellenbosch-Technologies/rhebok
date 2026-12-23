@@ -373,9 +373,12 @@ publishes in the same rename as the records. It is keyed by row like
 `pack.links` and `pack.used`; `graph::Reader::open` refuses a file over a
 different row count, and `Pack::open` then ignores it with a warning. It is
 optional: a pack without it sends tiers 2-4 back to `Store::expand`, which is
-why `needs_store` asks `Pack::has_graph`. Documents are numbered in ascending
-id order, so ordering by document number is `Store::expand`'s `ORDER BY
-doc_id, ord`, and both apply `src/expansion.rs`.
+why `needs_store` asks `Pack::has_graph`. Both sides order neighbours by the
+position of the seed that reached them, then document id, then `ord`, and a
+neighbour of several seeds keeps its best position, so the strongest match's
+neighbours take the limited slots first. Documents are numbered in ascending id
+order, so the pack's document number sorts as the store's document id does, and
+both apply `src/expansion.rs`.
 `the_pack_expands_to_exactly_what_the_store_expands_to` pins the two against
 each other over every seed in its fixture, at five hop and limit settings.
 Change the walk on one side and not the other and that test fails. On a clone

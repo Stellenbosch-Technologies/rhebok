@@ -447,27 +447,30 @@ impl Reader {
         let depth = hops.max(1);
         let seed_set: HashSet<u32> = seeds.iter().copied().collect();
 
-        let reached = walk(&seed_set, depth, |row| self.adjacent(row))?;
-        let mut adjacent = Vec::with_capacity(reached.len());
-        for row in reached.into_iter().filter(|r| !seed_set.contains(r)) {
-            adjacent.push((self.doc_of(row)?, self.ord_of(row)?, row));
-        }
-        adjacent.sort_unstable();
-        let adjacent: Vec<u32> = adjacent.into_iter().map(|(_, _, row)| row).collect();
-
-        let seed_docs = seeds
-            .iter()
-            .map(|&row| self.doc_of(row))
-            .collect::<Result<HashSet<u32>>>()?;
-        let mut linked_docs: Vec<u32> = walk(&seed_docs, depth, |doc| self.links(doc))?
-            .into_iter()
-            .collect();
-        linked_docs.sort_unstable();
+        let mut adjacent = Vec::new();
         let mut linked = Vec::new();
-        for doc in linked_docs {
-            if let Some(row) = self.first_row(doc)? {
-                if !seed_set.contains(&row) {
-                    linked.push(row);
+        let mut adjacent_seen = seed_set.clone();
+        let mut linked_seen = HashSet::new();
+        for &seed in seeds {
+            let mut near = Vec::new();
+            for row in walk(seed, depth, |row| self.adjacent(row))? {
+                if adjacent_seen.insert(row) {
+                    near.push((self.doc_of(row)?, self.ord_of(row)?, row));
+                }
+            }
+            near.sort_unstable();
+            adjacent.extend(near.into_iter().map(|(_, _, row)| row));
+
+            let mut docs: Vec<u32> = walk(self.doc_of(seed)?, depth, |doc| self.links(doc))?
+                .into_iter()
+                .filter(|doc| linked_seen.insert(*doc))
+                .collect();
+            docs.sort_unstable();
+            for doc in docs {
+                if let Some(row) = self.first_row(doc)? {
+                    if !seed_set.contains(&row) {
+                        linked.push(row);
+                    }
                 }
             }
         }
@@ -513,12 +516,8 @@ impl Reader {
     }
 }
 
-fn walk(
-    start: &HashSet<u32>,
-    depth: u8,
-    next: impl Fn(u32) -> Result<Vec<u32>>,
-) -> Result<HashSet<u32>> {
-    let mut frontier = start.clone();
+fn walk(start: u32, depth: u8, next: impl Fn(u32) -> Result<Vec<u32>>) -> Result<HashSet<u32>> {
+    let mut frontier = HashSet::from([start]);
     let mut reached = HashSet::new();
     for _ in 0..depth {
         let mut step = HashSet::new();

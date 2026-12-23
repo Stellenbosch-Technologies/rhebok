@@ -12,6 +12,11 @@
   vector index: rhebok loads the extension if you have it, and otherwise asks
   you to run `rhebok index --compact` once.
 
+- **Graph expansion keeps the strongest match's neighbours first.** At tiers 2,
+  3 and 4 the few neighbour slots used to go to whichever document's id sorted
+  first. Adjacent chunks and linked notes still take turns, and within each the
+  strongest match's neighbours now come first.
+
 - **Long files can carry a one-line summary into search.** With
   `summarize_long_documents = true` under `[embed]`, rhebok asks the chat model
   in `enrich_model` once per file with more than `long_document_chunks` chunks
