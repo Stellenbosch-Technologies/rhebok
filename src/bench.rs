@@ -81,7 +81,7 @@ pub struct Golden {
 
 /// One golden case: a query, and what counts as answering it.
 ///
-/// Three shapes, and the first is the only one that existed before:
+/// Four shapes, and the first is the only one that existed before:
 ///
 /// ```toml
 /// [[case]]                      # one acceptable answer
@@ -95,6 +95,10 @@ pub struct Golden {
 /// [[case]]                      # nothing in the corpus should answer this
 /// query = "..."
 /// expect_none = true
+///
+/// [[case]]                      # one question that needs every one of these
+/// query = "..."
+/// expect_all = ["file:///notes/a.md", "file:///notes/b.md"]
 /// ```
 ///
 /// `expect` is retained rather than renamed because the live golden set is 196
@@ -118,6 +122,8 @@ pub struct Case {
     /// top k.
     #[serde(default)]
     pub expect_any: Vec<String>,
+    #[serde(default)]
+    pub expect_all: Vec<String>,
     /// This query should match nothing. Feeds threshold calibration instead of
     /// recall.
     #[serde(default)]
@@ -154,12 +160,39 @@ impl Case {
         self.expect_none
     }
 
+    pub fn needs_several(&self) -> bool {
+        !self.expect_all.is_empty()
+    }
+
+    pub fn several_fault(&self) -> Option<&'static str> {
+        if !self.needs_several() {
+            return None;
+        }
+        if self.expect_none || !self.expect_absent.is_empty() || !self.acceptable().is_empty() {
+            return Some(
+                "mixes `expect_all` with another expectation. A case that needs several \
+                 documents is scored in its own table, so it carries `expect_all` alone.",
+            );
+        }
+        let distinct: std::collections::HashSet<&String> = self.expect_all.iter().collect();
+        (distinct.len() < 2).then_some(
+            "names fewer than two documents in `expect_all`. List at least two different \
+             ones, or use `expect` for a question that one document answers.",
+        )
+    }
+
     /// A case is well-formed if it names at least one document OR declares
     /// itself negative, and never both. Silently accepting `expect_none = true`
     /// alongside an `expect` would make it ambiguous which class the case's
     /// hits belong to, and a case with neither would score 0 forever — the same
     /// failure the uri-existence guard exists to prevent.
     fn validate(&self, idx: usize) -> Result<()> {
+        if let Some(fault) = self.several_fault() {
+            anyhow::bail!("case {n} (`{q}`) {fault}", n = idx + 1, q = self.query);
+        }
+        if self.needs_several() {
+            return Ok(());
+        }
         if self.expect_none && !self.expect_absent.is_empty() {
             anyhow::bail!(
                 "case {n} (`{q}`) sets `expect_none = true` and also names {c} \
@@ -182,7 +215,8 @@ impl Case {
             ),
             (false, true) => anyhow::bail!(
                 "case {n} (`{q}`) names no document. Add `expect = \"file:///...\"`, \
-                 `expect_any = [\"file:///...\"]`, or `expect_none = true`.",
+                 `expect_any = [\"file:///...\"]`, `expect_all = [\"file:///...\", \
+                 \"file:///...\"]`, or `expect_none = true`.",
                 n = idx + 1,
                 q = self.query
             ),
@@ -330,7 +364,14 @@ fn memory_section_at(root: &Path, cfg: &Config, cases: &[MemoryCase], gate: f32)
 /// guaranteed miss in the denominator. This is the selection `run` uses, so a
 /// test that calls it is testing the shipped path rather than a copy of it.
 pub fn positive_cases(cases: &[Case]) -> Vec<&Case> {
-    cases.iter().filter(|c| !c.is_negative()).collect()
+    cases
+        .iter()
+        .filter(|c| !c.is_negative() && !c.needs_several())
+        .collect()
+}
+
+pub fn several_cases(cases: &[Case]) -> Vec<&Case> {
+    cases.iter().filter(|c| c.needs_several()).collect()
 }
 
 /// Acceptable and `expect_absent` uris that are not in the corpus.
@@ -349,7 +390,12 @@ pub fn positive_cases(cases: &[Case]) -> Vec<&Case> {
 pub fn missing_uris(cases: &[Case], indexed: &[String]) -> Vec<String> {
     let mut missing = Vec::new();
     for case in cases {
-        for uri in case.acceptable().iter().chain(case.expect_absent.iter()) {
+        for uri in case
+            .acceptable()
+            .iter()
+            .chain(&case.expect_all)
+            .chain(&case.expect_absent)
+        {
             if !indexed.contains(uri) && !missing.contains(uri) {
                 missing.push(uri.clone());
             }
@@ -983,6 +1029,136 @@ pub struct BenchReport {
     #[serde(default)]
     pub provenance: Option<Provenance>,
     pub tiers: Vec<BenchTier>,
+    #[serde(default)]
+    pub several: Vec<SeveralRow>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SeveralRow {
+    pub query: String,
+    pub tier: String,
+    pub missing_today: Vec<String>,
+    pub missing_more_direct: Vec<String>,
+    pub more_direct: usize,
+    pub incomplete: bool,
+}
+
+pub const SEVERAL_TIERS: [u8; 3] = [2, 3, 4];
+pub const EXTRA_DOCUMENTS: usize = 3;
+
+pub fn next_documents(
+    pool: &[crate::retrieve::HitSummary],
+    shown: &[String],
+    n: usize,
+) -> Vec<String> {
+    let mut next: Vec<String> = Vec::with_capacity(n);
+    for hit in pool {
+        if next.len() == n {
+            break;
+        }
+        if hit.memory_kind.is_none() && !shown.contains(&hit.doc_id) && !next.contains(&hit.doc_id)
+        {
+            next.push(hit.doc_id.clone());
+        }
+    }
+    next
+}
+
+fn measure_several(
+    cfg: &Config,
+    retriever: &crate::retrieve::Retriever,
+    cases: &[&Case],
+    no_graph: bool,
+    uri_to_doc: &std::collections::HashMap<String, String>,
+) -> Result<Vec<SeveralRow>> {
+    let surface = cfg.surface(Surface::Mcp);
+    let gate = surface.threshold;
+    let mut rows = Vec::with_capacity(cases.len() * SEVERAL_TIERS.len());
+    for tier in SEVERAL_TIERS {
+        let mut profile = cfg.tier(tier);
+        if no_graph {
+            profile = without_graph(profile);
+        }
+        for case in cases {
+            let found =
+                retriever.search_explained(&case.query, &profile, gate, surface.max_tokens)?;
+            let shown: Vec<String> = found.fused.iter().map(|h| h.doc_id.clone()).collect();
+            let pool = found
+                .stages
+                .iter()
+                .find(|s| s.name == "fused")
+                .context("the search did not record its ranking before the gate")?;
+            let extra = next_documents(&pool.hits, &shown, EXTRA_DOCUMENTS);
+            let more_direct = extra.len();
+            let more = [shown.clone(), extra].concat();
+            let missing = |documents: &[String]| -> Vec<String> {
+                case.expect_all
+                    .iter()
+                    .filter(|uri| {
+                        uri_to_doc
+                            .get(*uri)
+                            .is_none_or(|doc| !documents.contains(doc))
+                    })
+                    .cloned()
+                    .collect()
+            };
+            rows.push(SeveralRow {
+                query: case.query.clone(),
+                tier: profile.name.to_string(),
+                missing_today: missing(&shown),
+                missing_more_direct: missing(&more),
+                more_direct,
+                incomplete: found.degraded
+                    || found.vectors_unavailable.is_some()
+                    || found.bm25_unavailable.is_some(),
+            });
+        }
+    }
+    Ok(rows)
+}
+
+pub fn render_several(rows: &[SeveralRow]) -> String {
+    let mut tiers: Vec<&str> = Vec::new();
+    for row in rows {
+        if !tiers.contains(&row.tier.as_str()) {
+            tiers.push(&row.tier);
+        }
+    }
+    let count = |tier: &str, counted: fn(&SeveralRow) -> bool| {
+        rows.iter().filter(|r| r.tier == tier && counted(r)).count()
+    };
+    let cases = tiers.first().map_or(0, |tier| count(tier, |_| true));
+    let mut table = format!(
+        "\nquestions that need several notes: every note found, of {cases}\n\
+         {:<12} {:>10} {:>10}\n",
+        "tier",
+        "today",
+        format!("+{EXTRA_DOCUMENTS} direct")
+    );
+    for &tier in &tiers {
+        let today = count(tier, |r| r.missing_today.is_empty());
+        let more = count(tier, |r| r.missing_more_direct.is_empty());
+        table.push_str(&format!("{tier:<12} {today:>10} {more:>10}\n"));
+    }
+    table.push_str(
+        "  gated as rhebok_search_knowledge gates; `today` is what it returns now, and\n  \
+         the next column adds the next documents in the ranking, below the gate or not.\n",
+    );
+    for tier in tiers {
+        let incomplete = count(tier, |r| r.incomplete);
+        if incomplete > 0 {
+            table.push_str(&format!(
+                "  WARNING {tier}: {incomplete} of {cases} searches did not finish, so a miss may be lost time\n"
+            ));
+        }
+        let short = count(tier, |r| r.more_direct < EXTRA_DOCUMENTS);
+        if short > 0 {
+            table.push_str(&format!(
+                "  WARNING {tier}: {short} of {cases} questions had fewer than {EXTRA_DOCUMENTS} more documents to add\n"
+            ));
+        }
+    }
+    table
 }
 
 /// One thing that moved between two runs.
@@ -1261,6 +1437,7 @@ pub fn parse_report(text: &str) -> Option<BenchReport> {
     Some(BenchReport {
         provenance: None,
         tiers,
+        several: Vec::new(),
     })
 }
 
@@ -1421,7 +1598,7 @@ pub fn run(
     // reason unrelated to retrieval quality. Its hits go to calibration below.
     let positives: Vec<&Case> = positive_cases(&golden.case);
     let expected: Vec<Vec<String>> = positives.iter().map(|c| c.acceptable()).collect();
-    let negative_cases = golden.case.len() - positives.len();
+    let negative_cases = golden.case.iter().filter(|c| c.is_negative()).count();
 
     // Fail loudly, not silently, when the golden set's documents were never
     // indexed: a golden case whose expected uri does not exist in the corpus
@@ -1591,7 +1768,7 @@ pub fn run(
         let mut samples = GateSamples::default();
         let mut absent_rows: Vec<AbsentRow> = Vec::new();
 
-        for case in &golden.case {
+        for case in golden.case.iter().filter(|c| !c.needs_several()) {
             let t0 = std::time::Instant::now();
             let hits = retriever.search(&case.query, &profile).unwrap_or_default();
             timings.push(t0.elapsed().as_millis() as u64);
@@ -1730,6 +1907,31 @@ pub fn run(
         }
     }
 
+    let several = several_cases(&golden.case);
+    let several_rows = if several.is_empty() {
+        Vec::new()
+    } else if uri_to_doc.is_empty() {
+        eprintln!(
+            "rhebok: questions that need several notes were skipped — the corpus could not be listed"
+        );
+        Vec::new()
+    } else {
+        let measured = crate::retrieve_for_profile(cfg, Surface::Mcp, &Profile::tier(4))
+            .and_then(|r| Ok(r.with_scope(&Config::db_path(), &wanted)?))
+            .map(|r| r.excluding_rows(&footprint.rows))
+            .and_then(|r| measure_several(cfg, &r, &several, no_graph, &uri_to_doc));
+        match measured {
+            Ok(rows) => {
+                print!("{}", render_several(&rows));
+                rows
+            }
+            Err(e) => {
+                eprintln!("rhebok: questions that need several notes were skipped — {e:#}");
+                Vec::new()
+            }
+        }
+    };
+
     // Per case, never averaged. A run where `expect_absent` improves while the
     // historical cases regress is the feature FAILING, and an aggregate reports
     // it as a win.
@@ -1768,6 +1970,7 @@ pub fn run(
     if let Err(e) = write_report(&BenchReport {
         provenance: Some(provenance),
         tiers: report,
+        several: several_rows,
     }) {
         eprintln!("rhebok: could not write {}: {e}", report_path().display());
     }

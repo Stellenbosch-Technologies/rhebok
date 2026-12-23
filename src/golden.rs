@@ -266,7 +266,7 @@ pub fn contradictory_cases(cases: &[Case]) -> Vec<usize> {
     cases
         .iter()
         .enumerate()
-        .filter(|(_, c)| c.is_negative() && !c.acceptable().is_empty())
+        .filter(|(_, c)| c.is_negative() && !c.needs_several() && !c.acceptable().is_empty())
         .map(|(i, _)| i + 1)
         .collect()
 }
@@ -292,7 +292,7 @@ pub fn unnamed_cases(cases: &[Case]) -> Vec<usize> {
     cases
         .iter()
         .enumerate()
-        .filter(|(_, c)| !c.is_negative() && c.acceptable().is_empty())
+        .filter(|(_, c)| !c.is_negative() && !c.needs_several() && c.acceptable().is_empty())
         .map(|(i, _)| i + 1)
         .collect()
 }
@@ -482,8 +482,8 @@ pub fn title_echoes(
         if case.is_negative() {
             continue;
         }
-        for uri in case.acceptable() {
-            let Some(title) = titles.get(&uri) else {
+        for uri in case.acceptable().iter().chain(&case.expect_all) {
+            let Some(title) = titles.get(uri) else {
                 continue;
             };
             let overlap = title_overlap(&case.query, title);
@@ -493,7 +493,7 @@ pub fn title_echoes(
                 out.push(TitleEcho {
                     case: i + 1,
                     query: case.query.clone(),
-                    uri,
+                    uri: uri.clone(),
                     title: title.clone(),
                     overlap,
                     run,
@@ -566,7 +566,8 @@ pub fn check_cases(cases: &[Case], corpus: &CorpusView) -> Report {
              \x20       `rhebok bench` will not run at all: `parse_golden` refuses the whole\n\
              \x20       file for this. It refuses on the FIRST one, so fixing this case only\n\
              \x20       reveals the next — every one of them is listed here instead.\n\
-             \x20       Add `expect = \"file:///...\"`, `expect_any = [\"file:///...\"]`, or\n\
+             \x20       Add `expect = \"file:///...\"`, `expect_any = [\"file:///...\"]`,\n\
+             \x20       `expect_all = [\"file:///...\", \"file:///...\"]`, or\n\
              \x20       `expect_none = true` if nothing in the corpus should answer it."
         )));
     }
@@ -579,6 +580,13 @@ pub fn check_cases(cases: &[Case], corpus: &CorpusView) -> Report {
              \x20       A case either asserts that nothing matches, or lists what should —\n\
              \x20       never both, because its hits would belong to two classes at once."
         )));
+    }
+
+    for (i, case) in cases.iter().enumerate() {
+        if let Some(fault) = case.several_fault() {
+            r.problems
+                .push(Problem::error(format!("case {} {fault}", i + 1)));
+        }
     }
 
     // 1 and 3 both need the corpus.
@@ -950,7 +958,7 @@ pub fn starter_toml(seeds: &[Doc]) -> String {
 #   3. `rhebok bench`          — measures.
 #
 # ---------------------------------------------------------------------------
-# THE THREE SHAPES OF A CASE
+# THE FOUR SHAPES OF A CASE
 # ---------------------------------------------------------------------------
 #
 #   [[case]]
@@ -966,10 +974,16 @@ pub fn starter_toml(seeds: &[Doc]) -> String {
 #   query       = \"what is our parental leave policy\"
 #   expect_none = true                            nothing should answer this
 #
+#   [[case]]
+#   query      = \"what did we choose for deploys, and what did it replace\"
+#   expect_all = [\"file:///deploy.md\", \"file:///old-deploy.md\"]
+#                                                 every one is needed; scored in
+#                                                 its own table, not in recall
+#
 # A case is never both: `expect_none` alongside `expect` is refused, because
 # its hits would belong to two classes at once.
 #
-# A FOURTH shape measures memory instead of the corpus, and it is scored in its
+# A FIFTH shape measures memory instead of the corpus, and it is scored in its
 # own section of `rhebok bench` — never folded into the recall table above,
 # because memory text runs 10-2000 plain characters against 1024-2048 possibly
 # enriched chunks, and mixing the two populations is exactly the mistake this

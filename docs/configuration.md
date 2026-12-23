@@ -1049,6 +1049,22 @@ cases to calibrate the threshold above. Read its last line: when a check did not
 run — an index it could not open, or a file holding no cases — it says the
 result is NOT a clean bill of health.
 
+A question that only makes sense with several notes in front of you takes
+`expect_all`, and every note in the list has to be returned:
+
+```toml
+[[case]]
+query = "what did we choose for deploys, and what did it replace"
+expect_all = ["file:///notes/deploy.md", "file:///notes/old-deploy.md"]
+```
+
+`rhebok bench` counts these in a table of their own and leaves them out of
+recall@5. It searches as `rhebok_search_knowledge` does, and prints how many of
+the questions got every note today, and how many would if the search returned
+the next three documents as well, below the relevance gate or not. A warning
+under the table says when searches ran out of time or there were fewer than
+three more documents to add.
+
 Keep adding cases as retrieval misses things. One caution: a recall figure
 belongs to the golden set AND the corpus it was measured against, so editing
 either makes the previous number incomparable. `rhebok bench` records a hash of
