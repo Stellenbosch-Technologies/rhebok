@@ -25,19 +25,106 @@ static WIKILINK: Lazy<Regex> =
 /// would fail the whole block and drop `title` and `tags` with it.
 #[derive(Debug, Default, serde::Deserialize)]
 struct Frontmatter {
+    #[serde(default, deserialize_with = "lenient_text")]
     title: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_tags")]
     tags: Vec<String>,
     /// The record's own stable identifier, e.g. `ADR-0004`. Distinct from
     /// `Document.id`, which is a content hash.
+    #[serde(default, deserialize_with = "lenient_identifier")]
     id: Option<String>,
     /// Lifecycle position: `proposed`, `accepted`, `superseded`, ... Free text
     /// here; `Lifecycle::from_status` in Task 4 is what maps it to a position,
     /// and unknown values map to `Proposed`.
+    #[serde(default, deserialize_with = "lenient_text")]
     status: Option<String>,
+    #[serde(default, deserialize_with = "lenient_identifier")]
     supersedes: Option<String>,
-    #[serde(rename = "superseded-by")]
+    #[serde(
+        rename = "superseded-by",
+        default,
+        deserialize_with = "lenient_identifier"
+    )]
     superseded_by: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum Scalar {
+    Text(String),
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+    Other(serde::de::IgnoredAny),
+}
+
+impl Scalar {
+    fn into_text(self) -> Option<String> {
+        match self {
+            Scalar::Text(s) => Some(s),
+            Scalar::Int(i) => Some(i.to_string()),
+            Scalar::Float(f) => Some(f.to_string()),
+            Scalar::Bool(b) => Some(b.to_string()),
+            Scalar::Other(_) => None,
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum TagField {
+    List(Vec<Scalar>),
+    Single(Scalar),
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum Identifier {
+    Text(String),
+    Other(serde::de::IgnoredAny),
+}
+
+fn lenient_text<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::Deserialize;
+    Ok(Option::<Scalar>::deserialize(deserializer)?.and_then(Scalar::into_text))
+}
+
+fn lenient_identifier<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::Deserialize;
+    Ok(match Option::<Identifier>::deserialize(deserializer)? {
+        None => None,
+        Some(Identifier::Text(text)) => Some(text),
+        Some(Identifier::Other(_)) => {
+            eprintln!(
+                "rhebok: a frontmatter id or lifecycle value is not text and was ignored; quote it"
+            );
+            None
+        }
+    })
+}
+
+fn lenient_tags<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::Deserialize;
+    Ok(match Option::<TagField>::deserialize(deserializer)? {
+        None => Vec::new(),
+        Some(TagField::List(items)) => items.into_iter().filter_map(Scalar::into_text).collect(),
+        Some(TagField::Single(scalar)) => scalar
+            .into_text()
+            .unwrap_or_default()
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .filter(|t| !t.is_empty())
+            .map(str::to_string)
+            .collect(),
+    })
 }
 
 /// Wikilink targets found in prose. Code is excluded: C++'s `[[nodiscard]]`
