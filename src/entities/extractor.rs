@@ -1,6 +1,6 @@
 use super::{extract_patterns, Mention};
 use crate::config::Config;
-use crate::model::SourceType;
+use crate::shared::domain::model::SourceType;
 
 pub const PATTERNS_ID: &str = "patterns/1";
 

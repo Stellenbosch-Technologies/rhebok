@@ -7,7 +7,7 @@
 //! hundred hand-typed paths, each of which scores 0 forever if it is wrong and
 //! looks exactly like a retrieval miss while doing it.
 //!
-//! `init` therefore seeds from `Store::all_doc_keys`: real uris, real titles,
+//! `init` therefore seeds from `IndexReader::all_doc_keys`: real uris, real titles,
 //! nothing to type. `check` is the other half — the rules that decide whether a
 //! set measures retrieval at all live in prose in CLAUDE.md and nothing has
 //! ever enforced them.
@@ -19,8 +19,8 @@
 
 use crate::bench::{golden_path, missing_uris, parse_golden, Case, Golden, MIN_NEGATIVE_CASES};
 use crate::config::Config;
-use crate::pack::analyze::analyze;
-use crate::store::Store;
+use crate::shared::infrastructure::pack::analyze::analyze;
+use crate::shared::infrastructure::store::IndexReader;
 use anyhow::{Context, Result};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -759,13 +759,13 @@ pub fn load_cases(text: &str) -> Result<(Vec<Case>, Option<String>)> {
 
 /// Enumerate the corpus, or say why not.
 ///
-/// `Store::open_existing` never creates, which is the reader contract; a
+/// `IndexReader::open` never creates, which is the reader contract; a
 /// missing index, a store that will not open, and a store that will not answer
 /// are three different reasons and all three are reported as text rather than
 /// folded into an empty list.
 pub fn corpus_view(cfg: &Config) -> CorpusView {
     let db = Config::db_path();
-    let store = match Store::open_existing(&db, cfg.embed.dimensions) {
+    let store = match IndexReader::open(&db, cfg.embed.dimensions) {
         Ok(s) => s,
         Err(e) => {
             return CorpusView::Unavailable {

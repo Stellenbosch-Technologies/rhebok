@@ -3,7 +3,7 @@ use rhebok::context::build_context;
 use rhebok::context::should_retrieve;
 
 use assert_cmd::Command;
-use rhebok::store::Hit;
+use rhebok::shared::domain::hit::Hit;
 
 fn hook(tmp: &std::path::Path, stdin: &str) -> assert_cmd::assert::Assert {
     Command::cargo_bin("rhebok")
@@ -383,7 +383,7 @@ fn a_no_pack_index_refuses_and_reports_it_on_stderr() {
         .success();
 
     // Remove every artifact the pack published beside the store (see
-    // `src/pack/{manifest,records,vectors,postings}.rs` for the `pack.*`
+    // `src/shared/infrastructure/pack/{manifest,records,vectors,postings}.rs` for the `pack.*`
     // filenames) so `open_pack_beside` reports "no pack" — the only way to
     // reach a packless index with a current binary, which always publishes
     // one.
@@ -428,7 +428,7 @@ fn a_no_pack_index_refuses_and_reports_it_on_stderr() {
 ///
 /// Duplicated from `tests/it/cli.rs` on purpose — `tests/common/mod.rs` is
 /// shared by files outside this binary too, and must not grow a dependency
-/// on `rhebok::pack` internals.
+/// on the pack's internals.
 ///
 /// Built for real (`Pack::build`) at the configured model and dimensions, then
 /// its manifest's `analyzer` is rewritten — the one corruption that makes a
@@ -439,7 +439,7 @@ fn a_no_pack_index_refuses_and_reports_it_on_stderr() {
 /// Needs no Ollama: `retrieve_for` opens the pack before it ever reaches an
 /// embedder, so the process fails at validation with no round trip.
 fn publish_a_refused_pack(db: &std::path::Path) {
-    use rhebok::pack::records::Record;
+    use rhebok::shared::infrastructure::pack::records::Record;
 
     std::fs::create_dir_all(db).unwrap();
     let cfg = rhebok::config::Config::default();
@@ -473,7 +473,7 @@ fn publish_a_refused_pack(db: &std::path::Path) {
             )
         })
         .collect();
-    rhebok::pack::Pack::build(
+    rhebok::shared::infrastructure::pack::Pack::build(
         db,
         &model_id,
         dims,
@@ -483,7 +483,7 @@ fn publish_a_refused_pack(db: &std::path::Path) {
     )
     .unwrap();
 
-    let mut m = rhebok::pack::manifest::Manifest::read(db).unwrap();
+    let mut m = rhebok::shared::infrastructure::pack::manifest::Manifest::read(db).unwrap();
     m.analyzer = "something-else/9".into();
     m.write(db).unwrap();
 
@@ -491,7 +491,8 @@ fn publish_a_refused_pack(db: &std::path::Path) {
     // whose cause is the analyzer. `Ok(None)` would be a degrade to the store
     // and `Ok(Some(_))` an accepted pack; either would make the assertions
     // below vacuous.
-    let err = rhebok::pack::open_pack_beside(db, &model_id, dims).unwrap_err();
+    let err =
+        rhebok::shared::infrastructure::pack::open_pack_beside(db, &model_id, dims).unwrap_err();
     assert!(format!("{err:#}").contains("analyzer"), "got: {err:#}");
 }
 

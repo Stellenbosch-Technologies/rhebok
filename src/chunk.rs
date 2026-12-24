@@ -1,4 +1,4 @@
-use crate::model::{Chunk, Document, SourceType};
+use crate::shared::domain::model::{Chunk, Document, SourceType};
 use text_splitter::{ChunkConfig, MarkdownSplitter};
 
 pub struct Chunker {
@@ -395,7 +395,7 @@ mod self_review {
     #[test]
     fn embed_text_has_no_stray_separator_when_no_headings() {
         let doc = Document::new(
-            crate::model::SourceType::Markdown,
+            crate::shared::domain::model::SourceType::Markdown,
             "file:///no-headings.md",
             "Plain Doc",
             "Just a paragraph, no headings anywhere in this text at all.",

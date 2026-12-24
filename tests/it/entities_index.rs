@@ -1,9 +1,9 @@
 use crate::common::FakeEmbedder;
 use rhebok::config::Config;
 use rhebok::index::{IndexStats, Indexer};
-use rhebok::model::{Document, SourceType};
 use rhebok::shared::domain::entity_names::EXTRACTOR_KINDS;
-use rhebok::store::Store;
+use rhebok::shared::domain::model::{Document, SourceType};
+use rhebok::shared::infrastructure::store::{IndexReader, IndexWriter};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -22,7 +22,7 @@ fn indexer(dir: &Path, enabled: bool) -> (Indexer, Arc<AtomicUsize>) {
         calls: calls.clone(),
         queries: Arc::new(AtomicUsize::new(0)),
     };
-    let store = Store::open(dir, 4).unwrap();
+    let store = IndexWriter::open(dir, 4).unwrap();
     (
         Indexer::new(store, Box::new(embedder), config(enabled)),
         calls,
@@ -148,7 +148,7 @@ fn changing_the_extractor_re_extracts_without_embedding() {
         tagged,
         note("b", "Ticket ABC-123 was raised about example.com."),
     ];
-    let first_chunk = rhebok::model::Chunk::id(&docs[0].id, 0);
+    let first_chunk = rhebok::shared::domain::model::Chunk::id(&docs[0].id, 0);
     let before = {
         let (idx, _) = indexer(dir.path(), true);
         index(&idx, &docs);
@@ -269,7 +269,7 @@ fn clearing_extracted_mentions_keeps_every_other_kind() {
     let (idx, _) = indexer(dir.path(), true);
     let doc = note("a", "Graham Kendall reviewed the pooling design.");
     index(&idx, std::slice::from_ref(&doc));
-    let chunk = rhebok::model::Chunk::id(&doc.id, 0);
+    let chunk = rhebok::shared::domain::model::Chunk::id(&doc.id, 0);
     idx.store()
         .mention_entity(&chunk, "rhebok", "project")
         .unwrap();
@@ -322,8 +322,14 @@ fn chunk_texts_for_extraction_lists_prose_chunks_and_never_transcripts_or_memori
     rows.sort();
 
     let mut want = vec![
-        (rhebok::model::Chunk::id(&doc.id, 0), "markdown".to_string()),
-        (rhebok::model::Chunk::id(&clipping.id, 0), "web".to_string()),
+        (
+            rhebok::shared::domain::model::Chunk::id(&doc.id, 0),
+            "markdown".to_string(),
+        ),
+        (
+            rhebok::shared::domain::model::Chunk::id(&clipping.id, 0),
+            "web".to_string(),
+        ),
     ];
     want.sort();
     let got: Vec<(String, String)> = rows
@@ -348,7 +354,7 @@ fn an_indexer_writing_the_live_store_leaves_full_passes_to_the_index() {
         idx.store().set_meta(STAMP, "patterns/0").unwrap();
         idx.store()
             .mention_entity(
-                &rhebok::model::Chunk::id(&first.id, 0),
+                &rhebok::shared::domain::model::Chunk::id(&first.id, 0),
                 "Ghost Writer",
                 "person",
             )
@@ -417,7 +423,7 @@ fn generation(db: &Path) -> u64 {
 }
 
 fn live_mentions(db: &Path) -> Vec<String> {
-    let store = Store::open_existing(db, 512).unwrap();
+    let store = IndexReader::open(db, 512).unwrap();
     let mut found: Vec<String> = store
         .all_mentions_edges()
         .unwrap()
@@ -482,7 +488,7 @@ fn rhebok_add_never_runs_the_full_extraction_pass() {
     let cfg = write_config(t.path(), &notes, &ollama, "enabled = true");
     run_index(&db, &cfg);
     {
-        let store = Store::open(&db, 512).unwrap();
+        let store = IndexWriter::open(&db, 512).unwrap();
         store.set_meta(STAMP, "patterns/0").unwrap();
     }
     let extra = t.path().join("extra.md");
@@ -497,7 +503,7 @@ fn rhebok_add_never_runs_the_full_extraction_pass() {
         .assert()
         .success();
 
-    let store = Store::open_existing(&db, 512).unwrap();
+    let store = IndexReader::open(&db, 512).unwrap();
     assert_eq!(
         store.get_meta(STAMP).unwrap().as_deref(),
         Some("patterns/0"),
@@ -516,7 +522,7 @@ fn rhebok_add_never_runs_the_full_extraction_pass() {
 fn a_document_with_no_chunks_is_not_counted_as_eligible() {
     let dir = tempfile::tempdir().unwrap();
     let (idx, _) = indexer(dir.path(), true);
-    let minimum = rhebok::pack::graph::LINK_MIN_ELIGIBLE as i64;
+    let minimum = rhebok::shared::infrastructure::pack::graph::LINK_MIN_ELIGIBLE as i64;
 
     let docs: Vec<Document> = (0..minimum - 1)
         .map(|i| {

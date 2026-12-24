@@ -1,4 +1,5 @@
 use crate::config::Config;
+use crate::shared::infrastructure::index_paths::IndexPaths;
 use anyhow::{bail, Context, Result};
 use std::ffi::OsString;
 use std::fs::{File, OpenOptions, Permissions};
@@ -17,11 +18,11 @@ pub fn fits(path: &Path) -> bool {
 }
 
 pub fn socket_path() -> PathBuf {
-    Config::db_path().with_extension("embed.sock")
+    IndexPaths::of(Config::db_path()).embed_socket()
 }
 
 pub fn load_failure_path() -> PathBuf {
-    Config::db_path().with_extension("efail")
+    IndexPaths::of(Config::db_path()).embed_load_failure()
 }
 
 fn sibling(path: &Path, suffix: &str) -> OsString {

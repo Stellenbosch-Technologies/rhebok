@@ -6,7 +6,7 @@ use rhebok::memory::{
     remember_at, republish_an_outdated_pack_at, store_dir, Filter, MemoryKind, Origin, Outcome,
     Remember,
 };
-use rhebok::pack::records;
+use rhebok::shared::infrastructure::pack::records;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};

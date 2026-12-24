@@ -1,3 +1,5 @@
+use crate::shared::infrastructure::pack;
+use crate::shared::infrastructure::store::IndexReader;
 use anyhow::Result;
 use std::sync::Arc;
 
@@ -60,7 +62,7 @@ fn retrieve_with_embedder(
     // Looked up before any decision about the store: this is a filesystem
     // check plus an mmap, not a database connection, so paying for it costs
     // nothing on the path this function exists to make store-free.
-    let pack = crate::pack::open_pack_beside(&db, &model_id, cfg.embed.dimensions)?.map(Arc::new);
+    let pack = pack::open_pack_beside(&db, &model_id, cfg.embed.dimensions)?.map(Arc::new);
     let memory = crate::contexts::memory::open_pack(cfg, &model_id).map(|m| m.map(Arc::new));
     retrieve_from_opened(cfg, surface, profile, embedder, pack, memory)
 }
@@ -70,8 +72,8 @@ pub fn retrieve_from_opened(
     surface: crate::config::Surface,
     profile: &crate::config::Profile,
     embedder: Box<dyn crate::embed::Embedder>,
-    pack: Option<Arc<crate::pack::Pack>>,
-    memory: Result<Option<Arc<crate::pack::Pack>>>,
+    pack: Option<Arc<pack::Pack>>,
+    memory: Result<Option<Arc<pack::Pack>>>,
 ) -> Result<crate::retrieve::Retriever> {
     let db = crate::config::Config::db_path();
     // RE-ENABLED, reversing the MEASURED HOLD below, now that the caller
@@ -138,7 +140,7 @@ pub fn retrieve_from_opened(
             // that failed validation above would already have returned `Err`)
             // — vector/bm25/measure still need somewhere to read from.
             None => {
-                let store = crate::store::Store::open_existing(&db, cfg.embed.dimensions)?;
+                let store = IndexReader::open(&db, cfg.embed.dimensions)?;
                 crate::retrieve::Retriever::new(store, embedder, cfg.embed.ollama_url.clone())
             }
         }
@@ -150,7 +152,7 @@ pub fn retrieve_from_opened(
         // `Database::new` cost is already sunk once `needs_store` is true.
         // `with_weights` then prefers the STORE's link counts over the pack's,
         // because graph-expanded hits carry no pack row.
-        let store = crate::store::Store::open_existing(&db, cfg.embed.dimensions)?;
+        let store = IndexReader::open(&db, cfg.embed.dimensions)?;
         crate::retrieve::Retriever::new(store, embedder, cfg.embed.ollama_url.clone())
             .with_pack(pack)
     };
@@ -175,7 +177,7 @@ pub fn ready_for_cli(cfg: &crate::config::Config) -> Result<()> {
 
 fn query_will_embed(cfg: &crate::config::Config, model_id: &str) -> bool {
     let db = crate::config::Config::db_path();
-    let main = crate::pack::open_pack_beside(&db, model_id, cfg.embed.dimensions)
+    let main = pack::open_pack_beside(&db, model_id, cfg.embed.dimensions)
         .ok()
         .flatten()
         .map(|pack| pack.has_vectors());

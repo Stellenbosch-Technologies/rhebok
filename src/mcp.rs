@@ -1,8 +1,12 @@
 use crate::config::{Config, Profile};
 use crate::embed::Embedder;
-use crate::pack::Pack;
 use crate::retrieve::connected::Connected;
-use crate::store::Hit;
+use crate::shared::domain::hit::Hit;
+use crate::shared::domain::model::Document;
+use crate::shared::infrastructure::pack;
+use crate::shared::infrastructure::pack::Pack;
+use crate::shared::infrastructure::store;
+use crate::shared::infrastructure::store::IndexReader;
 use anyhow::Result;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{
@@ -494,7 +498,11 @@ impl IndexOutput {
 }
 
 pub fn run_index_mode(cfg: &Config, mode: IndexMode) -> IndexOutput {
-    run_index_mode_given(cfg, mode, crate::own_binary::was_replaced())
+    run_index_mode_given(
+        cfg,
+        mode,
+        crate::shared::infrastructure::own_binary::was_replaced(),
+    )
 }
 
 pub fn run_index_mode_given(
@@ -509,7 +517,7 @@ pub fn run_index_mode_given(
                 "the rhebok binary was replaced while this server was running, and an index \
                  this older server wrote could be one the installed rhebok refuses. Nothing \
                  was indexed. Restart this server, then update the index again: {}",
-                crate::pack::manifest::RESTART
+                pack::manifest::RESTART
             ),
         );
     }
@@ -740,9 +748,9 @@ pub struct ReadablePacks {
 impl ReadablePacks {
     pub fn open(cfg: &Config, db: &Path, memory_root: &Path) -> Self {
         Self {
-            main: crate::pack::open_pack_for_reading(db),
+            main: pack::open_pack_for_reading(db),
             memory: if cfg.memory.enabled {
-                crate::pack::open_pack_for_reading(&crate::contexts::memory::pack_dir(memory_root))
+                pack::open_pack_for_reading(&crate::contexts::memory::pack_dir(memory_root))
             } else {
                 Ok(None)
             },
@@ -776,7 +784,7 @@ fn sections_in(
     doc_id: &str,
     describe: impl Fn(&anyhow::Error) -> String,
     problems: &mut Vec<String>,
-) -> Vec<crate::pack::records::Record> {
+) -> Vec<pack::records::Record> {
     let pack = match opened {
         Ok(Some(pack)) => pack,
         Ok(None) => return Vec::new(),
@@ -792,7 +800,7 @@ fn sections_in(
 }
 
 pub fn read_document(packs: &ReadablePacks, args: &ReadArgs) -> DocumentOutput {
-    let doc_id = crate::model::Document::new_id(&args.uri);
+    let doc_id = Document::new_id(&args.uri);
     let mut problems = Vec::new();
     let main_is_empty = !matches!(&packs.main, Ok(Some(p)) if p.rows() > 0);
     let mut sections = sections_in(
@@ -860,12 +868,12 @@ pub fn status_at(
     config_path: &Path,
     args: &StatusArgs,
 ) -> StatusOutput {
-    let (snapshot, error) = match crate::store::Store::open_existing(db, cfg.embed.dimensions) {
+    let (snapshot, error) = match IndexReader::open(db, cfg.embed.dimensions) {
         Ok(store) => (Some(store.status_snapshot()), None),
-        Err(e) if e.downcast_ref::<crate::store::NoIndex>().is_some() => (None, None),
+        Err(e) if e.downcast_ref::<store::NoIndex>().is_some() => (None, None),
         Err(e) => (None, Some(RhebokTools::why_search_failed(&e))),
     };
-    let snapshot = snapshot.unwrap_or(crate::store::StatusSnapshot {
+    let snapshot = snapshot.unwrap_or(store::StatusSnapshot {
         documents: 0,
         chunks: 0,
         model: None,
@@ -873,8 +881,8 @@ pub fn status_at(
         ocr_pending: Vec::new(),
         vectors_pending: 0,
     });
-    let (skipped, _) = crate::skip::split_ignored(snapshot.skipped, &cfg.ignore);
-    let last_indexed = std::fs::metadata(db.join(crate::pack::manifest::MANIFEST_FILE))
+    let (skipped, _) = crate::shared::domain::skip::split_ignored(snapshot.skipped, &cfg.ignore);
+    let last_indexed = std::fs::metadata(db.join(pack::manifest::MANIFEST_FILE))
         .and_then(|m| m.modified())
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
@@ -987,7 +995,7 @@ struct ManifestStamp {
 impl ManifestStamp {
     fn of(dir: &Path) -> Option<Self> {
         use std::os::unix::fs::MetadataExt;
-        let m = std::fs::metadata(dir.join(crate::pack::manifest::MANIFEST_FILE)).ok()?;
+        let m = std::fs::metadata(dir.join(pack::manifest::MANIFEST_FILE)).ok()?;
         Some(Self {
             dev: m.dev(),
             ino: m.ino(),
@@ -1198,7 +1206,7 @@ impl RhebokTools {
         let model_id = embedder.model_id();
         let main = OpenedPack::reuse_or_open(&mut cache.main, &db, || {
             self.pack_opens.fetch_add(1, Ordering::SeqCst);
-            crate::pack::open_pack_beside(&db, &model_id, dims)
+            pack::open_pack_beside(&db, &model_id, dims)
         })?;
         let memory = OpenedPack::reuse_or_open(
             &mut cache.memory,
@@ -1220,10 +1228,7 @@ impl RhebokTools {
         );
         let out = read_document(&packs, args);
         if out.error.is_none() {
-            crate::usage::record(
-                &Config::db_path(),
-                &[crate::model::Document::new_id(&args.uri)],
-            );
+            crate::usage::record(&Config::db_path(), &[Document::new_id(&args.uri)]);
         }
         out
     }
@@ -1268,7 +1273,7 @@ impl RhebokTools {
     }
 
     fn why_search_failed(e: &anyhow::Error) -> String {
-        if e.downcast_ref::<crate::store::NoIndex>().is_some() {
+        if e.downcast_ref::<store::NoIndex>().is_some() {
             return NOTHING_INDEXED.to_string();
         }
         if let Some(embed) = e.downcast_ref::<crate::embed::EmbedUnavailable>() {
@@ -1285,7 +1290,7 @@ impl RhebokTools {
                 embed.0
             );
         }
-        if let Some(refused) = e.downcast_ref::<crate::pack::PackRefused>() {
+        if let Some(refused) = e.downcast_ref::<pack::PackRefused>() {
             return refused.to_string();
         }
         format!("{e:#}")

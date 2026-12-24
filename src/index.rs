@@ -3,11 +3,14 @@ use crate::config::Config;
 use crate::embed::Embedder;
 use crate::enrich::Enricher;
 use crate::entities::{Extractor, Mention};
-use crate::model::{Chunk, Document, SourceType};
+use crate::shared::domain::model::{Chunk, Document, SourceType};
+use crate::shared::domain::session_agent::SessionAgent;
 use crate::shared::infrastructure::files::copy_dir;
 use crate::shared::infrastructure::files::publish_shadow;
-use crate::shared::infrastructure::index_paths::stamp_path;
-use crate::store::Store;
+use crate::shared::infrastructure::index_paths::IndexPaths;
+use crate::shared::infrastructure::pack;
+use crate::shared::infrastructure::store;
+use crate::shared::infrastructure::store::{IndexReader, IndexWriter};
 use anyhow::{bail, Context, Result};
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -413,7 +416,7 @@ impl Progress {
 /// a model mismatch rather than silently adopting the new version, which
 /// would leave stale rows (e.g. an old `embed_text` column an old binary
 /// wrote) misread by code that now expects the new shape.
-pub fn ensure_model_matches(store: &Store, mine: &str) -> Result<()> {
+pub fn ensure_model_matches(store: &IndexWriter, mine: &str) -> Result<()> {
     let is_first_index = store.get_meta("embed_model")?.is_none();
     match store.get_meta("embed_model")? {
         None => store.set_meta("embed_model", mine)?,
@@ -424,7 +427,7 @@ pub fn ensure_model_matches(store: &Store, mine: &str) -> Result<()> {
         ),
     }
 
-    let my_schema = crate::store::schema::SCHEMA_VERSION;
+    let my_schema = store::schema::SCHEMA_VERSION;
     match store.get_meta("schema_version")? {
         None if is_first_index => store.set_meta("schema_version", my_schema)?,
         None => bail!(
@@ -445,7 +448,7 @@ pub struct Indexer {
     /// Where a long run publishes progress for `rhebok status` to read.
     progress_path: Option<std::path::PathBuf>,
     progress_phase: IndexPhase,
-    store: Store,
+    store: IndexWriter,
     embedder: Box<dyn Embedder>,
     config: Config,
     quiet: bool,
@@ -496,7 +499,7 @@ pub struct ExtractionStamp {
 }
 
 impl Indexer {
-    pub fn new(store: Store, embedder: Box<dyn Embedder>, config: Config) -> Self {
+    pub fn new(store: IndexWriter, embedder: Box<dyn Embedder>, config: Config) -> Self {
         let entities = config
             .entities
             .enabled
@@ -546,7 +549,7 @@ impl Indexer {
         self
     }
 
-    pub fn store(&self) -> &Store {
+    pub fn store(&self) -> &IndexWriter {
         &self.store
     }
 
@@ -566,7 +569,7 @@ impl Indexer {
     /// phase 1 of an asynchronous index (`rhebok index --no-embed`). Every
     /// new or changed chunk is still chunked, still linked to its document,
     /// still written with the same `embed_hash` it would always get — only
-    /// the `embedding` value itself is left NULL (see `Store::insert_chunks`'s
+    /// the `embedding` value itself is left NULL (see `IndexWriter::insert_chunks`'s
     /// empty-vector convention). `backfill_vectors` fills it in later.
     ///
     /// Contextual enrichment (`cfg.embed.contextual`) is skipped too when
@@ -574,7 +577,7 @@ impl Indexer {
     /// phase 1 exists to publish with NO model round trip at all, and
     /// enrichment is its own model call. Second, and more importantly:
     /// `embed_text` itself is not stored on the `Chunk` row (only its hash
-    /// is — see `schema.rs`), so `Store::chunks_without_vectors` can only
+    /// is — see `schema.rs`), so `IndexReader::chunks_without_vectors` can only
     /// ever reconstruct the PLAIN form later (`Chunk::plain_embed_text`). If
     /// enrichment ran here, the `embed_hash` written now would be a hash of
     /// enriched text that no later reconstruction could ever reproduce —
@@ -618,11 +621,12 @@ impl Indexer {
         let summary_flags = self.store.summary_flags()?;
         let summary_cfg = &self.config.embed;
         let summaries_paused = self.summaries_paused;
-        let needs_work = |doc: &crate::model::Document| {
+        let needs_work = |doc: &Document| {
             let unchanged = known.get(&doc.id).is_some_and(|h| *h == doc.content_hash);
             let summary_differs = embed
                 && summary_flags.get(&doc.id).is_some_and(|f| {
-                    let wanted = crate::model::wants_a_summary(summary_cfg, f.chunks);
+                    let wanted =
+                        crate::shared::domain::model::wants_a_summary(summary_cfg, f.chunks);
                     f.summarized != wanted && !(wanted && summaries_paused)
                 });
             !unchanged || summary_differs
@@ -657,7 +661,7 @@ impl Indexer {
         let workers = self.config.embed.concurrency.max(1).min(docs.len().max(1));
         let next = std::sync::atomic::AtomicUsize::new(0);
 
-        type Built = (usize, Vec<crate::model::Chunk>, Vec<Vec<f32>>, bool);
+        type Built = (usize, Vec<Chunk>, Vec<Vec<f32>>, bool);
         // Bounded, so a fast pool cannot build an unbounded backlog of vectors
         // in memory while the writer catches up.
         let (tx, rx) = std::sync::mpsc::sync_channel::<Result<Built>>(workers * 2);
@@ -722,7 +726,7 @@ impl Indexer {
                     // the reuse lookup below and the fill-in loop after embedding.
                     let hashes: Vec<String> = chunks
                         .iter()
-                        .map(|c| crate::model::Document::content_hash(&c.embed_text))
+                        .map(|c| Document::content_hash(&c.embed_text))
                         .collect();
                     let need: Vec<String> = chunks
                         .iter()
@@ -789,7 +793,7 @@ impl Indexer {
                 if embed
                     && !summarized
                     && doc.source_type.can_carry_a_summary()
-                    && crate::model::wants_a_summary(summary_cfg, chunks.len())
+                    && crate::shared::domain::model::wants_a_summary(summary_cfg, chunks.len())
                 {
                     unsummarized += 1;
                 }
@@ -902,7 +906,7 @@ impl Indexer {
 
     fn mention_inserted(
         &self,
-        store: &Store,
+        store: &IndexWriter,
         doc: &Document,
         chunks: &[Chunk],
         inserted: &[String],
@@ -1011,7 +1015,7 @@ fn uri_is_discoverable(cfg: &Config, uri: &str) -> bool {
     // Transcripts are a managed source. When enabled, discovery enumerates all
     // of them, so absence really does mean deleted; when disabled, the user
     // asked for them gone and pruning is how that takes effect.
-    if crate::shared::domain::session_agent::SessionAgent::from_uri(uri).is_some() {
+    if SessionAgent::from_uri(uri).is_some() {
         return true;
     }
     match uri.strip_prefix("file://") {
@@ -1218,7 +1222,7 @@ impl Indexer {
                 }
                 if let Some(project) = d.meta.get("project").and_then(|v| v.as_str()) {
                     if !project.is_empty() {
-                        let first = crate::model::Chunk::id(&d.id, 0);
+                        let first = Chunk::id(&d.id, 0);
                         store.mention_entity(&first, project, "project")?;
                     }
                 }
@@ -1310,7 +1314,7 @@ pub struct Discovered {
     /// them.
     pub deferred: Vec<String>,
     /// Reasons files were not indexed, for `rhebok status`.
-    pub skipped: Vec<crate::skip::Skip>,
+    pub skipped: Vec<crate::shared::domain::skip::Skip>,
     /// Files a `Config::ignore` entry excluded this run. Reported to the user
     /// because an exclusion nobody can see is indistinguishable from an empty
     /// directory, and this tool's failure mode is silence.
@@ -1403,7 +1407,7 @@ impl Partial {
 enum Kind {
     Markdown,
     Pdf,
-    Session(crate::shared::domain::session_agent::SessionAgent),
+    Session(SessionAgent),
 }
 
 /// Whether a source is written incrementally by a still-running process, so a
@@ -1537,7 +1541,7 @@ pub(crate) fn stamp(path: &std::path::Path) -> Option<String> {
 /// A crashed reader still leaves a marker, so only a RECENT mtime counts:
 /// staleness bounds the wait even when nobody cleans up.
 pub fn query_marker_path(db: &std::path::Path) -> std::path::PathBuf {
-    db.with_extension(format!("qwait.{}", std::process::id()))
+    IndexPaths::of(db).query_marker(std::process::id())
 }
 
 /// How fresh a marker must be to still mean "a query is running".
@@ -1585,10 +1589,9 @@ impl Drop for QueryPriority {
 }
 
 fn any_marker_within(db: &std::path::Path, within: std::time::Duration) -> bool {
-    let (Some(dir), Some(stem)) = (db.parent(), db.file_stem().and_then(|s| s.to_str())) else {
+    let (Some(dir), Some(prefix)) = (db.parent(), IndexPaths::of(db).query_marker_prefix()) else {
         return false;
     };
-    let prefix = format!("{stem}.qwait.");
     let Ok(entries) = std::fs::read_dir(dir) else {
         return false;
     };
@@ -1610,10 +1613,9 @@ fn a_query_is_waiting(db: &std::path::Path) -> bool {
 }
 
 pub fn sweep_dead_query_markers(db: &std::path::Path) {
-    let (Some(dir), Some(stem)) = (db.parent(), db.file_stem().and_then(|s| s.to_str())) else {
+    let (Some(dir), Some(prefix)) = (db.parent(), IndexPaths::of(db).query_marker_prefix()) else {
         return;
     };
-    let prefix = format!("{stem}.qwait.");
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -1644,14 +1646,14 @@ fn yield_to_queries(db: &std::path::Path, cap: std::time::Duration) {
     }
 }
 
-fn mention_all(store: &Store, chunk_id: &str, mentions: &[Mention]) -> Result<()> {
+fn mention_all(store: &IndexWriter, chunk_id: &str, mentions: &[Mention]) -> Result<()> {
     mentions
         .iter()
         .try_for_each(|m| store.mention_entity(chunk_id, &m.name, m.kind))
 }
 
 pub fn extraction_stamp_path(db: &std::path::Path) -> std::path::PathBuf {
-    db.with_extension("entities")
+    IndexPaths::of(db).extraction_stamp()
 }
 
 pub(crate) fn load_extraction_stamp(db: &std::path::Path) -> Option<ExtractionStamp> {
@@ -1688,7 +1690,7 @@ fn extraction_settled(extractor: &Extractor, stamp: Option<ExtractionStamp>) -> 
 const SUMMARY_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 
 pub fn summary_retry_path(db: &std::path::Path) -> std::path::PathBuf {
-    db.with_extension("summaries-failed")
+    IndexPaths::of(db).summaries_failed()
 }
 
 fn summaries_failed_recently(db: &std::path::Path) -> Option<std::time::Duration> {
@@ -1725,7 +1727,7 @@ fn reread_files_whose_summary_differs(
     live: &std::path::Path,
     stamps: &mut std::collections::HashMap<String, String>,
 ) {
-    let Ok(store) = Store::open_existing(live, cfg.embed.dimensions) else {
+    let Ok(store) = IndexReader::open(live, cfg.embed.dimensions) else {
         return;
     };
     let Ok(flags) = store.summary_flags() else {
@@ -1735,7 +1737,7 @@ fn reread_files_whose_summary_differs(
     let mut to_summarize = Vec::new();
     let mut to_strip = Vec::new();
     for flag in flags.into_values() {
-        let wanted = crate::model::wants_a_summary(&cfg.embed, flag.chunks);
+        let wanted = crate::shared::domain::model::wants_a_summary(&cfg.embed, flag.chunks);
         if flag.summarized == wanted {
             continue;
         }
@@ -1782,7 +1784,7 @@ fn reread_files_whose_summary_differs(
 }
 
 fn load_stamps(db: &std::path::Path) -> std::collections::HashMap<String, String> {
-    std::fs::read_to_string(stamp_path(db))
+    std::fs::read_to_string(IndexPaths::of(db).stamps())
         .ok()
         .and_then(|j| serde_json::from_str(&j).ok())
         .unwrap_or_default()
@@ -1790,7 +1792,7 @@ fn load_stamps(db: &std::path::Path) -> std::collections::HashMap<String, String
 
 fn save_stamps(db: &std::path::Path, m: &std::collections::HashMap<String, String>) {
     if let Ok(j) = serde_json::to_string(m) {
-        let _ = std::fs::write(stamp_path(db), j);
+        let _ = std::fs::write(IndexPaths::of(db).stamps(), j);
     }
 }
 
@@ -1813,7 +1815,7 @@ fn save_stamps(db: &std::path::Path, m: &std::collections::HashMap<String, Strin
 /// so `elapsed()` errors — reads as `None`, which means "index". Refusing to
 /// index because a timestamp looked odd is the failure that hides.
 pub fn last_index_age(db: &std::path::Path) -> Option<std::time::Duration> {
-    std::fs::metadata(stamp_path(db))
+    std::fs::metadata(IndexPaths::of(db).stamps())
         .ok()?
         .modified()
         .ok()?
@@ -1942,7 +1944,7 @@ fn consider_into(
             eprintln!("rhebok: skipping {}: {e}", path.display());
             mine.found
                 .skipped
-                .push(crate::skip::Skip::unreadable(path, &e));
+                .push(crate::shared::domain::skip::Skip::unreadable(path, &e));
             return;
         }
     };
@@ -1991,7 +1993,7 @@ fn consider_into(
             eprintln!("rhebok: deferring {}: {why}", path.display());
             mine.found
                 .skipped
-                .push(crate::skip::Skip::settling(path, why));
+                .push(crate::shared::domain::skip::Skip::settling(path, why));
             return;
         }
     }
@@ -2154,7 +2156,7 @@ fn consider_into(
             eprintln!("rhebok: skipping {}: {e:#}", path.display());
             mine.found
                 .skipped
-                .push(crate::skip::Skip::from_error(path, &e));
+                .push(crate::shared::domain::skip::Skip::from_error(path, &e));
         }
     }
 }
@@ -2250,7 +2252,7 @@ pub fn discover_counting(
     // what costs. Collecting also turns the work into a plain slice, so the
     // pool below is the same shape as `index_documents_with`'s.
     let mut ignored = 0usize;
-    let ignore = crate::ignore_list::IgnoreList::new(&cfg.ignore);
+    let ignore = crate::shared::domain::ignore_list::IgnoreList::new(&cfg.ignore);
     let mut work: Vec<(std::path::PathBuf, Kind)> = Vec::new();
     // Not `cfg.sources` — see `distinct_roots`. The existence check above
     // still runs against the raw list, so a broken entry still refuses; this
@@ -2497,7 +2499,7 @@ impl Drop for BackfillMarker {
 }
 
 fn backfill_marker_path(db: &std::path::Path) -> std::path::PathBuf {
-    db.with_extension("backfill")
+    IndexPaths::of(db).backfill_marker()
 }
 
 pub fn backfill_is_running(db: &std::path::Path) -> bool {
@@ -2696,7 +2698,7 @@ fn reindex_swap_inner(
         Deferral::Allowed
     };
     let recognition = (pass == OcrPass::Run)
-        .then(|| RecognitionProgress::start(live.with_extension("progress"), ocr_queue));
+        .then(|| RecognitionProgress::start(IndexPaths::of(&live).progress(), ocr_queue));
     let (probe, probe_stamps) = discover_counting(
         cfg,
         &stamps,
@@ -2725,7 +2727,7 @@ fn reindex_swap_inner(
     // populated forever with no manifest on disk, and `Pack::open` refuses to
     // read without one — so retrieval would return nothing, forever, with the
     // hook still exiting 0. One `exists()` call keeps the genuine no-op free.
-    let pack_present = live.join(crate::pack::manifest::MANIFEST_FILE).exists();
+    let pack_present = live.join(pack::manifest::MANIFEST_FILE).exists();
 
     // Deferred transcripts carry their PREVIOUS fingerprint forward (see
     // `consider`), so a run whose only change is a live session's own
@@ -2737,7 +2739,7 @@ fn reindex_swap_inner(
     // KNOWN GAP, and it is a reporting one. Persisting the skip record is a
     // `set_meta` write, which needs the store, which takes LadybugDB's
     // exclusive file lock — the very thing this fast path and `db.stamps`
-    // exist to avoid taking on a no-op run (see `stamp_path`'s note on what
+    // exist to avoid taking on a no-op run (see `IndexPaths::stamps`'s note on what
     // reading stamps from `IndexMeta` cost). So on a run where a live
     // transcript is the ONLY change, `rhebok status` still shows the previous
     // run's skip list, not this one's.
@@ -2774,7 +2776,7 @@ fn reindex_swap_inner(
         && ocr_backlog == 0
         && entities_settled(cfg, &live)
     {
-        if crate::pack::manifest::Manifest::was_written_by_an_older_pack_builder(&live) {
+        if pack::manifest::Manifest::was_written_by_an_older_pack_builder(&live) {
             eprintln!(
                 "rhebok: the pack was built by an older version; rebuilding it from the stored rows"
             );
@@ -2793,7 +2795,7 @@ fn reindex_swap_inner(
 
     // Filled by the build below and written only after the swap succeeds.
     let fresh_stamps: std::collections::HashMap<String, String>;
-    let shadow = live.with_extension("new");
+    let shadow = IndexPaths::of(&live).shadow();
     let _ = std::fs::remove_dir_all(&shadow);
 
     // Seed from the live index so stored content hashes survive. Without this
@@ -2809,9 +2811,9 @@ fn reindex_swap_inner(
     let indexed_docs: std::collections::HashSet<String>;
     let extraction_stamp: Option<ExtractionStamp>;
     let stats = {
-        let store = Store::open(&shadow, cfg.embed.dimensions)?;
+        let store = IndexWriter::open(&shadow, cfg.embed.dimensions)?;
         let idx = Indexer::new(store, embedder, cfg.clone())
-            .with_progress(live.with_extension("progress"))
+            .with_progress(IndexPaths::of(&live).progress())
             .pausing_summaries(summaries_failed_recently(&live).is_some())
             .in_phase(match pass {
                 OcrPass::Skip => IndexPhase::Index,
@@ -2876,7 +2878,7 @@ fn reindex_swap_inner(
         // the database — see `pack::status`.
         let lifecycles = idx.store().all_lifecycles(&inbound)?;
         let row_ids = row_chunk_ids(&pack_rows);
-        crate::pack::Pack::build_with_usage(
+        pack::Pack::build_with_usage(
             &shadow,
             &idx.embedder().model_id(),
             cfg.embed.dimensions,
@@ -2885,7 +2887,7 @@ fn reindex_swap_inner(
             &lifecycles,
             &usage_for_pack(&live),
         )?;
-        crate::pack::graph::write(&shadow, &row_ids, &idx.store().graph_for_pack()?)?;
+        pack::graph::write(&shadow, &row_ids, &idx.store().graph_for_pack()?)?;
         write_scopes(&shadow, idx.store(), cfg);
 
         stats
@@ -2902,7 +2904,7 @@ fn reindex_swap_inner(
     // Clear the progress file on the success path too. `publish(true)` already
     // removes it, but a failure between there and here would leave a stale
     // file claiming a run is still going.
-    let _ = std::fs::remove_file(live.with_extension("progress"));
+    let _ = std::fs::remove_file(IndexPaths::of(&live).progress());
 
     // PHASE 2. The index is already published, so from here nothing this does
     // can lose the run — but `IndexLock` is a pidfile keyed by PID, not a
@@ -2928,7 +2930,7 @@ fn reindex_swap_inner(
     if pass == OcrPass::Skip && ocr_backlog > 0 && cfg.pdf.ocr != crate::config::OcrMode::Off {
         eprintln!("rhebok: {ocr_backlog} PDF(s) still need recognition; running the OCR pass");
         let finished = ocr_pass(cfg, embed, ocr_backlog);
-        clear_own_progress(&live.with_extension("progress"));
+        clear_own_progress(&IndexPaths::of(&live).progress());
         match finished {
             // Phase 2's counts are NOT folded into `stats`, and must not be:
             // `stats` describes the generation this call published, and phase
@@ -3009,21 +3011,21 @@ const BACKFILL_BATCH: usize = 64;
 /// once every chunk has a vector.
 ///
 /// Every batch gets its OWN `IndexLock` acquire/release AND its own open/close
-/// of the live `Store` — never one lock, and never one connection, held for
+/// of the live `IndexWriter` — never one lock, and never one connection, held for
 /// the whole run. Two different exclusions are at stake, and both need this:
 /// `IndexLock` only keeps a second `rhebok index` from writing at the same
 /// time, but it is LadybugDB's OWN file lock that actually blocks a reader
 /// (the hook, `rhebok status`, `rhebok search`) from opening the database AT
-/// ALL while any process holds it open (see `Store::open_existing`'s doc
+/// ALL while any process holds it open (see `IndexReader::open`'s doc
 /// comment on the shadow swap existing for exactly this reason). Releasing
-/// `IndexLock` between batches while holding one `Store` open across all of
+/// `IndexLock` between batches while holding one `IndexWriter` open across all of
 /// them would leave the corpus just as unsearchable for the whole run as the
 /// 86-minute synchronous embed this task exists to replace — dropping the
-/// `Store` itself at the end of every batch, not merely the pidfile, is what
+/// `IndexWriter` itself at the end of every batch, not merely the pidfile, is what
 /// actually gives a waiting reader its window.
 ///
 /// The pending set is read fresh from the store on every batch
-/// (`Store::chunks_without_vectors`) — never carried in memory across
+/// (`IndexReader::chunks_without_vectors`) — never carried in memory across
 /// batches, and never across calls. A process killed mid-run leaves no
 /// progress to lose, because none of it ever lived anywhere but the rows
 /// already written back; the next call (or the next `SessionStart`) resumes
@@ -3062,7 +3064,7 @@ pub fn backfill_vectors(cfg: &Config, budget: std::time::Duration) -> Result<Bac
         }
         let pending = {
             let _lock = IndexLock::acquire(&live).ok_or_else(another_index_is_running)?;
-            let store = Store::open(&live, cfg.embed.dimensions)?;
+            let store = IndexWriter::open(&live, cfg.embed.dimensions)?;
             let idx = Indexer::new(store, embedder_for_batch()?, cfg.clone());
             idx.check_model()?;
             idx.store().chunks_without_vectors(BACKFILL_BATCH)?
@@ -3087,7 +3089,7 @@ pub fn backfill_vectors(cfg: &Config, budget: std::time::Duration) -> Result<Bac
             ids.len()
         );
         let _lock = IndexLock::acquire(&live).ok_or_else(another_index_is_running)?;
-        let store = Store::open(&live, cfg.embed.dimensions)?;
+        let store = IndexWriter::open(&live, cfg.embed.dimensions)?;
         let unchanged = store.still_pending(&ids)?;
         let embeddings: Vec<(String, Vec<f32>)> = ids
             .into_iter()
@@ -3100,15 +3102,15 @@ pub fn backfill_vectors(cfg: &Config, budget: std::time::Duration) -> Result<Bac
         stats.embedded += embeddings.len();
         // `store` and `_lock` drop at the end of this iteration,
         // before the next one re-acquires either — see the doc comment above
-        // on why dropping the `Store` itself, not just the lock, is required.
+        // on why dropping the `IndexWriter` itself, not just the lock, is required.
     }
 
-    let store = Store::open_existing(&live, cfg.embed.dimensions)
+    let store = IndexReader::open(&live, cfg.embed.dimensions)
         .context("backfill: could not reopen the live index to check the backlog")?;
     stats.remaining = store.count_chunks_without_vectors()? as usize;
     let vectored = (store.count_chunks()? as usize).saturating_sub(stats.remaining);
     drop(store);
-    let pack_lacks_vectors = crate::pack::manifest::Manifest::read(&live)
+    let pack_lacks_vectors = pack::manifest::Manifest::read(&live)
         .map_or(vectored > 0, |m| m.rows_with_vectors < vectored);
 
     if stats.remaining == 0 && (stats.embedded > 0 || pack_lacks_vectors) {
@@ -3125,7 +3127,7 @@ pub fn backfill_vectors(cfg: &Config, budget: std::time::Duration) -> Result<Bac
 }
 
 /// Everything `compact_swap` needs from the live database, captured in one
-/// pass so the `Store` handle here goes out of scope before the shadow index
+/// pass so the `IndexReader` handle here goes out of scope before the shadow index
 /// is built.
 #[doc(hidden)]
 pub fn rescope(cfg: &Config) -> Result<usize> {
@@ -3137,7 +3139,7 @@ pub fn rescope(cfg: &Config) -> Result<usize> {
 }
 
 fn rescope_if_stale(cfg: &Config, live: &std::path::Path) -> Result<()> {
-    if !crate::pack::scope::current(live, &crate::project::scope_definitions(cfg)) {
+    if !pack::scope::current(live, &crate::project::scope_definitions(cfg)) {
         rescope_at(cfg, live)?;
     }
     Ok(())
@@ -3145,20 +3147,20 @@ fn rescope_if_stale(cfg: &Config, live: &std::path::Path) -> Result<()> {
 
 fn rescope_at(cfg: &Config, live: &std::path::Path) -> Result<usize> {
     let defs = crate::project::scope_definitions(cfg);
-    let tags = Store::open_existing(live, cfg.embed.dimensions)
+    let tags = IndexReader::open(live, cfg.embed.dimensions)
         .context("rescope: no index to scope — run `rhebok index` first")?
         .document_tags()?;
-    crate::pack::scope::write_beside(live, &tags, &defs)?;
+    pack::scope::write_beside(live, &tags, &defs)?;
     Ok(defs.len())
 }
 
-fn row_chunk_ids(rows: &[(crate::pack::records::Record, Vec<f32>)]) -> Vec<String> {
+fn row_chunk_ids(rows: &[(pack::records::Record, Vec<f32>)]) -> Vec<String> {
     rows.iter().map(|(r, _)| r.chunk_id.clone()).collect()
 }
 
-fn write_scopes(dir: &std::path::Path, store: &Store, cfg: &Config) {
+fn write_scopes(dir: &std::path::Path, store: &IndexReader, cfg: &Config) {
     let written = store.document_tags().and_then(|tags| {
-        crate::pack::scope::write_beside(dir, &tags, &crate::project::scope_definitions(cfg))
+        pack::scope::write_beside(dir, &tags, &crate::project::scope_definitions(cfg))
     });
     if let Err(e) = written {
         eprintln!("rhebok: project scopes were not written ({e:#}); run `rhebok project rescope`");
@@ -3168,8 +3170,8 @@ fn write_scopes(dir: &std::path::Path, store: &Store, cfg: &Config) {
 pub struct SourceSnapshot {
     pub model_id: String,
     pub meta: Vec<(String, String)>,
-    pub docs: Vec<crate::store::query::DocumentRow>,
-    pub chunks: Vec<crate::store::query::ChunkRow>,
+    pub docs: Vec<store::query::DocumentRow>,
+    pub chunks: Vec<store::query::ChunkRow>,
     pub next_chunk: Vec<(String, String)>,
     pub links_to: Vec<(String, String, String)>,
     pub mentions: Vec<(String, String, String)>,
@@ -3177,7 +3179,7 @@ pub struct SourceSnapshot {
 }
 
 fn read_source(cfg: &Config, live: &std::path::Path) -> Result<SourceSnapshot> {
-    let src = Store::open_existing(live, cfg.embed.dimensions)
+    let src = IndexReader::open(live, cfg.embed.dimensions)
         .context("compact: no live index to compact — run `rhebok index` first")?;
     let model_id = src.get_meta("embed_model")?.ok_or_else(|| {
         anyhow::anyhow!(
@@ -3202,9 +3204,7 @@ pub fn read_source_for_test(cfg: &Config, live: &std::path::Path) -> Result<Sour
     read_source(cfg, live)
 }
 
-fn doc_ids_of(
-    rows: &[(crate::pack::records::Record, Vec<f32>)],
-) -> std::collections::HashSet<String> {
+fn doc_ids_of(rows: &[(pack::records::Record, Vec<f32>)]) -> std::collections::HashSet<String> {
     rows.iter()
         .map(|(record, _)| record.doc_id.clone())
         .collect()
@@ -3243,8 +3243,8 @@ fn usage_for_pack(live: &std::path::Path) -> crate::shared::domain::usage::Map {
 }
 
 fn vectorless_unless_complete(
-    rows: Vec<(crate::pack::records::Record, Vec<f32>)>,
-) -> Vec<(crate::pack::records::Record, Vec<f32>)> {
+    rows: Vec<(pack::records::Record, Vec<f32>)>,
+) -> Vec<(pack::records::Record, Vec<f32>)> {
     let missing = rows.iter().filter(|(_, vector)| vector.is_empty()).count();
     if missing == 0 {
         return rows;
@@ -3263,9 +3263,9 @@ fn vectorless_unless_complete(
 const COPY_BATCH: usize = 2_000;
 
 fn copy_in_batches<T>(
-    dst: &Store,
+    dst: &IndexWriter,
     rows: &[T],
-    write: impl Fn(&Store, &T) -> Result<()>,
+    write: impl Fn(&IndexWriter, &T) -> Result<()>,
 ) -> Result<()> {
     for batch in rows.chunks(COPY_BATCH) {
         dst.in_transaction(|store| batch.iter().try_for_each(|row| write(store, row)))?;
@@ -3273,7 +3273,7 @@ fn copy_in_batches<T>(
     Ok(())
 }
 
-pub fn copy_snapshot(dst: &Store, snap: &SourceSnapshot) -> Result<()> {
+pub fn copy_snapshot(dst: &IndexWriter, snap: &SourceSnapshot) -> Result<()> {
     copy_in_batches(dst, &snap.meta, |s, (k, v)| s.set_meta(k, v))?;
     copy_in_batches(dst, &snap.docs, |s, d| s.create_document_row(d))?;
     copy_in_batches(dst, &snap.chunks, |s, c| s.create_chunk_row(c))?;
@@ -3293,12 +3293,12 @@ fn compact_swap(cfg: &Config, live: &std::path::Path) -> Result<IndexStats> {
     let snap = read_source(cfg, live)?;
     let model_id = snap.model_id.clone();
 
-    let shadow = live.with_extension("new");
+    let shadow = IndexPaths::of(live).shadow();
     let _ = std::fs::remove_dir_all(&shadow);
 
     let indexed_docs: std::collections::HashSet<String>;
     let stats = {
-        let dst = Store::open(&shadow, cfg.embed.dimensions)?;
+        let dst = IndexWriter::open(&shadow, cfg.embed.dimensions)?;
 
         // `embed_model`/`schema_version` (and anything future) carry across
         // verbatim — compaction never touches the embedder or the schema, so
@@ -3317,7 +3317,7 @@ fn compact_swap(cfg: &Config, live: &std::path::Path) -> Result<IndexStats> {
         // From `dst`, same reasoning as `inbound` above.
         let lifecycles = dst.all_lifecycles(&inbound)?;
         let row_ids = row_chunk_ids(&pack_rows);
-        crate::pack::Pack::build_with_usage(
+        pack::Pack::build_with_usage(
             &shadow,
             &model_id,
             cfg.embed.dimensions,
@@ -3326,7 +3326,7 @@ fn compact_swap(cfg: &Config, live: &std::path::Path) -> Result<IndexStats> {
             &lifecycles,
             &usage_for_pack(live),
         )?;
-        crate::pack::graph::write(&shadow, &row_ids, &dst.graph_for_pack()?)?;
+        pack::graph::write(&shadow, &row_ids, &dst.graph_for_pack()?)?;
         write_scopes(&shadow, &dst, cfg);
 
         IndexStats {
@@ -3492,17 +3492,19 @@ mod tests {
     fn merge_carries_every_field_of_a_workers_partial() {
         let mut into = Partial::default();
         into.found.docs.push(Document::new(
-            crate::model::SourceType::Markdown,
+            crate::shared::domain::model::SourceType::Markdown,
             "file:///mine.md",
             "Mine",
             "body",
         ));
         into.found.unchanged.push("file:///mine-unchanged".into());
         into.found.deferred.push("file:///mine-deferred".into());
-        into.found.skipped.push(crate::skip::Skip::settling(
-            std::path::Path::new("mine"),
-            "skipped".into(),
-        ));
+        into.found
+            .skipped
+            .push(crate::shared::domain::skip::Skip::settling(
+                std::path::Path::new("mine"),
+                "skipped".into(),
+            ));
         into.found
             .ocr_pending
             .push("file:///mine-pending.pdf".into());
@@ -3511,7 +3513,7 @@ mod tests {
 
         let mut other = Partial::default();
         other.found.docs.push(Document::new(
-            crate::model::SourceType::Pdf,
+            crate::shared::domain::model::SourceType::Pdf,
             "file:///theirs.pdf",
             "Theirs",
             "body",
@@ -3521,10 +3523,13 @@ mod tests {
             .unchanged
             .push("file:///theirs-unchanged".into());
         other.found.deferred.push("file:///theirs-deferred".into());
-        other.found.skipped.push(crate::skip::Skip::settling(
-            std::path::Path::new("theirs"),
-            "skipped".into(),
-        ));
+        other
+            .found
+            .skipped
+            .push(crate::shared::domain::skip::Skip::settling(
+                std::path::Path::new("theirs"),
+                "skipped".into(),
+            ));
         other
             .found
             .ocr_pending

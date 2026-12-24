@@ -16,7 +16,7 @@ use rhebok::dashboard::core::search::MemoryReach;
 use rhebok::dashboard::core::stats::{Stats, Tiers};
 use rhebok::dashboard::core::DashboardError;
 use rhebok::memory::{Memory, MemoryFacts, MemoryKind, Origin};
-use rhebok::store::query::GraphEdge;
+use rhebok::shared::infrastructure::store::query::GraphEdge;
 
 use super::GraphTab;
 use crate::backend::{self, FixtureBackend};

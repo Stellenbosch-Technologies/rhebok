@@ -10,8 +10,8 @@ use crate::contexts::memory::infrastructure::memory_repository::{
     Change, Decision, MemoryRepository,
 };
 use crate::embed::Embedder;
-use crate::model::Document;
 use crate::shared::domain::memory_facts::{MemoryFacts, MemoryKind};
+use crate::shared::domain::model::Document;
 use anyhow::Result;
 
 pub struct EditMemory {

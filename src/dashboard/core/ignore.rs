@@ -1,5 +1,7 @@
 use super::DashboardError;
 use crate::config::Config;
+use crate::shared::infrastructure::index_paths::IndexPaths;
+use crate::shared::infrastructure::store::IndexReader;
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct IgnorePreview {
@@ -10,7 +12,7 @@ pub struct IgnorePreview {
 }
 
 pub fn preview(cfg: &Config, pattern: &str) -> Result<IgnorePreview, DashboardError> {
-    let entry = match crate::ignore_list::Entry::parse(pattern) {
+    let entry = match crate::shared::domain::ignore_list::Entry::parse(pattern) {
         Ok(entry) => entry,
         Err(why) => {
             return Ok(IgnorePreview {
@@ -22,14 +24,14 @@ pub fn preview(cfg: &Config, pattern: &str) -> Result<IgnorePreview, DashboardEr
         }
     };
     let db = Config::db_path();
-    let skipped = if crate::shared::infrastructure::index_paths::no_index_yet(&db) {
+    let skipped = if IndexPaths::of(&db).has_no_index_yet() {
         Vec::new()
     } else {
-        crate::store::Store::open_existing(&db, cfg.embed.dimensions)?
+        IndexReader::open(&db, cfg.embed.dimensions)?
             .status_snapshot()
             .skipped
     };
-    let (shown, _) = crate::skip::split_ignored(skipped, &cfg.ignore);
+    let (shown, _) = crate::shared::domain::skip::split_ignored(skipped, &cfg.ignore);
     let matched: Vec<&str> = shown
         .iter()
         .filter(|s| entry.matches(std::path::Path::new(&s.path)))

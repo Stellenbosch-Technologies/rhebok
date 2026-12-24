@@ -1,7 +1,9 @@
-use super::memory_reader::{pack_dir, set_aside, store_dir};
-use crate::pack::Pack;
-use crate::shared::infrastructure::files::{copy_dir, publish_shadow, sync_files_in};
-use crate::store::Store;
+use super::memory_reader::{pack_dir, store_dir};
+use crate::shared::infrastructure::files::{
+    copy_dir, publish_shadow, set_aside, shadow_of, sync_files_in,
+};
+use crate::shared::infrastructure::pack::Pack;
+use crate::shared::infrastructure::store::{IndexReader, IndexWriter};
 use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -26,11 +28,11 @@ impl StoreDraft {
         Ok(draft)
     }
 
-    pub fn open(&self, dims: usize) -> Result<Store> {
-        Store::open(&self.store(), dims).context(UNREADABLE)
+    pub fn open(&self, dims: usize) -> Result<IndexWriter> {
+        IndexWriter::open(&self.store(), dims).context(UNREADABLE)
     }
 
-    pub fn build_pack(&self, store: &Store, dims: usize) -> Result<()> {
+    pub fn build_pack(&self, store: &IndexReader, dims: usize) -> Result<()> {
         build_pack(store, &self.pack(), dims)
     }
 
@@ -41,11 +43,11 @@ impl StoreDraft {
     }
 
     fn store(&self) -> PathBuf {
-        store_dir(&self.root).with_extension("new")
+        shadow_of(&store_dir(&self.root))
     }
 
     fn pack(&self) -> PathBuf {
-        pack_dir(&self.root).with_extension("new")
+        shadow_of(&pack_dir(&self.root))
     }
 
     fn clear(&self) {
@@ -61,9 +63,9 @@ impl Drop for StoreDraft {
 }
 
 pub fn republish_pack(root: &Path, dims: usize) -> Result<()> {
-    let shadow = pack_dir(root).with_extension("new");
+    let shadow = shadow_of(&pack_dir(root));
     let _ = std::fs::remove_dir_all(&shadow);
-    let store = Store::open_existing(&store_dir(root), dims).context(UNREADABLE)?;
+    let store = IndexReader::open(&store_dir(root), dims).context(UNREADABLE)?;
     build_pack(&store, &shadow, dims)?;
     publish_pack(root, &shadow)
 }
@@ -100,7 +102,7 @@ pub fn finish_an_interrupted_swap(root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn build_pack(store: &Store, dir: &Path, dims: usize) -> Result<()> {
+fn build_pack(store: &IndexReader, dir: &Path, dims: usize) -> Result<()> {
     let model_id = store.get_meta("embed_model")?.unwrap_or_default();
     let rows = store.all_rows_for_pack()?;
     if rows.is_empty() {

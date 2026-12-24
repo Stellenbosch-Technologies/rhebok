@@ -38,7 +38,7 @@ fn corpus(dir: &Path, n: usize) -> PathBuf {
 /// here: with every document embedded to the same point, a compaction bug
 /// that zeroed or otherwise corrupted every vector would be invisible to a
 /// search-based check — a uniformly wrong embedding still ranks candidates
-/// exactly like a uniformly identical one. `Store::insert_chunks`/
+/// exactly like a uniformly identical one. `IndexWriter::insert_chunks`/
 /// `fit_dimensions` normalize whatever comes back, so the raw values here
 /// only need to differ per input, not already be unit vectors.
 fn content_aware_fake_ollama() -> String {
@@ -419,7 +419,7 @@ fn a_successful_index_leaves_a_pack_beside_the_database() {
         );
     }
 
-    let m = rhebok::pack::manifest::Manifest::read(&db).unwrap();
+    let m = rhebok::shared::infrastructure::pack::manifest::Manifest::read(&db).unwrap();
     assert!(
         m.rows > 0,
         "a pack with no rows is a broken build, not an empty index"
@@ -432,8 +432,8 @@ fn both_publish_paths_carry_the_graph_so_expanding_tiers_skip_the_database() {
     let db = t.path().join("db");
     let cfg = corpus(t.path(), 8);
     let graph_opens = |db: &Path| {
-        let m = rhebok::pack::manifest::Manifest::read(db).unwrap();
-        rhebok::pack::Pack::open(db, &m.model_id, m.dims)
+        let m = rhebok::shared::infrastructure::pack::manifest::Manifest::read(db).unwrap();
+        rhebok::shared::infrastructure::pack::Pack::open(db, &m.model_id, m.dims)
             .unwrap()
             .has_graph()
     };
@@ -441,7 +441,7 @@ fn both_publish_paths_carry_the_graph_so_expanding_tiers_skip_the_database() {
     rhebok(&db, &cfg).arg("index").assert().success();
     assert!(graph_opens(&db), "`rhebok index` must publish pack.graph");
 
-    std::fs::remove_file(db.join(rhebok::pack::graph::GRAPH_FILE)).unwrap();
+    std::fs::remove_file(db.join(rhebok::shared::infrastructure::pack::graph::GRAPH_FILE)).unwrap();
     assert!(!graph_opens(&db));
     rhebok(&db, &cfg)
         .args(["index", "--compact"])
@@ -605,7 +605,7 @@ fn phase_one_publishes_a_keyword_searchable_index_with_no_vectors() {
         .assert()
         .success();
 
-    let m = rhebok::pack::manifest::Manifest::read(&db).unwrap();
+    let m = rhebok::shared::infrastructure::pack::manifest::Manifest::read(&db).unwrap();
     assert!(m.rows > 0, "rows must be published");
     assert_eq!(m.rows_with_vectors, 0, "phase 1 embeds nothing");
     assert!(db.join("pack.fts").exists(), "postings must be published");
@@ -644,7 +644,7 @@ fn the_embed_backlog_is_derived_from_the_store_not_from_memory() {
     assert_eq!(pending_count(&db, &cfg), 0, "the backfill must drain it");
 }
 
-/// The trailing `Store::open_existing` assertion below is NOT load-bearing
+/// The trailing `IndexReader::open` assertion below is NOT load-bearing
 /// for the property this task exists to guard: POSIX record locks
 /// (`fcntl(F_SETLK, ...)`, what lbug uses) are keyed on `(process, inode)`,
 /// so a process can never conflict with a lock it already holds — this
@@ -669,7 +669,8 @@ fn compaction_reads_the_live_store_in_one_pass_then_releases_it() {
         "the model id is part of the snapshot"
     );
 
-    let reader = rhebok::store::Store::open_existing(&live, cfg.embed.dimensions);
+    let reader =
+        rhebok::shared::infrastructure::store::IndexReader::open(&live, cfg.embed.dimensions);
     assert!(
         reader.is_ok(),
         "the live store must be free once the read phase has returned: {:?}",
@@ -770,7 +771,7 @@ fn an_index_with_nothing_to_do_rebuilds_a_pack_an_older_version_wrote() {
         ),
         (
             "format",
-            serde_json::json!(rhebok::pack::manifest::FORMAT - 1),
+            serde_json::json!(rhebok::shared::infrastructure::pack::manifest::FORMAT - 1),
         ),
     ] {
         let t = tempfile::tempdir().unwrap();
@@ -778,7 +779,7 @@ fn an_index_with_nothing_to_do_rebuilds_a_pack_an_older_version_wrote() {
         let cfg = corpus(t.path(), 4);
         rhebok(&db, &cfg).arg("index").assert().success();
 
-        let manifest = db.join(rhebok::pack::manifest::MANIFEST_FILE);
+        let manifest = db.join(rhebok::shared::infrastructure::pack::manifest::MANIFEST_FILE);
         let mut written: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
         written[field] = outdated;
@@ -799,9 +800,17 @@ fn an_index_with_nothing_to_do_rebuilds_a_pack_an_older_version_wrote() {
             "{field}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
-        let rebuilt = rhebok::pack::manifest::Manifest::read(&db).unwrap();
-        assert_eq!(rebuilt.analyzer, rhebok::pack::analyze::ANALYZER, "{field}");
-        assert_eq!(rebuilt.format, rhebok::pack::manifest::FORMAT, "{field}");
+        let rebuilt = rhebok::shared::infrastructure::pack::manifest::Manifest::read(&db).unwrap();
+        assert_eq!(
+            rebuilt.analyzer,
+            rhebok::shared::infrastructure::pack::analyze::ANALYZER,
+            "{field}"
+        );
+        assert_eq!(
+            rebuilt.format,
+            rhebok::shared::infrastructure::pack::manifest::FORMAT,
+            "{field}"
+        );
         let found = rhebok(&db, &cfg)
             .args(["search", "--quality", "1", "PgBouncer"])
             .assert()
@@ -840,7 +849,7 @@ fn an_index_run_rebuilds_a_memory_pack_an_older_version_wrote() {
         .success();
 
     let pack = t.path().join("memory").join("pack");
-    let manifest = pack.join(rhebok::pack::manifest::MANIFEST_FILE);
+    let manifest = pack.join(rhebok::shared::infrastructure::pack::manifest::MANIFEST_FILE);
     let mut written: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
     written["analyzer"] = serde_json::json!("porter+simple+default-stop/2");
@@ -858,9 +867,9 @@ fn an_index_run_rebuilds_a_memory_pack_an_older_version_wrote() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(
-        rhebok::pack::manifest::Manifest::read(&pack)
+        rhebok::shared::infrastructure::pack::manifest::Manifest::read(&pack)
             .unwrap()
             .analyzer,
-        rhebok::pack::analyze::ANALYZER
+        rhebok::shared::infrastructure::pack::analyze::ANALYZER
     );
 }

@@ -1,5 +1,5 @@
 use rhebok::chunk::Chunker;
-use rhebok::model::{Document, SourceType};
+use rhebok::shared::domain::model::{Document, SourceType};
 
 fn long_doc() -> Document {
     let body = format!(
@@ -27,7 +27,10 @@ fn chunks_are_ordered_and_uniquely_identified() {
     let chunks = Chunker::new(512, 256).chunk(&doc);
     for (i, c) in chunks.iter().enumerate() {
         assert_eq!(c.ord, i as i64);
-        assert_eq!(c.id, rhebok::model::Chunk::id(&doc.id, i as i64));
+        assert_eq!(
+            c.id,
+            rhebok::shared::domain::model::Chunk::id(&doc.id, i as i64)
+        );
     }
 }
 

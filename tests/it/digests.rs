@@ -1,8 +1,8 @@
 use rhebok::bench::golden_sha256;
 use rhebok::config::edit::etag_of;
 use rhebok::memory::{memory_id, MemoryKind};
-use rhebok::model::Document;
-use rhebok::sha256::hex_of_file;
+use rhebok::shared::domain::model::Document;
+use rhebok::shared::infrastructure::sha256::hex_of_file;
 
 const SHA256_OF_ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 

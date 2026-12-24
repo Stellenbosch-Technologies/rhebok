@@ -59,7 +59,7 @@ pub(in crate::dashboard) fn failure_message(e: anyhow::Error) -> Result<String, 
     if e.downcast_ref::<crate::embed::EmbedUnavailable>().is_some() {
         return Ok("embedding model unavailable".to_string());
     }
-    if let Some(refused) = e.downcast_ref::<crate::pack::PackRefused>() {
+    if let Some(refused) = e.downcast_ref::<crate::shared::infrastructure::pack::PackRefused>() {
         return Ok(refused.to_string());
     }
     Err(e)
@@ -134,10 +134,10 @@ mod tests {
     #[test]
     fn only_an_embedding_failure_gets_the_banner_a_store_failure_gets_a_503() {
         let dir = tempfile::tempdir().unwrap();
-        let store = crate::store::Store::open(dir.path(), 4).unwrap();
-        let store_err = store
-            .exec("MATCH (x:NoSuchLabel) RETURN x.nope", vec![])
-            .expect_err("querying a label that does not exist must fail");
+        std::fs::write(dir.path().join("graph.kz"), b"not a database").unwrap();
+        let store_err = crate::shared::infrastructure::store::IndexReader::open(dir.path(), 4)
+            .err()
+            .expect("a file that is not a database must not open");
 
         let out = refusal_or_outage(store_err);
         let err = out.expect_err("a store failure must propagate to the 503 path");
@@ -154,7 +154,7 @@ mod tests {
             .expect("an embedding outage is a 200 with a payload, not an HTTP error");
         assert_eq!(out.error.as_deref(), Some("embedding model unavailable"));
 
-        let refused = crate::pack::PackRefused(anyhow::anyhow!(
+        let refused = crate::shared::infrastructure::pack::PackRefused(anyhow::anyhow!(
             "this index predates the retrieval pack and can no longer be searched \
              directly — run `rhebok index --compact` to rebuild the pack from the rows \
              you already have (no re-embedding), or `rhebok index --reindex` to rebuild \

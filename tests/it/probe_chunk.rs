@@ -1,5 +1,5 @@
 use rhebok::chunk::Chunker;
-use rhebok::model::{Document, SourceType};
+use rhebok::shared::domain::model::{Document, SourceType};
 
 #[ignore = "manual timing probe"]
 #[test]

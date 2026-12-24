@@ -1,4 +1,4 @@
-use crate::store::Hit;
+use crate::shared::domain::hit::Hit;
 use std::collections::HashMap;
 
 /// Reciprocal Rank Fusion. Rank-based, so it merges lists whose scores are on
@@ -146,7 +146,7 @@ fn similarity(a: &Hit, b: &Hit) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::Hit;
+    use crate::shared::domain::hit::Hit;
 
     fn hit(id: &str, doc: &str, text: &str) -> Hit {
         Hit {

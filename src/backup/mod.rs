@@ -4,6 +4,8 @@ pub mod remote;
 pub mod snapshot;
 
 use crate::config::{Config, EmbedConfig};
+use crate::shared::infrastructure::index_paths::IndexPaths;
+use crate::shared::infrastructure::store::IndexReader;
 use anyhow::{anyhow, bail, Context, Result};
 use crypto::Key;
 use manifest::{
@@ -18,7 +20,7 @@ pub struct BackupLock(std::path::PathBuf);
 
 impl BackupLock {
     pub fn acquire(db: &Path) -> Option<BackupLock> {
-        let path = db.with_extension("backup.lock");
+        let path = IndexPaths::of(db).backup_lock();
         if let Ok(existing) = std::fs::read_to_string(&path) {
             if let Ok(pid) = existing.trim().parse::<u32>() {
                 if crate::index::pid_is_alive(pid) {
@@ -34,7 +36,7 @@ impl BackupLock {
     }
 
     pub fn is_held(db: &Path) -> bool {
-        std::fs::read_to_string(db.with_extension("backup.lock"))
+        std::fs::read_to_string(IndexPaths::of(db).backup_lock())
             .ok()
             .and_then(|s| s.trim().parse::<u32>().ok())
             .is_some_and(crate::index::pid_is_alive)
@@ -70,7 +72,7 @@ pub fn back_up(cfg: &Config, remote: &dyn Remote, key: Option<&Key>) -> Result<B
         .collect();
 
     let key_id = key.map(|k| k.id());
-    let staging = Config::db_path().with_extension("backup.staging");
+    let staging = IndexPaths::of(Config::db_path()).backup_staging();
     let _ = std::fs::remove_dir_all(&staging);
 
     let result = (|| -> Result<BackupStats> {
@@ -200,7 +202,7 @@ fn upload_archive(
 }
 
 fn index_counts(cfg: &Config) -> (usize, usize) {
-    match crate::store::Store::open_existing(&Config::db_path(), cfg.embed.dimensions) {
+    match IndexReader::open(&Config::db_path(), cfg.embed.dimensions) {
         Ok(s) => (
             s.count_documents().unwrap_or(0) as usize,
             s.count_chunks().unwrap_or(0) as usize,
@@ -495,7 +497,7 @@ fn fetch_memory(
     root: &Path,
 ) -> Result<FetchedMemory> {
     let fetched = FetchedMemory {
-        work: root.with_extension("restore.staging"),
+        work: IndexPaths::of(root).restore_staging(),
     };
     let _ = std::fs::remove_dir_all(&fetched.work);
     std::fs::create_dir_all(&fetched.work)
@@ -561,7 +563,7 @@ fn restore_index(
     ix: &IndexEntry,
 ) -> Result<()> {
     let db = Config::db_path();
-    let work = db.with_extension("restore.staging");
+    let work = IndexPaths::of(&db).restore_staging();
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work).context("could not create a restore staging directory")?;
 
@@ -592,7 +594,7 @@ fn restore_index(
             anyhow!("`rhebok index` is running; wait for it to finish before restoring the index")
         })?;
         crate::shared::infrastructure::files::publish_shadow(&db, &unpacked)?;
-        let _ = std::fs::remove_file(crate::shared::infrastructure::index_paths::stamp_path(&db));
+        let _ = std::fs::remove_file(IndexPaths::of(&db).stamps());
         Ok(())
     })();
 
@@ -601,7 +603,7 @@ fn restore_index(
 }
 
 fn sha256_of_file(path: &Path) -> Result<String> {
-    Ok(crate::sha256::hex_of_file(path)?)
+    Ok(crate::shared::infrastructure::sha256::hex_of_file(path)?)
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -868,7 +870,7 @@ pub fn run_targets(
 }
 
 pub fn stamp_path(db: &Path) -> std::path::PathBuf {
-    db.with_extension("backup.stamp")
+    IndexPaths::of(db).backup_stamp()
 }
 
 pub fn write_stamp(db: &Path) -> Result<()> {

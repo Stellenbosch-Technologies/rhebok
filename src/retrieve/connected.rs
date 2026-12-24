@@ -1,5 +1,5 @@
 use super::{hit_from_record, rare::RareTerms, Retriever, StageReport};
-use crate::store::Hit;
+use crate::shared::domain::hit::Hit;
 use anyhow::Result;
 
 const MAX_CONNECTED: usize = 3;

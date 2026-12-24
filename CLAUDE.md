@@ -4,7 +4,7 @@ Local RAG plugin for Claude Code. Rust. One binary, no daemon. Embeds through
 local Ollama by default, or any OpenAI-compatible `/v1/embeddings` endpoint.
 LadybugDB (`lbug`) is the embedded store: it holds the documents, the chunks
 with their embeddings, and the property graph. The retrieval pack published
-beside it (`src/pack/`) serves vector search (usearch), BM25 and graph
+beside it (`src/shared/infrastructure/pack/`) serves vector search (usearch), BM25 and graph
 expansion (`pack.graph`), so no search tier opens the database.
 
 ## Commands
@@ -63,7 +63,7 @@ the 0.19 files this build would load were gone by 2026-12-23, and every first
 `rhebok index` on a new machine then wrote an index no reader could open.
 Nothing here queries a vector index in lbug (the pack does that), so only a
 database that still carries the legacy `chunk_vec` index loads the extension,
-in `Store::open`, to drop it. Without the extension that open fails with
+in `IndexWriter::open`, to drop it. Without the extension that open fails with
 `LegacyVectorIndex` and writes nothing; `rhebok index --compact` and `rhebok
 memory rebuild` read the old store and write a new one, so both repair it.
 Readers load nothing. `tests/it/cli.rs` runs the binary under a home where no
@@ -131,7 +131,10 @@ is the context. What kind of code is it? That is the folder inside it:
 | An MCP tool | the command or query in its context, the tool in `interfaces/mcp/` or `mcp/` |
 | A CLI command or an HTTP route | the command or query in its context, the parsing and printing in `interfaces/` |
 | An embedding backend | `embedding/infrastructure/`, one arm in `embed::for_config` |
-| A doctor check | a query in `diagnostics/`, reading through a reader and never `Store` |
+| A doctor check | a query in `diagnostics/`, reading through a reader and never `IndexWriter` |
+| A file beside the index | a method on `IndexPaths` in `shared/infrastructure/index_paths.rs`, which owns the `db.*` names; only a staged or set-aside copy is named beside the code that writes it |
+| A database read | a method on `IndexReader` in `shared/infrastructure/store/query.rs` |
+| A database write | a method on `IndexWriter` in `shared/infrastructure/store/index_writer.rs` |
 | A fact stored with a memory | `MemoryFacts` in `shared/domain/memory_facts.rs`, because the pack stores it |
 
 A context's `mod.rs` is its public API: its folders are private, and the rest
@@ -182,7 +185,7 @@ makes a smaller, faster binary, and nothing a developer runs builds it.
 Stripping and LTO can drop the symbols lbug's dlopen'd `vector` extension
 resolves against the executable, and nothing checks for that: the extension
 can no longer be downloaded in CI, and only a database with the legacy
-`chunk_vec` index loads it. If the symbols go missing, `Store::open` refuses
+`chunk_vec` index loads it. If the symbols go missing, `IndexWriter::open` refuses
 such a database and names the repair.
 
 **Release archives hold exactly three files, and `rhebok update` accepts
@@ -342,16 +345,16 @@ hook is not starved by an index on a 4-core machine. The cost: under CPU
 contention the indexer is descheduled more, and it holds lbug's file lock —
 which blocks every store reader — for longer.
 
-**Every auto-committed statement is a full disk flush.** `Store::exec` runs
+**Every auto-committed statement is a full disk flush.** `IndexReader::exec` runs
 each statement as its own transaction, and each lbug commit ends in
 `WAL::waitForDurabilityNoLock` → `fcntl(F_FULLFSYNC)` on macOS. The indexer
 writes at least three statements per chunk, so on the maintainer's corpus a
 fresh `--no-embed` index of 1,632 documents and 74,143 chunks spent 72% of
 its 1,267 s in that call, measured with macOS `sample`. The writer loop in `index_documents_with`
 now runs each document's `upsert_document` and `replace_chunks` inside
-`Store::in_transaction`, and the same index took 196 s, with recall identical
+`IndexWriter::in_transaction`, and the same index took 196 s, with recall identical
 at every tier. Dropping the wrapper changes no result, only time, so
-`Store` counts the write statements that commit on their own
+`IndexReader` counts the write statements that commit on their own
 (`autocommitted_writes`, writes only: `PreparedStatement::is_read_only`
 excludes reads, which never flush), and
 `the_write_loop_commits_no_write_outside_a_transaction`
@@ -363,7 +366,7 @@ The other per-row write paths are wrapped the same way, and each has a test
 that asserts it adds no autocommitted write: `--compact` copies in
 transactions of `COPY_BATCH` rows (`copy_snapshot`, measured 1,279 s → 233 s
 over 74,143 chunks with vectors), `--backfill` sets each batch's embeddings
-in one (`Store::set_chunk_embeddings`), `resolve_links` writes its edges in
+in one (`IndexWriter::set_chunk_embeddings`), `resolve_links` writes its edges in
 one, `delete_document` deletes a document and its chunks in one, and
 `MemoryRepository::write` applies every change of a memory save, edit or
 delete in one. `in_transaction` joins a transaction that is already open
@@ -373,14 +376,14 @@ runs the indexer. A new per-row write path that does not use the wrapper costs a
 full flush per statement and nothing will fail; check `autocommitted_writes`
 in its test.
 
-**`Store::exec` caches prepared statements, except the ones lbug binds at
+**`IndexReader::exec` caches prepared statements, except the ones lbug binds at
 prepare time.** Re-preparing the same Cypher for every chunk was the largest
 remaining cost after the flush. On a frozen copy of the maintainer's corpus (1,757
 documents, 85,376 chunks), a fresh `--no-embed` index ran 102 s and 102 s with
 the cache against 194 s without it, run in the order cache, none, cache, and
 peak RSS fell from 2.40 GB to 1.14-1.26 GB. The cache is keyed by the statement text,
-held in a `Mutex` because the MCP server moves a `Store` across threads, and
-cleared in `Store::drop` before the connection is dropped. lbug's
+held in a `Mutex` because the MCP server moves an `IndexReader` across threads, and
+cleared in `IndexReader::drop` before the connection is dropped. lbug's
 `PreparedStatement` is not `Send`; `CachedStatement` asserts it is, which
 holds only because a cached statement is only ever executed through the
 connection that prepared it, under that mutex. `is_cacheable` refuses `CALL`
@@ -393,7 +396,7 @@ housekeeping. Older binaries built `chunk_vec`, an HNSW index on
 `embedding` beside that index (`rhebok index --no-embed`, then `--backfill`)
 makes lbug's HNSW insert read a missing vector and the process dies with
 SIGSEGV inside a write transaction, which can leave an empty database.
-`Store::open` (the write path, never `open_existing`) therefore checks
+`IndexWriter::open` (the write path, never `IndexReader::open`) therefore checks
 `SHOW_INDEXES` and drops `chunk_vec` on every open, and it must keep doing so
 although nothing in this tree creates the index any more: the hazard lives
 in databases already on disk. Check for the index through the catalog, never
@@ -426,17 +429,17 @@ reaches the chunk by primary key.** lbug 0.19.1 plans `c.id IN $ids`, a second
 `MATCH` over `HAS_CHUNK`, and a variable-length walk from `$seeds` alike: a
 `SCAN_NODE_TABLE` of all of `Chunk` with every projected column, hash-joined
 against the seed side. Only `c.id = $id` becomes a `PRIMARY_KEY_SCAN`.
-`Store::expand` used to project `HIT_RETURN` straight from its two walks, so
+`IndexReader::expand` used to project `HIT_RETURN` straight from its two walks, so
 every tier-2-4 search built a hash table of the whole corpus's text to return
 at most twelve rows: a tier-3 search peaked at 310 MB on a 30k-chunk sandbox
 and 735 MB on a 100k-chunk one, and the native app measured 1.4-1.5 GB on the
 live index. The walks now return only `c.id`, `c.doc_id` and `c.ord`, and
-`Store::hydrate` fetches the chosen ids by primary key: 152 and 231 MB on the
+`IndexReader::hydrate` fetches the chosen ids by primary key: 152 and 231 MB on the
 same two sandboxes, with byte-identical results over 1,780 expanded hits.
 
 The walks themselves read the whole `Chunk` table too, because they started
 from `s.id IN $seeds`. They now anchor each seed with `s.id = $idN` and put one
-branch per seed into a single `UNION ALL` statement, and `Store::hydrate` does
+branch per seed into a single `UNION ALL` statement, and `IndexReader::hydrate` does
 the same for its ids. `UNWIND $seeds AS sid MATCH (s:Chunk {id: sid})` does
 NOT use the key: on the live 20,689-chunk index it made the adjacent walk take
 2.4 s and touch 119,830 rows, against about 30 ms before. The link walk is
@@ -444,7 +447,7 @@ written as fixed-length `-[r1:LINKS_TO]->` chains, one per hop count, not
 `LINKS_TO*1..n`: per seed, lbug's recursive operator cost about 28 ms at one
 hop and 99 ms at two, against 8 and 18 ms for the chains, on a loaded machine.
 The selection rules (order, seed exclusion, per-list limit, interleaving) live
-in `src/expansion.rs`. Old and new `expand` returned identical hits for 912
+in `src/shared/domain/expansion.rs`. Old and new `expand` returned identical hits for 912
 seed sets on the live index, at hop and limit settings (1, 5), (1, 8) and
 (2, 12). `EXPLAIN <query>` through `Connection::prepare` shows the plan.
 `graph_expansion_does_not_read_the_text_of_chunks_it_does_not_return` pins
@@ -459,17 +462,17 @@ across searches is worse, not better: footprint rose from 150 to 211 MB over
 
 **Graph expansion reads `pack.graph`, and the store is its fallback, not its
 reference.** Both publish paths (`rhebok index` and `--compact`) write
-`pack.graph` from `Store::graph_for_pack` into the shadow directory, so it
+`pack.graph` from `IndexReader::graph_for_pack` into the shadow directory, so it
 publishes in the same rename as the records. It is keyed by row like
 `pack.links` and `pack.used`; `graph::Reader::open` refuses a file over a
 different row count, and `Pack::open` then ignores it with a warning. It is
-optional: a pack without it sends tiers 2-4 back to `Store::expand`, which is
+optional: a pack without it sends tiers 2-4 back to `IndexReader::expand`, which is
 why `needs_store` asks `Pack::has_graph`. Both sides order neighbours by the
 position of the seed that reached them, then document id, then `ord`, and a
 neighbour of several seeds keeps its best position, so the strongest match's
 neighbours take the limited slots first. Documents are numbered in ascending id
 order, so the pack's document number sorts as the store's document id does, and
-both apply `src/expansion.rs`.
+both apply `src/shared/domain/expansion.rs`.
 `the_pack_expands_to_exactly_what_the_store_expands_to` pins the two against
 each other over every seed in its fixture, at five hop and limit settings.
 Change the walk on one side and not the other and that test fails. On a clone
@@ -701,7 +704,7 @@ no rank.
 An entity is linkable when it is in at least 2 eligible documents AND in at
 most `LINK_MAX_PERCENT` (5) percent of them, tested in integers
 (`m.docs.len() * 100 <= LINK_MAX_PERCENT * eligible_total`,
-`src/pack/graph.rs`). Two documents at 5% is 40 eligible documents, so an index
+`src/shared/infrastructure/pack/graph.rs`). Two documents at 5% is 40 eligible documents, so an index
 with fewer links nothing; `LINK_MIN_ELIGIBLE` is that number and `rhebok status`
 says so. Only linkable entities enter the pack, so `graph::Reader::entity_count`
 is the linkable count and `pack.entities` holds nothing else.
@@ -1039,7 +1042,7 @@ until it settles rather than read once.
 takes them again to write. On the CPU a 64-chunk batch takes about 13 s, and
 holding the store that long blocked status, the dashboard and every tier 2-4
 search for the whole of a first local index. Before it writes, it re-reads
-each chunk with `Store::still_pending` and keeps a vector only if the chunk
+each chunk with `IndexReader::still_pending` and keeps a vector only if the chunk
 still has no vector and the same text, so an index run that changed a note
 during the embed never gets a vector for the old text.
 

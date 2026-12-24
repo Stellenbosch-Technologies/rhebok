@@ -26,7 +26,7 @@ pub const ANALYZER: &str = "porter+simple+default-stop/3";
 /// NOTE the digits are absent here, and that is the whole point of `/2`.
 /// They used to lead this string, bug-compatibly with lbug's `simple` FTS
 /// tokenizer so the pack's postings would match the store's. There is no FTS
-/// index any more and `Store::fts_search` errors — `pack.fts` is the only
+/// index any more and `IndexReader::fts_search` errors — `pack.fts` is the only
 /// keyword index in the product — so the compatibility target is gone and only
 /// the bug remained: `ADR-0004` and `ADR-0001` both indexed as `adr`, and every
 /// CVE, version, port, date and `efs=200` collapsed to its letters. Keyword

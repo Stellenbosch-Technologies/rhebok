@@ -3,6 +3,7 @@ use super::{decode_vectors, retrying_transient, Embedder, EndpointAnswered};
 use crate::config::EmbedConfig;
 use crate::contexts::embedding::spawn_detached;
 use crate::shared::infrastructure::env_file::RemoteEmbed;
+use crate::shared::infrastructure::index_paths::REMOTE_LOAD_MARKER;
 use anyhow::{Context, Result};
 use std::time::Duration;
 
@@ -174,5 +175,10 @@ impl Embedder for OpenAiEmbedder {
 pub(crate) const REMOTE_LOAD_WINDOW: Duration = Duration::from_secs(120);
 
 pub(crate) fn spawn_remote_load(log: &std::path::Path) -> std::io::Result<Option<u32>> {
-    spawn_detached(log, "rload", &["hook", "load"], REMOTE_LOAD_WINDOW)
+    spawn_detached(
+        log,
+        REMOTE_LOAD_MARKER,
+        &["hook", "load"],
+        REMOTE_LOAD_WINDOW,
+    )
 }

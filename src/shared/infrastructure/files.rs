@@ -22,15 +22,23 @@ pub fn copy_dir(src: &std::path::Path, dst: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
+pub fn shadow_of(live: &Path) -> PathBuf {
+    live.with_extension("new")
+}
+
+pub fn set_aside(live: &Path) -> PathBuf {
+    live.with_extension("old")
+}
+
 /// Swaps `shadow` into `live` with a double rename, and its ENOTEMPTY retry.
 ///
 /// Factored out of `reindex_swap_with` so `compact_swap` publishes its own
 /// shadow through the identical dance rather than a second copy of it that
-/// could drift. The caller must have already dropped whatever `Store` built
+/// could drift. The caller must have already dropped whatever `IndexWriter` built
 /// the shadow — renaming a directory whose database lock is still held
 /// leaves the swapped-in copy unopenable.
 pub(crate) fn publish_shadow(live: &std::path::Path, shadow: &std::path::Path) -> Result<()> {
-    let old = live.with_extension("old");
+    let old = set_aside(live);
     let _ = std::fs::remove_dir_all(&old);
     if live.exists() {
         std::fs::rename(live, &old)?;
@@ -39,7 +47,7 @@ pub(crate) fn publish_shadow(live: &std::path::Path, shadow: &std::path::Path) -
     // database in that window used to CREATE an empty one there, and this
     // rename would then fail with ENOTEMPTY — aborting the swap and leaving
     // that empty database as the live index, with the real one stranded in
-    // `.old`. Readers now open non-creating (`Store::open_existing`); this
+    // `.old`. Readers now open non-creating (`IndexReader::open`); this
     // retry covers whatever still loses the race. `old` is not removed until
     // the swap has actually succeeded, so a hard failure is recoverable.
     if let Err(first) = std::fs::rename(shadow, live) {

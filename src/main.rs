@@ -16,7 +16,8 @@ use rhebok::index::{discover, reindex_swap_with, Indexer, RebuildMode};
 use rhebok::retrieve::Retriever;
 use rhebok::setup::agents::AgentId;
 use rhebok::setup::lmstudio_plugin::PluginCmd;
-use rhebok::store::{query::Hit, Store};
+use rhebok::shared::domain::hit::Hit;
+use rhebok::shared::infrastructure::store::{IndexReader, IndexWriter};
 
 #[derive(Parser)]
 #[command(name = "rhebok", version, about = "Local RAG over your knowledge base")]
@@ -734,7 +735,7 @@ fn run_disconnect(ids: Vec<AgentId>) -> Result<()> {
 }
 
 pub fn build_indexer(cfg: &Config, embedder: Box<dyn rhebok::embed::Embedder>) -> Result<Indexer> {
-    let store = Store::open(&Config::db_path(), cfg.embed.dimensions)?;
+    let store = IndexWriter::open(&Config::db_path(), cfg.embed.dimensions)?;
     Ok(Indexer::new(store, embedder, cfg.clone()).writing_the_live_store(Config::db_path()))
 }
 
@@ -757,7 +758,11 @@ pub fn build_retriever(cfg: &Config, profile: &Profile) -> Result<Retriever> {
     // store, an invalid one refuses. Without this, `rhebok search` — the tool
     // reached for to debug "why didn't the hook inject X" — queried a
     // different backend than the hook it is meant to be debugging.
-    let pack = rhebok::pack::open_pack_beside(&db, &model_id, cfg.embed.dimensions)?;
+    let pack = rhebok::shared::infrastructure::pack::open_pack_beside(
+        &db,
+        &model_id,
+        cfg.embed.dimensions,
+    )?;
     // RE-ENABLED, reversing the MEASURED HOLD this comment used to describe.
     //
     // On the 100-case golden set, same corpus, quiet machine, bench repeatable
@@ -802,7 +807,7 @@ pub fn build_retriever(cfg: &Config, profile: &Profile) -> Result<Retriever> {
             // that failed validation above would already have returned `Err`)
             // — vector/bm25/measure still need somewhere to read from.
             None => {
-                let store = Store::open_existing(&db, cfg.embed.dimensions)?;
+                let store = IndexReader::open(&db, cfg.embed.dimensions)?;
                 Retriever::new(store, embedder, cfg.embed.ollama_url.clone())
             }
         }
@@ -811,7 +816,7 @@ pub fn build_retriever(cfg: &Config, profile: &Profile) -> Result<Retriever> {
         // weighting with no pack to read the counts from: the store opens
         // regardless. The pack is still attached
         // when present — vector/bm25/measure read it either way.
-        let store = Store::open_existing(&db, cfg.embed.dimensions)?;
+        let store = IndexReader::open(&db, cfg.embed.dimensions)?;
         Retriever::new(store, embedder, cfg.embed.ollama_url.clone()).with_pack(pack)
     };
 
@@ -863,7 +868,7 @@ fn render_hit(h: &Hit, styled: bool) -> String {
 }
 
 fn main() -> Result<()> {
-    rhebok::own_binary::remember();
+    rhebok::shared::infrastructure::own_binary::remember();
     let cli = Cli::parse();
     let cfg = Config::load();
 
@@ -920,7 +925,7 @@ fn main() -> Result<()> {
             //
             // `search_with_report` rather than `search`, for the same reason:
             // a store-only index (no pack) at a profile that asks for BM25
-            // hits `Store::fts_search`, which always errors now that lbug's
+            // hits `IndexReader::fts_search`, which always errors now that lbug's
             // FTS index is gone — the pipeline degrades to vector-only rather
             // than failing, and this is the same command whose whole purpose
             // is answering "why didn't the hook inject X". Silently returning
@@ -1919,7 +1924,7 @@ fn vectors_pending(cfg: &Config) -> Result<u64> {
     if !db.exists() {
         return Ok(0);
     }
-    let store = Store::open_existing(&db, cfg.embed.dimensions)?;
+    let store = IndexReader::open(&db, cfg.embed.dimensions)?;
     Ok(store.count_chunks_without_vectors()?.max(0) as u64)
 }
 
@@ -2574,7 +2579,7 @@ mod tests {
             relevance: 0.812,
             source_type: "markdown".into(),
             inbound: 0,
-            lifecycle: rhebok::pack::status::Lifecycle::Current,
+            lifecycle: rhebok::shared::domain::lifecycle::Lifecycle::Current,
             last_used: None,
             memory: None,
             mount: None,

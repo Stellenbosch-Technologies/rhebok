@@ -3,6 +3,8 @@ use crate::shared::domain::project_rules::MemoryScope;
 use crate::shared::domain::project_rules::ProjectConfig;
 use crate::shared::domain::project_rules::SliceConfig;
 use crate::shared::domain::project_rules::SLICE_FILE;
+use crate::shared::infrastructure::pack;
+use crate::shared::infrastructure::store::IndexReader;
 use anyhow::{bail, Context as _, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -177,8 +179,8 @@ pub fn all_projects_with(
     all
 }
 
-pub fn scope_definitions(cfg: &crate::config::Config) -> Vec<crate::pack::scope::Definition> {
-    crate::pack::scope::definitions(&all_projects(cfg))
+pub fn scope_definitions(cfg: &crate::config::Config) -> Vec<pack::scope::Definition> {
+    pack::scope::definitions(&all_projects(cfg))
 }
 
 pub fn trust_store_path() -> PathBuf {
@@ -341,10 +343,10 @@ pub fn uri_for(target: &str) -> String {
 }
 
 pub fn explain(cfg: &crate::config::Config, target: &str) -> Result<String> {
-    use crate::pack::scope::{verdict, Facts, Verdict};
+    use crate::shared::infrastructure::pack::scope::{verdict, Facts, Verdict};
     let uri = uri_for(target);
     let db = crate::config::Config::db_path();
-    let store = crate::store::Store::open_existing(&db, cfg.embed.dimensions)?;
+    let store = IndexReader::open(&db, cfg.embed.dimensions)?;
     let doc = store
         .all_document_rows()?
         .into_iter()
@@ -378,7 +380,7 @@ pub fn explain(cfg: &crate::config::Config, target: &str) -> Result<String> {
         };
         out.push_str(&format!("  {line}\n"));
     }
-    if !crate::pack::scope::current(&db, &defs) {
+    if !pack::scope::current(&db, &defs) {
         out.push_str(
             "  the index's scopes are older than these rules; run `rhebok project rescope`\n",
         );
@@ -452,17 +454,17 @@ pub fn plan_export(
     cfg: &crate::config::Config,
     name: &str,
     include_transcripts: bool,
-) -> Result<(crate::pack::Pack, ExportPlan)> {
+) -> Result<(pack::Pack, ExportPlan)> {
     let db = crate::config::Config::db_path();
-    let manifest = crate::pack::manifest::Manifest::read(&db)?;
-    let pack = crate::pack::Pack::open(&db, &manifest.model_id, manifest.dims)?;
+    let manifest = pack::manifest::Manifest::read(&db)?;
+    let pack = pack::Pack::open(&db, &manifest.model_id, manifest.dims)?;
     let defs = scope_definitions(cfg);
     let def = defs
         .iter()
         .find(|d| d.name == name)
         .ok_or_else(|| anyhow::anyhow!("`{name}` is not a project or `<project>:<slice>`"))?;
-    let set = crate::pack::scope::row_set(
-        crate::pack::scope::Reader::open(&db)?.as_ref(),
+    let set = pack::scope::row_set(
+        pack::scope::Reader::open(&db)?.as_ref(),
         pack.rows(),
         &[(def.name.clone(), def.hash.clone())],
     )?;
@@ -501,7 +503,7 @@ pub fn export(
         );
     }
     std::fs::create_dir_all(out)?;
-    let manifest = crate::pack::manifest::Manifest::read(&crate::config::Config::db_path())?;
+    let manifest = pack::manifest::Manifest::read(&crate::config::Config::db_path())?;
     let mut rows = Vec::with_capacity(plan.rows.len());
     let mut lifecycles = std::collections::HashMap::new();
     for &row in &plan.rows {
@@ -512,7 +514,7 @@ pub fn export(
         let vector = pack.vector(row)?.unwrap_or_default();
         rows.push((record, vector));
     }
-    crate::pack::Pack::build(
+    pack::Pack::build(
         out,
         &manifest.model_id,
         manifest.dims,
@@ -537,10 +539,10 @@ pub fn read_slice(dir: &Path) -> Result<SliceManifest> {
     serde_json::from_str(&text).with_context(|| format!("read {}", dir.join(SLICE_FILE).display()))
 }
 
-pub fn open_mount(cfg: &crate::config::Config, dir: &Path) -> Result<crate::pack::Pack> {
+pub fn open_mount(cfg: &crate::config::Config, dir: &Path) -> Result<pack::Pack> {
     read_slice(dir)?;
     let model_id = crate::embed::for_config(&cfg.embed)?.model_id();
-    crate::pack::Pack::open(dir, &model_id, cfg.embed.dimensions).with_context(|| {
+    pack::Pack::open(dir, &model_id, cfg.embed.dimensions).with_context(|| {
         format!(
             "{} cannot be searched here: it must be exported by a rhebok using the same \
              embedding model ({model_id}), analyzer and pack format",

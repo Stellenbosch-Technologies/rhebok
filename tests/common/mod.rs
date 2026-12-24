@@ -10,9 +10,9 @@
 use rhebok::config::Config;
 use rhebok::embed::Embedder;
 use rhebok::index::Indexer;
-use rhebok::model::{Document, SourceType};
 use rhebok::retrieve::Retriever;
-use rhebok::store::Store;
+use rhebok::shared::domain::model::{Document, SourceType};
+use rhebok::shared::infrastructure::store::IndexWriter;
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -436,7 +436,7 @@ pub fn hash_vec(s: &str) -> Vec<f32> {
 
 pub fn setup() -> (tempfile::TempDir, Indexer, Arc<AtomicUsize>) {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(dir.path(), 4).unwrap();
+    let store = IndexWriter::open(dir.path(), 4).unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
     let idx = Indexer::new(
         store,
@@ -460,7 +460,7 @@ pub fn setup_with_sources(
     sources: Vec<std::path::PathBuf>,
 ) -> (tempfile::TempDir, Indexer, Arc<AtomicUsize>) {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(dir.path(), 4).unwrap();
+    let store = IndexWriter::open(dir.path(), 4).unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
     let cfg = Config {
         sources,
@@ -488,19 +488,19 @@ pub fn rooted(dir: &tempfile::TempDir, name: &str) -> (std::path::PathBuf, Strin
 
 /// The two-document corpus from Task 15 (`retrieve_primitives.rs`'s `seeded()`),
 /// indexed into a fresh store and handed back as a `Retriever`. `Indexer` owns
-/// its `Store` outright (no way to hand it back), so indexing happens through a
-/// throwaway `Indexer` against the on-disk store, then a second `Store::open`
+/// its `IndexWriter` outright (no way to hand it back), so indexing happens through a
+/// throwaway `Indexer` against the on-disk store, then a second `IndexWriter::open`
 /// on the same directory hands a fresh handle to the `Retriever` once the first
 /// connection has been dropped.
 ///
 /// Carries a pack built from the same rows, attached with `with_pack`. BM25
-/// moved to the pack in schema version 3 — `Store::fts_search` always errors
+/// moved to the pack in schema version 3 — `IndexReader::fts_search` always errors
 /// now (see its doc comment) — so a store-only retriever could never run the
 /// `bm25` stage this fixture's callers gate on. A real index always publishes
 /// a pack alongside the store (`reindex_swap` builds one every run), so
 /// attaching one here matches production; the store-fallback (no-pack) path
 /// this loses is exercised deliberately elsewhere by fixtures built without
-/// one, e.g. `Store::fts_search`'s own tests in `retrieve_primitives.rs`.
+/// one, e.g. `IndexReader::fts_search`'s own tests in `retrieve_primitives.rs`.
 pub fn retriever_with_corpus() -> (tempfile::TempDir, Retriever) {
     retriever_with_corpus_querying_with(Box::new(FakeEmbedder::default()))
 }
@@ -538,7 +538,7 @@ fn retriever_with_corpus_querying_with(
 ) -> (tempfile::TempDir, Retriever) {
     let dir = tempfile::tempdir().unwrap();
     {
-        let store = Store::open(dir.path(), 4).unwrap();
+        let store = IndexWriter::open(dir.path(), 4).unwrap();
         let idx = Indexer::new(
             store,
             Box::new(FakeEmbedder {
@@ -563,11 +563,11 @@ fn retriever_with_corpus_querying_with(
         ];
         idx.index_documents(&docs).unwrap();
     }
-    let store = Store::open(dir.path(), 4).unwrap();
+    let store = IndexWriter::open(dir.path(), 4).unwrap();
     let rows = store.all_rows_for_pack().unwrap();
     let pack_dir = dir.path().join("pack");
     std::fs::create_dir_all(&pack_dir).unwrap();
-    rhebok::pack::Pack::build(
+    rhebok::shared::infrastructure::pack::Pack::build(
         &pack_dir,
         "fake@4",
         4,
@@ -576,7 +576,7 @@ fn retriever_with_corpus_querying_with(
         &Default::default(),
     )
     .unwrap();
-    let pack = rhebok::pack::Pack::open(&pack_dir, "fake@4", 4).unwrap();
+    let pack = rhebok::shared::infrastructure::pack::Pack::open(&pack_dir, "fake@4", 4).unwrap();
     let retriever =
         Retriever::new(store, embedder, "http://localhost:11434".into()).with_pack(Some(pack));
     (dir, retriever)
@@ -586,10 +586,10 @@ fn retriever_with_corpus_querying_with(
 /// "nothing indexed yet" path every retrieval primitive degrades to.
 pub fn empty_retriever() -> (tempfile::TempDir, Retriever) {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(dir.path(), 4).unwrap();
+    let store = IndexWriter::open(dir.path(), 4).unwrap();
     let pack_dir = dir.path().join("pack");
     std::fs::create_dir_all(&pack_dir).unwrap();
-    rhebok::pack::Pack::build(
+    rhebok::shared::infrastructure::pack::Pack::build(
         &pack_dir,
         "fake@4",
         4,
@@ -598,7 +598,7 @@ pub fn empty_retriever() -> (tempfile::TempDir, Retriever) {
         &Default::default(),
     )
     .unwrap();
-    let pack = rhebok::pack::Pack::open(&pack_dir, "fake@4", 4).unwrap();
+    let pack = rhebok::shared::infrastructure::pack::Pack::open(&pack_dir, "fake@4", 4).unwrap();
     let embedder = Box::new(FakeEmbedder {
         calls: Arc::new(AtomicUsize::new(0)),
         queries: Arc::new(AtomicUsize::new(0)),

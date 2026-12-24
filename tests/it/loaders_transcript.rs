@@ -1,5 +1,5 @@
 use rhebok::loaders::transcript::TranscriptLoader;
-use rhebok::model::SourceType;
+use rhebok::shared::domain::model::SourceType;
 
 #[test]
 fn one_document_per_session_with_project_metadata() {

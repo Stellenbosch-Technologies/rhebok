@@ -1,4 +1,4 @@
-use crate::model::{Document, SourceType};
+use crate::shared::domain::model::{Document, SourceType};
 use crate::shared::domain::session_agent::SessionAgent;
 use anyhow::Result;
 use once_cell::sync::Lazy;
@@ -160,7 +160,7 @@ impl TranscriptLoader {
         }
 
         if md.trim().is_empty() {
-            return Err(crate::skip::EmptyTranscript.into());
+            return Err(crate::shared::domain::skip::EmptyTranscript.into());
         }
 
         let files = mentioned_files(&md);

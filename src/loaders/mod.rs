@@ -6,7 +6,7 @@ pub mod pdf;
 pub mod transcript;
 pub mod web;
 
-use crate::model::Document;
+use crate::shared::domain::model::Document;
 use anyhow::Result;
 
 /// Every loader normalizes its source to Markdown so there is one chunker.

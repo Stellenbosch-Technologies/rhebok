@@ -3,11 +3,11 @@ use crate::common;
 use rhebok::config::{MemoryConfig, Profile};
 use rhebok::index::Indexer;
 use rhebok::memory::{MemoryFacts, MemoryKind, Origin};
-use rhebok::model::{Document, SourceType};
-use rhebok::pack::records::Record;
-use rhebok::pack::Pack;
 use rhebok::retrieve::Retriever;
-use rhebok::store::Store;
+use rhebok::shared::domain::model::{Document, SourceType};
+use rhebok::shared::infrastructure::pack::records::Record;
+use rhebok::shared::infrastructure::pack::Pack;
+use rhebok::shared::infrastructure::store::IndexWriter;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -50,9 +50,9 @@ fn build_pack(dir: &std::path::Path, rows: Vec<(Record, Vec<f32>)>) -> Pack {
     Pack::open(dir, "fake@4", 4).unwrap()
 }
 
-fn main_store_and_pack(dir: &std::path::Path, docs: &[Document]) -> (Store, Pack) {
+fn main_store_and_pack(dir: &std::path::Path, docs: &[Document]) -> (IndexWriter, Pack) {
     {
-        let store = Store::open(dir, 4).unwrap();
+        let store = IndexWriter::open(dir, 4).unwrap();
         let idx = Indexer::new(
             store,
             Box::new(common::FakeEmbedder::default()),
@@ -60,7 +60,7 @@ fn main_store_and_pack(dir: &std::path::Path, docs: &[Document]) -> (Store, Pack
         );
         idx.index_documents(docs).unwrap();
     }
-    let store = Store::open(dir, 4).unwrap();
+    let store = IndexWriter::open(dir, 4).unwrap();
     let rows = store.all_rows_for_pack().unwrap();
     let pack = build_pack(&dir.join("pack"), rows);
     (store, pack)
@@ -100,7 +100,9 @@ fn a_memory_found_only_by_keyword_gets_its_cosine_from_the_memory_pack() {
         (decoy, common::hash_vec(query)),
         (
             target,
-            common::hash_vec(&rhebok::model::Chunk::plain_embed_text(text, "", text)),
+            common::hash_vec(&rhebok::shared::domain::model::Chunk::plain_embed_text(
+                text, "", text,
+            )),
         ),
     ];
     let mem = build_pack(&dir.path().join("memory-pack"), rows);
@@ -156,7 +158,10 @@ fn with_no_memory_pack_results_are_identical_to_before() {
         "http://localhost:11434".into(),
     )
     .with_pack(Some(main))
-    .with_memory(Ok(None::<rhebok::pack::Pack>), MemoryConfig::default());
+    .with_memory(
+        Ok(None::<rhebok::shared::infrastructure::pack::Pack>),
+        MemoryConfig::default(),
+    );
     let hits = with.search("transaction mode", &Profile::tier(1)).unwrap();
     let after: Vec<(String, f32)> = hits
         .iter()
@@ -322,7 +327,9 @@ fn an_unusable_memory_pack_is_reported_and_the_main_query_still_answers() {
     )
     .with_pack(Some(main))
     .with_memory(
-        Err::<Option<rhebok::pack::Pack>, _>(anyhow::anyhow!("model mismatch")),
+        Err::<Option<rhebok::shared::infrastructure::pack::Pack>, _>(anyhow::anyhow!(
+            "model mismatch"
+        )),
         MemoryConfig::default(),
     );
     let (hits, report) = r
@@ -372,7 +379,7 @@ fn the_vector_stage_breaks_a_main_memory_relevance_tie_on_chunk_id() {
     let memory_pack = build_pack(&dir.path().join("memory-pack"), vec![(mem, qv.clone())]);
 
     let store_dir = tempfile::tempdir().unwrap();
-    let store = Store::open(store_dir.path(), 4).unwrap();
+    let store = IndexWriter::open(store_dir.path(), 4).unwrap();
     let r = Retriever::new(
         store,
         Box::new(common::FakeEmbedder::default()),

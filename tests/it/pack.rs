@@ -1,5 +1,6 @@
-use rhebok::pack::manifest::{Manifest, FORMAT};
-use rhebok::pack::status::{self, Lifecycle};
+use rhebok::shared::domain::lifecycle::Lifecycle;
+use rhebok::shared::infrastructure::pack::manifest::{Manifest, FORMAT};
+use rhebok::shared::infrastructure::pack::status;
 
 const MODEL: &str = "qwen3-embedding:0.6b@512+qwen3";
 
@@ -12,7 +13,7 @@ fn m() -> Manifest {
         rows_with_vectors: 27380,
         vec_sha: "a".repeat(64),
         rec_sha: "b".repeat(64),
-        analyzer: rhebok::pack::analyze::ANALYZER.to_string(),
+        analyzer: rhebok::shared::infrastructure::pack::analyze::ANALYZER.to_string(),
     }
 }
 
@@ -96,7 +97,9 @@ fn a_pack_in_a_newer_format_says_this_rhebok_is_the_older_one() {
 }
 
 fn analyzer_generation(step: i64) -> String {
-    let (family, generation) = rhebok::pack::analyze::ANALYZER.rsplit_once('/').unwrap();
+    let (family, generation) = rhebok::shared::infrastructure::pack::analyze::ANALYZER
+        .rsplit_once('/')
+        .unwrap();
     format!("{family}/{}", generation.parse::<i64>().unwrap() + step)
 }
 
@@ -185,7 +188,7 @@ fn a_missing_manifest_is_an_error_not_a_default() {
     assert!(Manifest::read(d.path()).is_err());
 }
 
-use rhebok::pack::records::{self, Record};
+use rhebok::shared::infrastructure::pack::records::{self, Record};
 
 /// Eight unrelated one-line subjects, cycled by `i % 8`. The old template —
 /// `"body of record {i}\nwith a newline"` — used only the decimal digit `i`
@@ -312,7 +315,7 @@ fn the_record_files_are_each_row_as_json_then_the_offsets_with_a_sentinel() {
     );
 }
 
-use rhebok::pack::vectors;
+use rhebok::shared::infrastructure::pack::vectors;
 
 /// Unit vectors whose NEAREST neighbour is unambiguous, so a nearest-neighbour
 /// assertion is about the index and not about a tie-break.
@@ -455,7 +458,7 @@ fn concurrent_searches_at_different_efs_do_not_corrupt_or_fail() {
     });
 }
 
-use rhebok::pack::Pack;
+use rhebok::shared::infrastructure::pack::Pack;
 
 fn build_pack(dir: &std::path::Path, n: usize) {
     build_pack_with_links(dir, n, &Default::default());
@@ -487,7 +490,7 @@ fn build_pack_with_links(
 fn build_pack_with_lifecycles(
     dir: &std::path::Path,
     n: usize,
-    lifecycles: &std::collections::HashMap<String, rhebok::pack::status::Lifecycle>,
+    lifecycles: &std::collections::HashMap<String, rhebok::shared::domain::lifecycle::Lifecycle>,
 ) {
     let rows: Vec<(Record, Vec<f32>)> = (0..n).map(|i| (rec(i), basis(8, i))).collect();
     Pack::build(
@@ -595,7 +598,7 @@ fn pack_search_breaks_ties_by_chunk_id_ascending() {
 fn a_row_count_disagreement_is_refused() {
     let d = tempfile::tempdir().unwrap();
     build_pack(d.path(), 8);
-    let mut m = rhebok::pack::manifest::Manifest::read(d.path()).unwrap();
+    let mut m = rhebok::shared::infrastructure::pack::manifest::Manifest::read(d.path()).unwrap();
     m.rows = 7;
     m.write(d.path()).unwrap();
 
@@ -624,7 +627,7 @@ fn a_missing_pack_is_an_error_not_an_empty_pack() {
 // that guards against a stale pack attaching correct-looking relevance to the
 // wrong documents. `Pack::open` alone cannot tell those two cases apart (both
 // fail identically), which is exactly why this wrapper exists.
-use rhebok::pack::open_pack_beside;
+use rhebok::shared::infrastructure::pack::open_pack_beside;
 
 /// An index built before packs existed has no manifest at all. That must
 /// degrade silently to the store, not be treated as a broken pack.
@@ -644,7 +647,11 @@ fn open_pack_beside_with_no_manifest_degrades_to_none() {
 fn open_pack_beside_with_a_deleted_vector_file_is_refused() {
     let d = tempfile::tempdir().unwrap();
     build_pack(d.path(), 8);
-    std::fs::remove_file(d.path().join(rhebok::pack::vectors::VEC_FILE)).unwrap();
+    std::fs::remove_file(
+        d.path()
+            .join(rhebok::shared::infrastructure::pack::vectors::VEC_FILE),
+    )
+    .unwrap();
 
     let err = open_pack_beside(d.path(), "qwen3-embedding:0.6b@512+qwen3", 8).unwrap_err();
     assert!(
@@ -652,7 +659,8 @@ fn open_pack_beside_with_a_deleted_vector_file_is_refused() {
         "got: {err}"
     );
     assert!(
-        err.downcast_ref::<rhebok::pack::PackRefused>().is_some(),
+        err.downcast_ref::<rhebok::shared::infrastructure::pack::PackRefused>()
+            .is_some(),
         "a pack that exists but does not validate must be tagged PackRefused, or the \
          dashboard and MCP surfaces show a generic \"busy\"/\"no results\" instead of \
          this refusal's own message; got: {err}"
@@ -666,14 +674,16 @@ fn open_pack_beside_with_an_unparsable_manifest_is_refused() {
     let d = tempfile::tempdir().unwrap();
     build_pack(d.path(), 8);
     std::fs::write(
-        d.path().join(rhebok::pack::manifest::MANIFEST_FILE),
+        d.path()
+            .join(rhebok::shared::infrastructure::pack::manifest::MANIFEST_FILE),
         "not json at all",
     )
     .unwrap();
 
     let err = open_pack_beside(d.path(), "qwen3-embedding:0.6b@512+qwen3", 8).unwrap_err();
     assert!(
-        err.downcast_ref::<rhebok::pack::PackRefused>().is_some(),
+        err.downcast_ref::<rhebok::shared::infrastructure::pack::PackRefused>()
+            .is_some(),
         "a pack that exists but does not validate must be tagged PackRefused, or the \
          dashboard and MCP surfaces show a generic \"busy\"/\"no results\" instead of \
          this refusal's own message; got: {err}"
@@ -691,7 +701,7 @@ fn open_pack_beside_with_a_valid_pack_opens_it() {
     assert_eq!(got.unwrap().rows(), 8);
 }
 
-use rhebok::pack::analyze;
+use rhebok::shared::infrastructure::pack::analyze;
 
 /// The analyzer must agree with lbug's, because it produces every posting in
 /// `pack.fts` and a disagreement is invisible to any test that uses the same
@@ -794,7 +804,7 @@ fn changing_the_analyzer_changes_its_published_identity() {
     );
 }
 
-use rhebok::pack::postings;
+use rhebok::shared::infrastructure::pack::postings;
 
 fn corpus() -> Vec<Vec<String>> {
     [
@@ -804,7 +814,7 @@ fn corpus() -> Vec<Vec<String>> {
         "the cold ferment develops sourdough flavour slowly",
     ]
     .iter()
-    .map(|t| rhebok::pack::analyze::analyze(t))
+    .map(|t| rhebok::shared::infrastructure::pack::analyze::analyze(t))
     .collect()
 }
 
@@ -1023,7 +1033,7 @@ fn postings_over_a_different_row_count_are_refused() {
 fn an_analyzer_mismatch_is_refused() {
     let d = tempfile::tempdir().unwrap();
     build_pack(d.path(), 4);
-    let mut m = rhebok::pack::manifest::Manifest::read(d.path()).unwrap();
+    let mut m = rhebok::shared::infrastructure::pack::manifest::Manifest::read(d.path()).unwrap();
     m.analyzer = "something-else/9".into();
     m.write(d.path()).unwrap();
     let err = Pack::open(d.path(), "qwen3-embedding:0.6b@512+qwen3", 8).unwrap_err();
@@ -1172,7 +1182,7 @@ fn pack_cosine_for_skips_ids_it_does_not_hold() {
 }
 
 /// `Pack::cosine_for` binary-searches records assuming they are sorted by
-/// `chunk_id` ascending — a promise `Store::all_rows_for_pack`'s `ORDER BY
+/// `chunk_id` ascending — a promise `IndexReader::all_rows_for_pack`'s `ORDER BY
 /// c.id` is supposed to keep. If `Pack::build` ever received rows out of that
 /// order it must refuse loudly, not publish a pack whose binary search will
 /// silently return wrong-or-missing rows on the read path.
@@ -1204,8 +1214,12 @@ fn build_refuses_records_not_sorted_by_chunk_id() {
 fn a_pack_with_no_vectors_serves_bm25_and_reports_it() {
     let d = tempfile::tempdir().unwrap();
     build_pack(d.path(), 8);
-    std::fs::remove_file(d.path().join(rhebok::pack::vectors::VEC_FILE)).unwrap();
-    let mut m = rhebok::pack::manifest::Manifest::read(d.path()).unwrap();
+    std::fs::remove_file(
+        d.path()
+            .join(rhebok::shared::infrastructure::pack::vectors::VEC_FILE),
+    )
+    .unwrap();
+    let mut m = rhebok::shared::infrastructure::pack::manifest::Manifest::read(d.path()).unwrap();
     m.rows_with_vectors = 0;
     m.write(d.path()).unwrap();
 
@@ -1226,7 +1240,11 @@ fn a_pack_with_no_vectors_serves_bm25_and_reports_it() {
 fn a_missing_vector_file_the_manifest_does_not_declare_is_refused() {
     let d = tempfile::tempdir().unwrap();
     build_pack(d.path(), 8);
-    std::fs::remove_file(d.path().join(rhebok::pack::vectors::VEC_FILE)).unwrap();
+    std::fs::remove_file(
+        d.path()
+            .join(rhebok::shared::infrastructure::pack::vectors::VEC_FILE),
+    )
+    .unwrap();
     // manifest still claims every row has a vector
     assert!(Pack::open(d.path(), "qwen3-embedding:0.6b@512+qwen3", 8).is_err());
 }
@@ -1263,7 +1281,11 @@ fn a_refused_vector_file_does_not_close_this_process_s_stdin() {
 
     let d = tempfile::tempdir().unwrap();
     build_pack(d.path(), 8);
-    std::fs::remove_file(d.path().join(rhebok::pack::vectors::VEC_FILE)).unwrap();
+    std::fs::remove_file(
+        d.path()
+            .join(rhebok::shared::infrastructure::pack::vectors::VEC_FILE),
+    )
+    .unwrap();
     assert!(
         Pack::open(d.path(), "qwen3-embedding:0.6b@512+qwen3", 8).is_err(),
         "fixture assumption: the manifest still declares vectors, so this \
@@ -1280,7 +1302,7 @@ fn a_refused_vector_file_does_not_close_this_process_s_stdin() {
 }
 
 /// `Pack::build` is the WRITE side of phase 1: given rows whose vectors are
-/// ALL empty (`Store::all_rows_for_pack`'s convention for "no embedding
+/// ALL empty (`IndexReader::all_rows_for_pack`'s convention for "no embedding
 /// yet" — see its doc comment), it must publish `pack.rec`/`pack.fts` with
 /// `rows_with_vectors: 0` and no `pack.vec` file on disk at all, rather than
 /// refusing or fabricating one. This is the write-side half of what
@@ -1301,10 +1323,12 @@ fn build_with_every_vector_empty_publishes_no_vec_file() {
     .unwrap();
 
     assert!(
-        !d.path().join(rhebok::pack::vectors::VEC_FILE).exists(),
+        !d.path()
+            .join(rhebok::shared::infrastructure::pack::vectors::VEC_FILE)
+            .exists(),
         "phase 1 must not write pack.vec at all"
     );
-    let m = rhebok::pack::manifest::Manifest::read(d.path()).unwrap();
+    let m = rhebok::shared::infrastructure::pack::manifest::Manifest::read(d.path()).unwrap();
     assert_eq!(m.rows, 8);
     assert_eq!(m.rows_with_vectors, 0);
 
@@ -1341,7 +1365,7 @@ fn build_refuses_a_mix_of_embedded_and_unembedded_rows() {
     assert!(err.to_string().contains("mixed pack"), "got: {err}");
     assert!(
         !d.path()
-            .join(rhebok::pack::manifest::MANIFEST_FILE)
+            .join(rhebok::shared::infrastructure::pack::manifest::MANIFEST_FILE)
             .exists(),
         "a refused build must publish nothing at all"
     );
@@ -1351,9 +1375,9 @@ fn build_refuses_a_mix_of_embedded_and_unembedded_rows() {
 // pack.links — inbound link counts, joined by the row ordinal
 // ---------------------------------------------------------------------------
 
-use rhebok::pack::links;
+use rhebok::shared::infrastructure::pack::links;
 
-/// A `HashMap<String, u32>` shaped exactly like `Store::inbound_link_counts`
+/// A `HashMap<String, u32>` shaped exactly like `IndexReader::inbound_link_counts`
 /// returns: only the documents that HAVE at least one inbound link appear.
 /// Distinct counts per document, so a row that reads its neighbour's entry is
 /// visible rather than accidentally right.
@@ -1661,7 +1685,7 @@ fn a_packs_lifecycle_survives_the_row_ordinal_join() {
     // joins on, exactly as it does for the inbound counts.
     lc.insert(
         "doc3".to_string(),
-        rhebok::pack::status::Lifecycle::Superseded,
+        rhebok::shared::domain::lifecycle::Lifecycle::Superseded,
     );
     build_pack_with_lifecycles(d.path(), 8, &lc);
 
@@ -1676,26 +1700,26 @@ fn a_packs_lifecycle_survives_the_row_ordinal_join() {
     // and confirmed: see the task report.
     assert_eq!(
         hits[0].0.lifecycle,
-        rhebok::pack::status::Lifecycle::Superseded,
+        rhebok::shared::domain::lifecycle::Lifecycle::Superseded,
         "the hydrated record must carry row 3's lifecycle, not the default"
     );
     let other = p.search(&basis(8, 4), 1, 64).unwrap();
     assert_eq!(
         other[0].0.lifecycle,
-        rhebok::pack::status::Lifecycle::Current,
+        rhebok::shared::domain::lifecycle::Lifecycle::Current,
         "a row with no lifecycle entry must hydrate as Current, not a leftover value"
     );
 
-    let r = rhebok::pack::status::Reader::open(d.path()).unwrap();
+    let r = rhebok::shared::infrastructure::pack::status::Reader::open(d.path()).unwrap();
     assert_eq!(r.rows(), 8);
     assert_eq!(
         r.get(3),
-        rhebok::pack::status::Lifecycle::Superseded,
+        rhebok::shared::domain::lifecycle::Lifecycle::Superseded,
         "row 3 is the one marked superseded"
     );
     assert_eq!(
         r.get(4),
-        rhebok::pack::status::Lifecycle::Current,
+        rhebok::shared::domain::lifecycle::Lifecycle::Current,
         "every other row is Current, not zero-meaning-something-else"
     );
 }
@@ -1707,7 +1731,11 @@ fn a_packs_lifecycle_survives_the_row_ordinal_join() {
 fn a_pack_without_a_status_file_opens_and_reads_current() {
     let d = tempfile::tempdir().unwrap();
     build_pack(d.path(), 8);
-    std::fs::remove_file(d.path().join(rhebok::pack::status::STATUS_FILE)).unwrap();
+    std::fs::remove_file(
+        d.path()
+            .join(rhebok::shared::infrastructure::pack::status::STATUS_FILE),
+    )
+    .unwrap();
 
     let p = Pack::open(d.path(), "qwen3-embedding:0.6b@512+qwen3", 8)
         .expect("a pack with no status file must still open");
@@ -1725,8 +1753,11 @@ fn a_status_file_of_the_wrong_length_is_ignored_not_joined() {
     // Rewrite it as if published for a 4-row pack, every row `Superseded` —
     // a value that would be very visible if it leaked onto the real 8-row
     // pack below.
-    rhebok::pack::status::write(d.path(), &[rhebok::pack::status::Lifecycle::Superseded; 4])
-        .unwrap();
+    rhebok::shared::infrastructure::pack::status::write(
+        d.path(),
+        &[rhebok::shared::domain::lifecycle::Lifecycle::Superseded; 4],
+    )
+    .unwrap();
 
     let p = Pack::open(d.path(), "qwen3-embedding:0.6b@512+qwen3", 8)
         .expect("a mismatched status file must not make the pack unopenable");
@@ -1742,7 +1773,7 @@ fn a_status_file_of_the_wrong_length_is_ignored_not_joined() {
         let hits = p.search(&basis(8, i), 1, 64).unwrap();
         assert_eq!(
             hits[0].0.lifecycle,
-            rhebok::pack::status::Lifecycle::Current,
+            rhebok::shared::domain::lifecycle::Lifecycle::Current,
             "row {i} must read as Current — the 4-row status file must be \
              ignored entirely, not joined onto the first 4 of these 8 rows"
         );
@@ -1761,7 +1792,10 @@ fn a_status_file_of_the_wrong_length_is_ignored_not_joined() {
 #[test]
 fn a_status_file_with_extra_trailing_bytes_is_refused() {
     let d = tempfile::tempdir().unwrap();
-    let rows = vec![status::Lifecycle::Current, status::Lifecycle::Superseded];
+    let rows = vec![
+        rhebok::shared::domain::lifecycle::Lifecycle::Current,
+        rhebok::shared::domain::lifecycle::Lifecycle::Superseded,
+    ];
     status::write(d.path(), &rows).unwrap();
 
     let p = d.path().join(status::STATUS_FILE);
@@ -1776,23 +1810,23 @@ fn a_status_file_with_extra_trailing_bytes_is_refused() {
     );
 }
 
-/// `Store::all_lifecycles` reads `Document.meta.status`, decides the ladder,
+/// `IndexReader::all_lifecycles` reads `Document.meta.status`, decides the ladder,
 /// applies decision 8's "used once" promotion, and — critically — is small:
 /// only a document that resolves to `Current` is ABSENT from the map, because
 /// `Current` is also the map's implicit default on the read side
 /// (`unwrap_or_default()` in every caller). A document with NO `status:` key
-/// at all is NOT one of those — the ladder in `src/pack/status.rs` says a
+/// at all is NOT one of those — the ladder in `src/shared/domain/lifecycle.rs` says a
 /// status-less document is `Proposed` (or `Investigating`, with an inbound
 /// wikilink), the same rung as `proposed`/`draft`/`shaping`/anything
 /// unrecognised, so it must be PRESENT in the map like any other
 /// non-`Current` document.
 #[test]
 fn store_all_lifecycles_reads_status_and_applies_used_once() {
-    use rhebok::model::{Document, SourceType};
-    use rhebok::store::Store;
+    use rhebok::shared::domain::model::{Document, SourceType};
+    use rhebok::shared::infrastructure::store::IndexWriter;
 
     let d = tempfile::tempdir().unwrap();
-    let store = Store::open(d.path(), 4).unwrap();
+    let store = IndexWriter::open(d.path(), 4).unwrap();
 
     let mut superseded = Document::new(SourceType::Markdown, "file:///old.md", "Old", "body");
     superseded.meta = serde_json::json!({"status": "superseded"});
@@ -1828,14 +1862,23 @@ fn store_all_lifecycles_reads_status_and_applies_used_once() {
 
     let inbound = store.inbound_link_counts().unwrap();
     let lc = store.all_lifecycles(&inbound).unwrap();
-    assert_eq!(lc.get(&superseded.id), Some(&status::Lifecycle::Superseded));
-    assert_eq!(lc.get(&proposed.id), Some(&status::Lifecycle::Proposed));
-    assert_eq!(lc.get(&used.id), Some(&status::Lifecycle::Investigating));
+    assert_eq!(
+        lc.get(&superseded.id),
+        Some(&rhebok::shared::domain::lifecycle::Lifecycle::Superseded)
+    );
+    assert_eq!(
+        lc.get(&proposed.id),
+        Some(&rhebok::shared::domain::lifecycle::Lifecycle::Proposed)
+    );
+    assert_eq!(
+        lc.get(&used.id),
+        Some(&rhebok::shared::domain::lifecycle::Lifecycle::Investigating)
+    );
     // `plain` is the LINKER here (`plain -> used` above), not the target, so
     // it has zero inbound links of its own and stays on the base rung.
     assert_eq!(
         lc.get(&plain.id),
-        Some(&status::Lifecycle::Proposed),
+        Some(&rhebok::shared::domain::lifecycle::Lifecycle::Proposed),
         "a document with no status: key at all must land on Proposed, per \
          the ladder — not be absent from the map, which reads back as Current"
     );
@@ -1850,7 +1893,7 @@ fn store_all_lifecycles_reads_status_and_applies_used_once() {
 
 #[test]
 fn a_record_without_memory_facts_serializes_exactly_as_before() {
-    let r = rhebok::pack::records::Record {
+    let r = rhebok::shared::infrastructure::pack::records::Record {
         chunk_id: "d:0".into(),
         doc_id: "d".into(),
         text: "t".into(),
@@ -1871,7 +1914,8 @@ fn a_record_without_memory_facts_serializes_exactly_as_before() {
         !j.contains("memory"),
         "main-pack bytes must not change: {j}"
     );
-    let back: rhebok::pack::records::Record = serde_json::from_str(&j).unwrap();
+    let back: rhebok::shared::infrastructure::pack::records::Record =
+        serde_json::from_str(&j).unwrap();
     assert_eq!(back.memory, None);
 }
 
@@ -1887,7 +1931,7 @@ fn memory_facts_round_trip_through_the_record() {
         source_hash: None,
         source_stamp: None,
     };
-    let r = rhebok::pack::records::Record {
+    let r = rhebok::shared::infrastructure::pack::records::Record {
         chunk_id: "m:0".into(),
         doc_id: "m".into(),
         text: "never comment code".into(),
@@ -1903,7 +1947,7 @@ fn memory_facts_round_trip_through_the_record() {
         memory_text: None,
         superseded_by: None,
     };
-    let back: rhebok::pack::records::Record =
+    let back: rhebok::shared::infrastructure::pack::records::Record =
         serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
     assert_eq!(back.memory, Some(facts));
 }
@@ -1911,8 +1955,9 @@ fn memory_facts_round_trip_through_the_record() {
 #[test]
 fn pack_used_round_trips_and_absent_means_no_decay() {
     let d = tempfile::tempdir().unwrap();
-    rhebok::pack::used::write(d.path(), &[1_700_000_000, 0, 1_800_000_000]).unwrap();
-    let r = rhebok::pack::used::Reader::open(d.path(), 3)
+    rhebok::shared::infrastructure::pack::used::write(d.path(), &[1_700_000_000, 0, 1_800_000_000])
+        .unwrap();
+    let r = rhebok::shared::infrastructure::pack::used::Reader::open(d.path(), 3)
         .unwrap()
         .unwrap();
     assert_eq!(r.get(0), Some(1_700_000_000));
@@ -1925,16 +1970,19 @@ fn pack_used_round_trips_and_absent_means_no_decay() {
     assert_eq!(r.get(3), None, "a row past the end is not a panic");
 
     let empty = tempfile::tempdir().unwrap();
-    assert!(rhebok::pack::used::Reader::open(empty.path(), 3)
-        .unwrap()
-        .is_none());
+    assert!(
+        rhebok::shared::infrastructure::pack::used::Reader::open(empty.path(), 3)
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]
 fn pack_used_refuses_a_row_count_that_disagrees_with_the_records() {
     let d = tempfile::tempdir().unwrap();
-    rhebok::pack::used::write(d.path(), &[1_700_000_000, 1_700_000_001]).unwrap();
-    let err = rhebok::pack::used::Reader::open(d.path(), 3).unwrap_err();
+    rhebok::shared::infrastructure::pack::used::write(d.path(), &[1_700_000_000, 1_700_000_001])
+        .unwrap();
+    let err = rhebok::shared::infrastructure::pack::used::Reader::open(d.path(), 3).unwrap_err();
     assert!(err.to_string().contains("rows"), "got: {err}");
 }
 
@@ -1970,7 +2018,11 @@ fn a_pack_hydrates_each_rows_last_use_from_the_usage_map() {
     let other = p.search(&basis(8, 4), 1, 64).unwrap();
     assert_eq!(other[0].0.last_used, None);
 
-    std::fs::remove_file(d.path().join(rhebok::pack::used::USED_FILE)).unwrap();
+    std::fs::remove_file(
+        d.path()
+            .join(rhebok::shared::infrastructure::pack::used::USED_FILE),
+    )
+    .unwrap();
     let older = Pack::open(d.path(), "qwen3-embedding:0.6b@512+qwen3", 8)
         .expect("a pack published before pack.used existed must still open");
     assert_eq!(
@@ -2017,9 +2069,9 @@ fn pack_reports_document_frequency_and_rows_per_analyzed_term() {
     assert!(pack.rows_with_term("zzzabsent").is_empty());
 }
 
-use rhebok::model::{Document, SourceType};
-use rhebok::pack::{entities, graph};
 use rhebok::shared::domain::entity_names::normalize;
+use rhebok::shared::domain::model::{Document, SourceType};
+use rhebok::shared::infrastructure::pack::{entities, graph};
 
 fn chunk_of(doc: usize, ord: usize) -> String {
     format!("doc{doc:03}:{ord}")
@@ -2242,7 +2294,7 @@ fn pack_entities_from_another_generation_is_refused() {
 }
 
 fn entity_indexer(dir: &std::path::Path, enabled: bool) -> rhebok::index::Indexer {
-    let store = rhebok::store::Store::open(dir, 4).unwrap();
+    let store = rhebok::shared::infrastructure::store::IndexWriter::open(dir, 4).unwrap();
     let mut cfg = rhebok::config::Config::default();
     cfg.entities.enabled = enabled;
     rhebok::index::Indexer::new(
@@ -2282,7 +2334,10 @@ fn transcript(i: usize) -> Document {
     )
 }
 
-fn publish_with_graph(store: &rhebok::store::Store, dir: &std::path::Path) -> Vec<String> {
+fn publish_with_graph(
+    store: &rhebok::shared::infrastructure::store::IndexWriter,
+    dir: &std::path::Path,
+) -> Vec<String> {
     let rows = store.all_rows_for_pack().unwrap();
     let ids: Vec<String> = rows.iter().map(|(r, _)| r.chunk_id.clone()).collect();
     std::fs::create_dir_all(dir).unwrap();
@@ -2299,7 +2354,9 @@ fn publish_with_graph(store: &rhebok::store::Store, dir: &std::path::Path) -> Ve
     ids
 }
 
-fn published_entities(store: &rhebok::store::Store) -> (tempfile::TempDir, entities::Reader) {
+fn published_entities(
+    store: &rhebok::shared::infrastructure::store::IndexWriter,
+) -> (tempfile::TempDir, entities::Reader) {
     let dir = tempfile::tempdir().unwrap();
     let ids = publish_with_graph(store, dir.path());
     let reader = entities::Reader::open(dir.path(), ids.len())
@@ -2308,7 +2365,10 @@ fn published_entities(store: &rhebok::store::Store) -> (tempfile::TempDir, entit
     (dir, reader)
 }
 
-fn first_chunk(store: &rhebok::store::Store, doc: &Document) -> String {
+fn first_chunk(
+    store: &rhebok::shared::infrastructure::store::IndexWriter,
+    doc: &Document,
+) -> String {
     store
         .all_rows_for_pack()
         .unwrap()

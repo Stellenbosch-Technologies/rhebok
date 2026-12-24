@@ -155,14 +155,14 @@ fn a_zero_budget_has_no_deadline_and_runs_every_stage_its_tier_asks_for() {
 fn tier_1_without_a_pack_refuses_rather_than_falling_back_to_the_store() {
     let (dir, idx, _calls) = common::setup();
     idx.index_documents(&[
-        rhebok::model::Document::new(
-            rhebok::model::SourceType::Markdown,
+        rhebok::shared::domain::model::Document::new(
+            rhebok::shared::domain::model::SourceType::Markdown,
             "file:///a.md",
             "Pooling",
             "# Pooling\n\nPgBouncer runs in transaction mode and drops session state.",
         ),
-        rhebok::model::Document::new(
-            rhebok::model::SourceType::Markdown,
+        rhebok::shared::domain::model::Document::new(
+            rhebok::shared::domain::model::SourceType::Markdown,
             "file:///b.md",
             "Baking",
             "# Baking\n\nSourdough needs a long cold ferment for flavour.",
@@ -171,7 +171,7 @@ fn tier_1_without_a_pack_refuses_rather_than_falling_back_to_the_store() {
     .unwrap();
     drop(idx); // release the write connection before reopening it read-only
 
-    let store = rhebok::store::Store::open(dir.path(), 4).unwrap();
+    let store = rhebok::shared::infrastructure::store::IndexWriter::open(dir.path(), 4).unwrap();
     let r = rhebok::retrieve::Retriever::new(
         store,
         Box::new(common::FakeEmbedder::default()),
@@ -183,7 +183,8 @@ fn tier_1_without_a_pack_refuses_rather_than_falling_back_to_the_store() {
         .search_with_report("pooling", &gating_profile(1))
         .expect_err("a packless index must refuse, not fall back to a store vector search");
     assert!(
-        err.downcast_ref::<rhebok::pack::PackRefused>().is_some(),
+        err.downcast_ref::<rhebok::shared::infrastructure::pack::PackRefused>()
+            .is_some(),
         "the refusal must be tagged PackRefused, not a plain error, or the dashboard \
          routes it down the transient 503 path instead of showing the repair; got: {err}"
     );
@@ -216,8 +217,8 @@ impl rhebok::embed::Embedder for FailingEmbedder {
 #[test]
 fn a_packless_retriever_refuses_before_it_ever_calls_the_embedder() {
     let (dir, idx, _calls) = common::setup();
-    idx.index_documents(&[rhebok::model::Document::new(
-        rhebok::model::SourceType::Markdown,
+    idx.index_documents(&[rhebok::shared::domain::model::Document::new(
+        rhebok::shared::domain::model::SourceType::Markdown,
         "file:///a.md",
         "Pooling",
         "# Pooling\n\nPgBouncer runs in transaction mode and drops session state.",
@@ -225,7 +226,7 @@ fn a_packless_retriever_refuses_before_it_ever_calls_the_embedder() {
     .unwrap();
     drop(idx); // release the write connection before reopening it read-only
 
-    let store = rhebok::store::Store::open(dir.path(), 4).unwrap();
+    let store = rhebok::shared::infrastructure::store::IndexWriter::open(dir.path(), 4).unwrap();
     let r = rhebok::retrieve::Retriever::new(
         store,
         Box::new(FailingEmbedder),
@@ -236,7 +237,8 @@ fn a_packless_retriever_refuses_before_it_ever_calls_the_embedder() {
         .search_with_report("pooling", &gating_profile(1))
         .expect_err("a packless index must refuse");
     assert!(
-        err.downcast_ref::<rhebok::pack::PackRefused>().is_some(),
+        err.downcast_ref::<rhebok::shared::infrastructure::pack::PackRefused>()
+            .is_some(),
         "the packless refusal must win before an embed round trip is ever attempted \
          — an embedder that always fails must still surface PackRefused, not \
          EmbedUnavailable; got: {err}"
@@ -449,8 +451,8 @@ fn mmr_eviction_corpus() -> (
     String,
 ) {
     use rhebok::embed::normalize;
-    use rhebok::model::{Chunk, Document, SourceType};
-    use rhebok::store::Store;
+    use rhebok::shared::domain::model::{Chunk, Document, SourceType};
+    use rhebok::shared::infrastructure::store::IndexWriter;
 
     let dir = tempfile::tempdir().unwrap();
     let qv = normalize(vec![1.0, 0.0, 0.0, 0.0]);
@@ -462,7 +464,7 @@ fn mmr_eviction_corpus() -> (
         "x",
     );
     {
-        let store = Store::open(dir.path(), 4).unwrap();
+        let store = IndexWriter::open(dir.path(), 4).unwrap();
         store.upsert_document(&relevant).unwrap();
         store.upsert_document(&distractor).unwrap();
 
@@ -502,11 +504,11 @@ fn mmr_eviction_corpus() -> (
             .unwrap();
     }
 
-    let store = Store::open(dir.path(), 4).unwrap();
+    let store = IndexWriter::open(dir.path(), 4).unwrap();
     let rows = store.all_rows_for_pack().unwrap();
     let pack_dir = dir.path().join("pack");
     std::fs::create_dir_all(&pack_dir).unwrap();
-    rhebok::pack::Pack::build(
+    rhebok::shared::infrastructure::pack::Pack::build(
         &pack_dir,
         "fixed@4",
         4,
@@ -515,7 +517,7 @@ fn mmr_eviction_corpus() -> (
         &Default::default(),
     )
     .unwrap();
-    let pack = rhebok::pack::Pack::open(&pack_dir, "fixed@4", 4).unwrap();
+    let pack = rhebok::shared::infrastructure::pack::Pack::open(&pack_dir, "fixed@4", 4).unwrap();
     let retriever =
         rhebok::retrieve::Retriever::new(store, Box::new(FixedEmbedder(qv)), "unused".into())
             .with_pack(Some(pack));
@@ -654,8 +656,8 @@ fn search_explained_injected_matches_search_gated_even_when_mmr_must_evict() {
 /// their raw cosine is over it.
 fn deadline_corpus() -> (tempfile::TempDir, rhebok::retrieve::Retriever, String) {
     use rhebok::embed::normalize;
-    use rhebok::model::{Chunk, Document, SourceType};
-    use rhebok::store::Store;
+    use rhebok::shared::domain::model::{Chunk, Document, SourceType};
+    use rhebok::shared::infrastructure::store::IndexWriter;
 
     let dir = tempfile::tempdir().unwrap();
     let qv = normalize(vec![1.0, 0.0, 0.0, 0.0]);
@@ -667,7 +669,7 @@ fn deadline_corpus() -> (tempfile::TempDir, rhebok::retrieve::Retriever, String)
     );
     let notes = Document::new(SourceType::Markdown, "file:///notes.md", "Notes", "x");
     {
-        let store = Store::open(dir.path(), 4).unwrap();
+        let store = IndexWriter::open(dir.path(), 4).unwrap();
         store.upsert_document(&transcript).unwrap();
         store.upsert_document(&notes).unwrap();
 
@@ -702,15 +704,15 @@ fn deadline_corpus() -> (tempfile::TempDir, rhebok::retrieve::Retriever, String)
         store.insert_chunks(&notes.id, &nc, &nv).unwrap();
     }
 
-    let store = Store::open(dir.path(), 4).unwrap();
-    // BM25 moved to the pack in schema version 3 (`Store::fts_search` always
+    let store = IndexWriter::open(dir.path(), 4).unwrap();
+    // BM25 moved to the pack in schema version 3 (`IndexReader::fts_search` always
     // errors now), so the deadline this test needs to force has to come from
     // `Pack::bm25` instead — built here from the same rows, the way a real
     // index always publishes one alongside the store.
     let rows = store.all_rows_for_pack().unwrap();
     let pack_dir = dir.path().join("pack");
     std::fs::create_dir_all(&pack_dir).unwrap();
-    rhebok::pack::Pack::build(
+    rhebok::shared::infrastructure::pack::Pack::build(
         &pack_dir,
         "fixed@4",
         4,
@@ -719,7 +721,7 @@ fn deadline_corpus() -> (tempfile::TempDir, rhebok::retrieve::Retriever, String)
         &Default::default(),
     )
     .unwrap();
-    let pack = rhebok::pack::Pack::open(&pack_dir, "fixed@4", 4).unwrap();
+    let pack = rhebok::shared::infrastructure::pack::Pack::open(&pack_dir, "fixed@4", 4).unwrap();
     let weights = rhebok::config::Weights {
         markdown: 1.0,
         pdf: 1.0,
@@ -753,7 +755,7 @@ fn the_pre_fusion_deadline_return_gates_and_traces_weighted_relevance() {
     // Forcing the path without a clock to control: the deadline is checked
     // after vector search (passes) and again after BM25 (must trip), so the
     // BM25 call has to dominate the budget. BM25 moved to the pack in schema
-    // version 3 (`Store::fts_search` always errors now), so `deadline_corpus`
+    // version 3 (`IndexReader::fts_search` always errors now), so `deadline_corpus`
     // attaches a `Pack` and it is `Pack::bm25` — `postings::Reader::search`,
     // which re-tokenizes the query and does one hashmap accumulation per
     // term occurrence — whose cost this test leans on instead. It scales the
@@ -1032,14 +1034,14 @@ fn fusion_is_sane_when_no_chunk_has_a_vector() {
     // `all_rows_for_pack` to build a pack exactly as `reindex_swap` would.
     let (_d, idx, _calls) = common::setup();
     idx.index_documents(&[
-        rhebok::model::Document::new(
-            rhebok::model::SourceType::Markdown,
+        rhebok::shared::domain::model::Document::new(
+            rhebok::shared::domain::model::SourceType::Markdown,
             "file:///a.md",
             "Pooling",
             "# Pooling\n\nPgBouncer runs in transaction mode and drops session state.",
         ),
-        rhebok::model::Document::new(
-            rhebok::model::SourceType::Markdown,
+        rhebok::shared::domain::model::Document::new(
+            rhebok::shared::domain::model::SourceType::Markdown,
             "file:///b.md",
             "Baking",
             "# Baking\n\nSourdough needs a long cold ferment for flavour.",
@@ -1049,7 +1051,7 @@ fn fusion_is_sane_when_no_chunk_has_a_vector() {
     let rows = idx.store().all_rows_for_pack().unwrap();
 
     let dir = tempfile::tempdir().unwrap();
-    rhebok::pack::Pack::build(
+    rhebok::shared::infrastructure::pack::Pack::build(
         dir.path(),
         "fake@4",
         4,
@@ -1060,11 +1062,15 @@ fn fusion_is_sane_when_no_chunk_has_a_vector() {
     .unwrap();
 
     // Strip the vectors, exactly as phase 1 publishes.
-    std::fs::remove_file(dir.path().join(rhebok::pack::vectors::VEC_FILE)).unwrap();
-    let mut m = rhebok::pack::manifest::Manifest::read(dir.path()).unwrap();
+    std::fs::remove_file(
+        dir.path()
+            .join(rhebok::shared::infrastructure::pack::vectors::VEC_FILE),
+    )
+    .unwrap();
+    let mut m = rhebok::shared::infrastructure::pack::manifest::Manifest::read(dir.path()).unwrap();
     m.rows_with_vectors = 0;
     m.write(dir.path()).unwrap();
-    let pack = rhebok::pack::Pack::open(dir.path(), "fake@4", 4).unwrap();
+    let pack = rhebok::shared::infrastructure::pack::Pack::open(dir.path(), "fake@4", 4).unwrap();
     assert!(
         !pack.has_vectors(),
         "test setup must actually strip vectors"
@@ -1073,7 +1079,8 @@ fn fusion_is_sane_when_no_chunk_has_a_vector() {
     // A fresh, empty store: tier 1 with a pack attached must answer entirely
     // from the pack, never touching this store.
     let store_dir = tempfile::tempdir().unwrap();
-    let store = rhebok::store::Store::open(store_dir.path(), 4).unwrap();
+    let store =
+        rhebok::shared::infrastructure::store::IndexWriter::open(store_dir.path(), 4).unwrap();
     let r = rhebok::retrieve::Retriever::new(
         store,
         Box::new(common::FakeEmbedder::default()),
@@ -1118,8 +1125,8 @@ fn fusion_is_sane_when_no_chunk_has_a_vector() {
 #[test]
 fn a_graph_expanded_transcript_chunk_decays_with_its_document() {
     use rhebok::embed::normalize;
-    use rhebok::model::{Chunk, Document, SourceType};
-    use rhebok::store::Store;
+    use rhebok::shared::domain::model::{Chunk, Document, SourceType};
+    use rhebok::shared::infrastructure::store::IndexWriter;
 
     let dir = tempfile::tempdir().unwrap();
     let transcript = Document::new(
@@ -1130,7 +1137,7 @@ fn a_graph_expanded_transcript_chunk_decays_with_its_document() {
     );
     let qv = normalize(vec![1.0, 0.0, 0.0, 0.0]);
     {
-        let store = Store::open(dir.path(), 4).unwrap();
+        let store = IndexWriter::open(dir.path(), 4).unwrap();
         store.upsert_document(&transcript).unwrap();
         let chunks: Vec<Chunk> = (0..2i64)
             .map(|i| Chunk {
@@ -1147,7 +1154,7 @@ fn a_graph_expanded_transcript_chunk_decays_with_its_document() {
         store.insert_chunks(&transcript.id, &chunks, &vecs).unwrap();
     }
 
-    let store = Store::open(dir.path(), 4).unwrap();
+    let store = IndexWriter::open(dir.path(), 4).unwrap();
     let pack_dir = dir.path().join("pack");
     std::fs::create_dir_all(&pack_dir).unwrap();
     let two_years_ago = rhebok::memory::now_secs() - 730 * 86_400;
@@ -1160,7 +1167,7 @@ fn a_graph_expanded_transcript_chunk_decays_with_its_document() {
     )]
     .into_iter()
     .collect();
-    rhebok::pack::Pack::build_with_usage(
+    rhebok::shared::infrastructure::pack::Pack::build_with_usage(
         &pack_dir,
         "fixed@4",
         4,
@@ -1170,7 +1177,7 @@ fn a_graph_expanded_transcript_chunk_decays_with_its_document() {
         &usage,
     )
     .unwrap();
-    let pack = rhebok::pack::Pack::open(&pack_dir, "fixed@4", 4).unwrap();
+    let pack = rhebok::shared::infrastructure::pack::Pack::open(&pack_dir, "fixed@4", 4).unwrap();
 
     let mut weights = rhebok::config::Config::default().weights;
     weights.decay.enabled = true;

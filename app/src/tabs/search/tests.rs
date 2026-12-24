@@ -11,9 +11,9 @@ use rhebok::dashboard::core::document::Document;
 use rhebok::dashboard::core::search::SearchOutcome;
 use rhebok::dashboard::core::stats::{Stats, Tiers};
 use rhebok::dashboard::core::DashboardError;
-use rhebok::pack::status::Lifecycle;
 use rhebok::retrieve::{Explain, HitSummary, StageTrace};
-use rhebok::store::query::DocumentDetail;
+use rhebok::shared::domain::lifecycle::Lifecycle;
+use rhebok::shared::infrastructure::store::query::DocumentDetail;
 
 use super::{card_id, subtitle_of, toggle_id, Search, OUTAGE, SUGGESTED};
 use crate::backend::{self, FixtureBackend};

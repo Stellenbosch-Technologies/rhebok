@@ -3,7 +3,11 @@ use crate::dashboard::core::stats::Tiers;
 use crate::embed::local::process_line;
 use crate::embed::local::LocalSnapshot;
 use crate::setup::install::InstallCheck;
-use crate::skip::Skip;
+use crate::shared::domain::skip::Skip;
+use crate::shared::infrastructure::index_paths::IndexPaths;
+use crate::shared::infrastructure::pack;
+use crate::shared::infrastructure::store;
+use crate::shared::infrastructure::store::IndexReader;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -64,7 +68,7 @@ pub enum IndexRun {
 
 impl IndexRun {
     fn read(db: &Path) -> IndexRun {
-        if let Some(progress) = read_progress(&db.with_extension("progress")) {
+        if let Some(progress) = read_progress(&IndexPaths::of(db).progress()) {
             IndexRun::Running { progress }
         } else if crate::index::IndexLock::is_held(db) {
             IndexRun::Starting
@@ -121,14 +125,14 @@ pub enum EntityNames {
 
 impl EntityNames {
     pub fn read(db: &Path) -> EntityNames {
-        let Ok(manifest) = crate::pack::manifest::Manifest::read(db) else {
+        let Ok(manifest) = pack::manifest::Manifest::read(db) else {
             return EntityNames::NotRead;
         };
-        let graph = match crate::pack::graph::Reader::open(db, manifest.rows) {
+        let graph = match pack::graph::Reader::open(db, manifest.rows) {
             Ok(Some(graph)) if graph.has_entity_arm() => graph,
             _ => return EntityNames::NotRead,
         };
-        match crate::pack::read_entities(db, manifest.rows, &graph) {
+        match pack::read_entities(db, manifest.rows, &graph) {
             Ok(Some(names)) => EntityNames::Usable {
                 entities: names.len(),
             },
@@ -155,9 +159,9 @@ pub enum EntityGraph {
 
 impl EntityGraph {
     fn read(db: &Path) -> EntityGraph {
-        let manifest = match crate::pack::manifest::Manifest::read(db) {
+        let manifest = match pack::manifest::Manifest::read(db) {
             Ok(m) => m,
-            Err(_) if !db.join(crate::pack::manifest::MANIFEST_FILE).exists() => {
+            Err(_) if !db.join(pack::manifest::MANIFEST_FILE).exists() => {
                 return EntityGraph::NoPack
             }
             Err(e) => {
@@ -166,10 +170,10 @@ impl EntityGraph {
                 }
             }
         };
-        EntityGraph::of(crate::pack::graph::Reader::open(db, manifest.rows))
+        EntityGraph::of(pack::graph::Reader::open(db, manifest.rows))
     }
 
-    fn of(opened: anyhow::Result<Option<crate::pack::graph::Reader>>) -> EntityGraph {
+    fn of(opened: anyhow::Result<Option<pack::graph::Reader>>) -> EntityGraph {
         match opened {
             Ok(None) => EntityGraph::NoGraph,
             Ok(Some(graph)) if !graph.has_entity_arm() => EntityGraph::NoEntityArm,
@@ -292,7 +296,7 @@ impl Entities {
                 "{indent}could not count the documents linking can use: {error}"
             ));
         }
-        let minimum = crate::pack::graph::LINK_MIN_ELIGIBLE as i64;
+        let minimum = pack::graph::LINK_MIN_ELIGIBLE as i64;
         if let Some(eligible) = self.eligible_documents.filter(|n| *n < minimum) {
             lines.push(format!(
                 "{indent}{eligible} eligible documents, and linking needs {minimum}: nothing can be linkable yet"
@@ -403,15 +407,15 @@ pub enum HookBinaryVerdict {
 pub fn gather(cfg: &Config) -> StatusReport {
     let cfg_path = Config::config_path();
     let db = Config::db_path();
-    let opened = crate::store::Store::open_existing(&db, cfg.embed.dimensions);
+    let opened = IndexReader::open(&db, cfg.embed.dimensions);
     // A missing index (fresh machine, `rhebok index` never run) is a
-    // normal empty state — `open_existing`'s own "no index at ..."
+    // normal empty state — `IndexReader::open`'s own "no index at ..."
     // error names it. Any other failure to open must say so on both
     // stderr and in the status line itself. Rendering it as
     // "documents: 0" would read as an empty knowledge base.
     let store_unavailable = match &opened {
         Ok(_) => None,
-        Err(e) if e.downcast_ref::<crate::store::NoIndex>().is_some() => None,
+        Err(e) if e.downcast_ref::<store::NoIndex>().is_some() => None,
         Err(e) => {
             eprintln!("rhebok: status — the store could not be opened: {e:#}");
             Some(StoreUnavailable {
@@ -432,7 +436,7 @@ pub fn gather(cfg: &Config) -> StatusReport {
     };
     let snap = opened
         .map(|s| s.status_snapshot())
-        .unwrap_or(crate::store::StatusSnapshot {
+        .unwrap_or(store::StatusSnapshot {
             documents: 0,
             chunks: 0,
             model: None,
@@ -440,7 +444,8 @@ pub fn gather(cfg: &Config) -> StatusReport {
             ocr_pending: Vec::new(),
             vectors_pending: 0,
         });
-    let (skipped, skipped_ignored) = crate::skip::split_ignored(snap.skipped, &cfg.ignore);
+    let (skipped, skipped_ignored) =
+        crate::shared::domain::skip::split_ignored(snap.skipped, &cfg.ignore);
     let paths = crate::shared::infrastructure::install_paths::Paths::from_env();
     let installed = env!("CARGO_PKG_VERSION");
     let version_detail = crate::update::version_line(
@@ -511,10 +516,9 @@ pub fn gather(cfg: &Config) -> StatusReport {
         .unwrap_or_default();
     let index_run = IndexRun::read(&db);
     let own_exe = std::env::current_exe().map_err(|e| e.to_string());
-    let own_hash = own_exe
-        .as_ref()
-        .map_err(Clone::clone)
-        .and_then(|p| crate::sha256::hex_of_file(p).map_err(|e| e.to_string()));
+    let own_hash = own_exe.as_ref().map_err(Clone::clone).and_then(|p| {
+        crate::shared::infrastructure::sha256::hex_of_file(p).map_err(|e| e.to_string())
+    });
     let hook_binary = HookBinary {
         path: paths.bin.display().to_string(),
         verdict: hook_binary_verdict(&paths.bin, &own_exe, &own_hash),
@@ -641,7 +645,7 @@ fn hook_binary_verdict(
         }
         Ok(_) => {}
     }
-    let theirs = match crate::sha256::hex_of_file(bin) {
+    let theirs = match crate::shared::infrastructure::sha256::hex_of_file(bin) {
         Ok(h) => h,
         Err(e) => {
             return HookBinaryVerdict::Unreadable {
@@ -972,7 +976,7 @@ impl StatusReport {
 mod tests {
     use super::{read_progress, Entities, EntityGraph, EntityNames};
     use crate::config::Config;
-    use crate::pack::graph::{self, Source};
+    use crate::shared::infrastructure::pack::graph::{self, Source};
 
     fn built_graph(dir: &std::path::Path) -> EntityGraph {
         let mut ids = Vec::new();

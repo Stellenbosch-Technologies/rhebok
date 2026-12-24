@@ -1,5 +1,6 @@
 use super::DashboardError;
 use crate::setup::install::{fix_for, Fix, InstallCheck};
+use crate::shared::infrastructure::index_paths::IndexPaths;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -160,7 +161,7 @@ pub fn start(
         return Err(DashboardError::Conflict(why));
     }
     require_cli(cli)?;
-    let log = paths.db.with_extension("log");
+    let log = IndexPaths::of(&paths.db).log();
     let sink = || {
         crate::shared::infrastructure::log_file::open_log_for_append(&log)
             .map(std::process::Stdio::from)
@@ -225,7 +226,7 @@ pub fn restart(
     let cli =
         crate::restart::binary(paths).map_err(|e| DashboardError::Internal(format!("{e:#}")))?;
     require_cli(&cli)?;
-    let log = paths.db.with_extension("log");
+    let log = IndexPaths::of(&paths.db).log();
     let sink = || {
         crate::shared::infrastructure::log_file::open_log_for_append(&log)
             .map(std::process::Stdio::from)

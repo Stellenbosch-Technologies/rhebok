@@ -2,7 +2,7 @@
 use crate::config::OcrMode;
 use crate::config::PdfConfig;
 use crate::loaders::Loaded;
-use crate::model::{Document, SourceType};
+use crate::shared::domain::model::{Document, SourceType};
 use crate::shared::domain::ocr_engine::EngineKind;
 use crate::shared::domain::pdf_error::PdfError;
 use anyhow::Result;

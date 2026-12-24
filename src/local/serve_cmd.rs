@@ -3,6 +3,7 @@ use crate::embed::choice::GEMMA;
 use crate::local::model::LocalModel;
 use crate::local::server::{rss_bytes, serve, ExitReason, ServeOptions};
 use crate::local::socket::{bind_single, socket_path};
+use crate::shared::infrastructure::index_paths::IndexPaths;
 use anyhow::Result;
 use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt;
@@ -59,7 +60,7 @@ fn record_load_failure(reason: &str) {
 }
 
 fn clear_start_marker() {
-    let _ = std::fs::remove_file(Config::db_path().with_extension("eload"));
+    let _ = std::fs::remove_file(IndexPaths::of(Config::db_path()).embed_load_marker());
 }
 
 fn load_and_serve(cfg: &Config, listener: UnixListener) -> i32 {

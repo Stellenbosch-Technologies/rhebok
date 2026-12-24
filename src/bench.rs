@@ -2,6 +2,8 @@ pub mod footprint;
 pub mod synthetic;
 
 use crate::config::{Config, Profile, Surface};
+use crate::shared::domain::hit::Hit;
+use crate::shared::infrastructure::store::IndexReader;
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -316,7 +318,7 @@ fn memory_section_at(root: &Path, cfg: &Config, cases: &[MemoryCase], gate: f32)
         }
     }
     let model_id = crate::embed::for_config(&cfg.embed)?.model_id();
-    let pack = crate::pack::Pack::open(
+    let pack = crate::shared::infrastructure::pack::Pack::open(
         &crate::contexts::memory::pack_dir(root),
         &model_id,
         cfg.embed.dimensions,
@@ -1452,12 +1454,12 @@ pub fn parse_report(text: &str) -> Option<BenchReport> {
 /// it.
 fn score_absent(
     query: &str,
-    hits: &[crate::store::Hit],
+    hits: &[Hit],
     expect_absent: &[String],
     threshold: f32,
     max_tokens: usize,
 ) -> Vec<AbsentRow> {
-    let kept: Vec<crate::store::Hit> = hits
+    let kept: Vec<Hit> = hits
         .iter()
         .filter(|h| h.relevance >= threshold)
         .cloned()
@@ -1626,11 +1628,7 @@ pub fn run(
     // re-opening the store for them would enumerate the same table twice.
     let opened_for_corpus = match retriever.store() {
         Some(_) => None,
-        None => crate::store::Store::open_existing(
-            &crate::config::Config::db_path(),
-            cfg.embed.dimensions,
-        )
-        .ok(),
+        None => IndexReader::open(&crate::config::Config::db_path(), cfg.embed.dimensions).ok(),
     };
     let corpus = retriever.store().or(opened_for_corpus.as_ref());
     let indexed_docs: Option<Vec<(String, String)>> = match corpus {
@@ -2189,7 +2187,7 @@ pub fn run(
 #[cfg(test)]
 mod score_absent_tests {
     use super::*;
-    use crate::store::Hit;
+    use crate::shared::domain::hit::Hit;
 
     /// Same fixture shape as `retrieve::mod::tests::hit` — one field varies
     /// (`relevance`), everything else is fixed so the tie-break and gate logic

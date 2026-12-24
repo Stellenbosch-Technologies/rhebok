@@ -7,7 +7,7 @@ use gpui_kit::*;
 use rhebok::dashboard::core::config::ConfigSave;
 use rhebok::dashboard::core::ignore::IgnorePreview;
 use rhebok::dashboard::core::DashboardError;
-use rhebok::skip::Skip;
+use rhebok::shared::domain::skip::Skip;
 
 use crate::backend::{describe, run_backend, Backend};
 use crate::theme::{tokens, Type};

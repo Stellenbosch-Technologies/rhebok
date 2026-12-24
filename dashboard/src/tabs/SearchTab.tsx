@@ -21,7 +21,7 @@ const TIERS = ["instant", "fast", "balanced", "thorough", "exhaustive"];
 //                  a preview of the real decision above.
 //   "unmeasured" — the bm25 and graph columns. Both stages set
 //                  `relevance: 0.0` at capture time (src/retrieve/mod.rs:630
-//                  for bm25, src/store/query.rs for graph expansion) because
+//                  for bm25, src/shared/infrastructure/store/query.rs for graph expansion) because
 //                  neither retriever measures cosine similarity — "never
 //                  measured", not "dissimilar". The post-fusion measure
 //                  stage backfills a real cosine later, but that happens

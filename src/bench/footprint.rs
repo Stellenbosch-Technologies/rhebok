@@ -1,4 +1,4 @@
-use crate::pack::Pack;
+use crate::shared::infrastructure::pack::Pack;
 use aho_corasick::AhoCorasick;
 use anyhow::{Context, Result};
 use std::collections::{BTreeMap, BTreeSet};

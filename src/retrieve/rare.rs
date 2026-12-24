@@ -1,5 +1,5 @@
-use crate::pack::analyze::analyze;
-use crate::pack::Pack;
+use crate::shared::infrastructure::pack::analyze::analyze;
+use crate::shared::infrastructure::pack::Pack;
 
 pub const RARE_PERCENT: u64 = 1;
 
@@ -180,8 +180,8 @@ pub fn boosted(relevance: f32, strength: f32, share: f32) -> f32 {
 
 #[cfg(test)]
 pub(crate) mod fixtures {
-    use crate::pack::records::Record;
-    use crate::pack::Pack;
+    use crate::shared::infrastructure::pack::records::Record;
+    use crate::shared::infrastructure::pack::Pack;
 
     pub const NAMED: usize = 300;
     pub const OTHER_WORDS: usize = 301;
@@ -263,7 +263,7 @@ pub(crate) mod fixtures {
         )
         .unwrap();
         let documents: Vec<String> = (0..ROWS).map(|row| format!("doc{row:04}")).collect();
-        let source = crate::pack::graph::Source {
+        let source = crate::shared::infrastructure::pack::graph::Source {
             chunks: (0..ROWS)
                 .map(|row| (chunk(row), format!("doc{row:04}"), 0))
                 .collect(),
@@ -276,7 +276,7 @@ pub(crate) mod fixtures {
                 .collect(),
             eligible_documents: documents,
         };
-        crate::pack::graph::write(dir.path(), &ids, &source).unwrap();
+        crate::shared::infrastructure::pack::graph::write(dir.path(), &ids, &source).unwrap();
         let pack = Pack::open(dir.path(), "test-model", 8).unwrap();
         (dir, std::sync::Arc::new(pack))
     }
@@ -306,7 +306,7 @@ pub(crate) mod fixtures {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pack::records::Record;
+    use crate::shared::infrastructure::pack::records::Record;
 
     use super::fixtures::*;
 

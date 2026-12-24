@@ -1,8 +1,8 @@
 use rhebok::config::Profile;
-use rhebok::pack::Pack;
 use rhebok::retrieve::connected::Connected;
 use rhebok::retrieve::Retriever;
-use rhebok::store::Hit;
+use rhebok::shared::domain::hit::Hit;
+use rhebok::shared::infrastructure::pack::Pack;
 use std::sync::Arc;
 
 const QUERY: [f32; 4] = [1.0, 0.0, 0.0, 0.0];
@@ -20,8 +20,8 @@ fn at_cosine(c: f32) -> Vec<f32> {
     vec![c, (1.0 - c * c).sqrt(), 0.0, 0.0]
 }
 
-fn record(n: usize, ord: usize) -> rhebok::pack::records::Record {
-    rhebok::pack::records::Record {
+fn record(n: usize, ord: usize) -> rhebok::shared::infrastructure::pack::records::Record {
+    rhebok::shared::infrastructure::pack::records::Record {
         chunk_id: chunk(n, ord),
         doc_id: doc(n),
         text: format!("record body {n} {ord}"),
@@ -44,7 +44,13 @@ struct Linked {
     pack: Pack,
 }
 
-fn build(dir: &std::path::Path, rows: Vec<(rhebok::pack::records::Record, Vec<f32>)>) {
+fn build(
+    dir: &std::path::Path,
+    rows: Vec<(
+        rhebok::shared::infrastructure::pack::records::Record,
+        Vec<f32>,
+    )>,
+) {
     Pack::build(
         dir,
         "fake@4",
@@ -56,7 +62,12 @@ fn build(dir: &std::path::Path, rows: Vec<(rhebok::pack::records::Record, Vec<f3
     .unwrap();
 }
 
-fn rows_of(chunks: &[(usize, usize, f32)]) -> Vec<(rhebok::pack::records::Record, Vec<f32>)> {
+fn rows_of(
+    chunks: &[(usize, usize, f32)],
+) -> Vec<(
+    rhebok::shared::infrastructure::pack::records::Record,
+    Vec<f32>,
+)> {
     let mut rows: Vec<_> = chunks
         .iter()
         .map(|(n, ord, cosine)| (record(*n, *ord), at_cosine(*cosine)))
@@ -71,7 +82,7 @@ fn publish(chunks: &[(usize, usize, f32)], links: &[(usize, usize)]) -> Linked {
     let ids: Vec<String> = rows.iter().map(|(r, _)| r.chunk_id.clone()).collect();
     let documents: std::collections::BTreeSet<String> =
         chunks.iter().map(|(n, _, _)| doc(*n)).collect();
-    let source = rhebok::pack::graph::Source {
+    let source = rhebok::shared::infrastructure::pack::graph::Source {
         chunks: chunks
             .iter()
             .map(|(n, ord, _)| (chunk(*n, *ord), doc(*n), *ord as i64))
@@ -88,7 +99,7 @@ fn publish(chunks: &[(usize, usize, f32)], links: &[(usize, usize)]) -> Linked {
         ..Default::default()
     };
     build(dir.path(), rows);
-    rhebok::pack::graph::write(dir.path(), &ids, &source).unwrap();
+    rhebok::shared::infrastructure::pack::graph::write(dir.path(), &ids, &source).unwrap();
     let pack = Pack::open(dir.path(), "fake@4", 4).unwrap();
     Linked { _dir: dir, pack }
 }
@@ -235,10 +246,20 @@ fn an_index_without_embeddings_returns_no_linked_notes() {
         .into_iter()
         .map(|(record, _)| (record, Vec::new()))
         .collect();
-    let graph = std::fs::read(c._dir.path().join(rhebok::pack::graph::GRAPH_FILE)).unwrap();
+    let graph = std::fs::read(
+        c._dir
+            .path()
+            .join(rhebok::shared::infrastructure::pack::graph::GRAPH_FILE),
+    )
+    .unwrap();
     let dir = tempfile::tempdir().unwrap();
     build(dir.path(), rows);
-    std::fs::write(dir.path().join(rhebok::pack::graph::GRAPH_FILE), graph).unwrap();
+    std::fs::write(
+        dir.path()
+            .join(rhebok::shared::infrastructure::pack::graph::GRAPH_FILE),
+        graph,
+    )
+    .unwrap();
     let r = asking(Pack::open(dir.path(), "fake@4", 4).unwrap());
     let (hits, report) = r
         .search_gated_with_report("record body", &Profile::tier(1), 0.0)
@@ -304,7 +325,10 @@ fn a_memory_or_mounted_hit_is_never_followed() {
 
 fn with_a_damaged_word(c: Linked, word: impl Fn(&[usize; 4]) -> usize) -> Linked {
     const HEADER: usize = 40;
-    let path = c._dir.path().join(rhebok::pack::graph::GRAPH_FILE);
+    let path = c
+        ._dir
+        .path()
+        .join(rhebok::shared::infrastructure::pack::graph::GRAPH_FILE);
     let mut bytes = std::fs::read(&path).unwrap();
     let sizes = [8, 12, 16, 20]
         .map(|at| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize);
@@ -317,7 +341,12 @@ fn with_a_damaged_word(c: Linked, word: impl Fn(&[usize; 4]) -> usize) -> Linked
 
 fn without_links() -> Linked {
     let c = linked(&[(0, FAR)]);
-    std::fs::remove_file(c._dir.path().join(rhebok::pack::graph::GRAPH_FILE)).unwrap();
+    std::fs::remove_file(
+        c._dir
+            .path()
+            .join(rhebok::shared::infrastructure::pack::graph::GRAPH_FILE),
+    )
+    .unwrap();
     Linked {
         pack: Pack::open(c._dir.path(), "fake@4", 4).unwrap(),
         _dir: c._dir,

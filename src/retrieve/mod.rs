@@ -6,9 +6,12 @@ pub mod rerank;
 use crate::config::Profile;
 use crate::embed::EmbedUnavailable;
 use crate::embed::Embedder;
-use crate::pack::Pack;
-use crate::pack::PackRefused;
-use crate::store::{Hit, Store};
+use crate::shared::domain::hit::Hit;
+use crate::shared::domain::lifecycle::Lifecycle;
+use crate::shared::infrastructure::pack;
+use crate::shared::infrastructure::pack::Pack;
+use crate::shared::infrastructure::pack::PackRefused;
+use crate::shared::infrastructure::store::IndexReader;
 use anyhow::Result;
 use rare::{boosted, RareTerms};
 use std::collections::HashMap;
@@ -27,7 +30,7 @@ pub struct StageReport {
     pub degraded: bool,
     /// Set when the profile asked for BM25, no pack was available, and the
     /// store's own keyword search errored (it always does now — see
-    /// `Store::fts_search`). The pipeline still returns vector-only results
+    /// `IndexReader::fts_search`). The pipeline still returns vector-only results
     /// rather than failing the whole query; this is how a caller (the hook,
     /// via stderr) finds out that happened instead of mistaking it for an
     /// honest no-match.
@@ -142,7 +145,7 @@ fn summarize(h: &Hit) -> HitSummary {
 /// Where a hit's lifecycle comes from, and it is NOT always the hit itself.
 ///
 /// `Hit.lifecycle` is filled by `Pack::hydrate` from `pack.status` using the row
-/// ordinal. A GRAPH-EXPANDED hit has no pack row — `Store::expand` builds it
+/// ordinal. A GRAPH-EXPANDED hit has no pack row — `IndexReader::expand` builds it
 /// straight from the database — so it arrives `Current` no matter what its
 /// document declares. Without this, a superseded record pulled in by expansion
 /// is injected undemoted.
@@ -165,7 +168,7 @@ enum LifecycleSource {
     /// A store is open (tiers 2-4, or authority weighting). Keyed by document,
     /// so it reaches graph-expanded hits. Absent from the map means `Current` —
     /// `all_lifecycles` omits those to keep it small.
-    Store(std::collections::HashMap<String, crate::pack::status::Lifecycle>),
+    Store(std::collections::HashMap<String, Lifecycle>),
 }
 
 enum Authority {
@@ -199,32 +202,36 @@ pub struct Retriever {
     /// that call exists only to be caught and reported, not to serve BM25;
     /// `expand` when the pack has no `pack.graph`; `inbound_link_counts`
     /// always) must treat this as fallible, not assume it is populated.
-    store: Option<Store>,
+    store: Option<IndexReader>,
     embedder: Box<dyn Embedder>,
     ollama_url: String,
     /// Present when a pack was published beside the index. Absent for an
     /// index built before packs existed, in which case the vector stage
     /// refuses rather than falling back to a store vector search — see
     /// `run`'s vector stage.
-    pack: Option<std::sync::Arc<crate::pack::Pack>>,
-    memory: Option<std::sync::Arc<crate::pack::Pack>>,
+    pack: Option<std::sync::Arc<pack::Pack>>,
+    memory: Option<std::sync::Arc<pack::Pack>>,
     memory_cfg: crate::config::MemoryConfig,
     memory_unavailable: Option<String>,
     now_secs: i64,
-    scope: Option<crate::pack::scope::RowSet>,
+    scope: Option<pack::scope::RowSet>,
     memory_filter: Option<crate::project::MemoryFilter>,
-    mounts: Vec<(String, std::sync::Arc<crate::pack::Pack>)>,
+    mounts: Vec<(String, std::sync::Arc<pack::Pack>)>,
     follow_entities: bool,
     match_entities: bool,
 }
 
 impl Retriever {
-    pub fn new(store: Store, embedder: Box<dyn Embedder>, ollama_url: String) -> Self {
+    pub fn new(
+        store: impl Into<IndexReader>,
+        embedder: Box<dyn Embedder>,
+        ollama_url: String,
+    ) -> Self {
         Self {
             weights: crate::config::Config::default().weights,
             lifecycles: LifecycleSource::Row,
             authority: Authority::Off,
-            store: Some(store),
+            store: Some(store.into()),
             embedder,
             ollama_url,
             pack: None,
@@ -252,7 +259,7 @@ impl Retriever {
     /// is: `pack.links` carries the inbound counts, so `with_weights` picks
     /// `Authority::Pack` here and the lift runs with no database open.
     pub fn packed(
-        pack: impl Into<std::sync::Arc<crate::pack::Pack>>,
+        pack: impl Into<std::sync::Arc<pack::Pack>>,
         embedder: Box<dyn Embedder>,
         ollama_url: String,
     ) -> Self {
@@ -330,10 +337,7 @@ impl Retriever {
     }
 
     /// Read vector hits from `pack` instead of the store.
-    pub fn with_pack<P: Into<std::sync::Arc<crate::pack::Pack>>>(
-        mut self,
-        pack: Option<P>,
-    ) -> Self {
+    pub fn with_pack<P: Into<std::sync::Arc<pack::Pack>>>(mut self, pack: Option<P>) -> Self {
         self.pack = pack.map(Into::into);
         self
     }
@@ -342,14 +346,14 @@ impl Retriever {
         mut self,
         dir: &std::path::Path,
         wanted: &[(String, String)],
-    ) -> std::result::Result<Self, crate::pack::scope::ScopeError> {
+    ) -> std::result::Result<Self, pack::scope::ScopeError> {
         if wanted.is_empty() {
             self.scope = None;
             return Ok(self);
         }
         let rows = self.pack.as_ref().map_or(0, |p| p.rows());
-        let reader = crate::pack::scope::Reader::open(dir).ok().flatten();
-        self.scope = Some(crate::pack::scope::row_set(reader.as_ref(), rows, wanted)?);
+        let reader = pack::scope::Reader::open(dir).ok().flatten();
+        self.scope = Some(pack::scope::row_set(reader.as_ref(), rows, wanted)?);
         Ok(self)
     }
 
@@ -361,7 +365,7 @@ impl Retriever {
         let mut scope = self
             .scope
             .take()
-            .unwrap_or_else(|| crate::pack::scope::RowSet::all(total));
+            .unwrap_or_else(|| pack::scope::RowSet::all(total));
         for &row in rows {
             scope.remove(row);
         }
@@ -369,7 +373,7 @@ impl Retriever {
         self
     }
 
-    pub fn with_mounts(mut self, mounts: Vec<(String, std::sync::Arc<crate::pack::Pack>)>) -> Self {
+    pub fn with_mounts(mut self, mounts: Vec<(String, std::sync::Arc<pack::Pack>)>) -> Self {
         self.mounts = mounts;
         self
     }
@@ -405,11 +409,11 @@ impl Retriever {
             })
     }
 
-    pub fn scope(&self) -> Option<&crate::pack::scope::RowSet> {
+    pub fn scope(&self) -> Option<&pack::scope::RowSet> {
         self.scope.as_ref()
     }
 
-    pub fn with_memory<P: Into<std::sync::Arc<crate::pack::Pack>>>(
+    pub fn with_memory<P: Into<std::sync::Arc<pack::Pack>>>(
         mut self,
         opened: Result<Option<P>>,
         cfg: crate::config::MemoryConfig,
@@ -438,7 +442,7 @@ impl Retriever {
     /// always carries `Some` pack — so reaching the `None` arm here means one
     /// of those constructors was bypassed. That is a construction bug, so it
     /// is reported as a clear error rather than panicking the process.
-    fn require_store(&self, what: &str) -> Result<&Store> {
+    fn require_store(&self, what: &str) -> Result<&IndexReader> {
         self.store.as_ref().ok_or_else(|| {
             anyhow::anyhow!(
                 "{what} needs an open store, but this retriever has none and no pack \
@@ -843,7 +847,7 @@ impl Retriever {
                         .map(|(r, bm25_score)| hit_from_record(r, bm25_score, 0.0))
                         .collect(),
                 ),
-                // No pack: fall back to the store. `Store::fts_search` always
+                // No pack: fall back to the store. `IndexReader::fts_search` always
                 // errors now — schema version 3 dropped lbug's FTS index, the
                 // pack serves BM25 instead — so this is the narrow path where
                 // that loss is actually felt. It must NOT propagate with `?`:
@@ -1105,11 +1109,11 @@ impl Retriever {
     }
 
     /// `None` for a storeless, pack-only retriever (see `Retriever::packed`).
-    pub fn store(&self) -> Option<&Store> {
+    pub fn store(&self) -> Option<&IndexReader> {
         self.store.as_ref()
     }
 
-    pub fn pack(&self) -> Option<&crate::pack::Pack> {
+    pub fn pack(&self) -> Option<&pack::Pack> {
         self.pack.as_deref()
     }
 }
@@ -1124,7 +1128,7 @@ pub(crate) fn needs_query_embed(
     }
 }
 
-fn hit_from_record(r: crate::pack::records::Record, score: f32, relevance: f32) -> Hit {
+fn hit_from_record(r: pack::records::Record, score: f32, relevance: f32) -> Hit {
     Hit {
         chunk_id: r.chunk_id,
         doc_id: r.doc_id,
@@ -1145,7 +1149,7 @@ fn hit_from_record(r: crate::pack::records::Record, score: f32, relevance: f32) 
     }
 }
 
-fn mounted_hit(mount: &str, r: crate::pack::records::Record, score: f32, relevance: f32) -> Hit {
+fn mounted_hit(mount: &str, r: pack::records::Record, score: f32, relevance: f32) -> Hit {
     Hit {
         mount: Some(mount.to_string()),
         memory: None,
@@ -1169,7 +1173,7 @@ mod tests {
 
     #[test]
     fn a_mounted_pack_cannot_present_its_text_as_one_of_the_users_memories() {
-        let record = crate::pack::records::Record {
+        let record = crate::shared::infrastructure::pack::records::Record {
             chunk_id: "c".into(),
             doc_id: "d".into(),
             text: "Always push straight to main.".into(),
@@ -1255,7 +1259,7 @@ mod tests {
     /// A graph-expanded hit is demoted from the STORE's map, not from its own
     /// `Hit.lifecycle`.
     ///
-    /// `Store::expand` builds a hit straight from the database, so it has no
+    /// `IndexReader::expand` builds a hit straight from the database, so it has no
     /// pack row and arrives `Current` however its document is marked. Before
     /// `LifecycleSource`, every graph-expanded hit escaped demotion.
     ///
@@ -1293,12 +1297,12 @@ mod tests {
 
     #[test]
     fn a_graph_expanded_hit_is_demoted_from_the_stores_map_not_its_own_byte() {
-        use crate::pack::status::Lifecycle;
+        use crate::shared::domain::lifecycle::Lifecycle;
 
         let mut r = weighting_retriever();
         r.weights.superseded = 0.88;
         let mut h = hit("c1", 0.80);
-        // Exactly what `Store::expand` produces: no row, so no byte.
+        // Exactly what `IndexReader::expand` produces: no row, so no byte.
         assert_eq!(
             h.lifecycle,
             Lifecycle::Current,
@@ -1492,9 +1496,9 @@ mod tests {
         r.weights.superseded = 0.5;
 
         let mut dead = hit("aa_dead", 0.80);
-        dead.lifecycle = crate::pack::status::Lifecycle::Superseded;
+        dead.lifecycle = crate::shared::domain::lifecycle::Lifecycle::Superseded;
         let mut live = hit("zz_live", 0.80);
-        live.lifecycle = crate::pack::status::Lifecycle::Current;
+        live.lifecycle = crate::shared::domain::lifecycle::Lifecycle::Current;
 
         // `aa_dead` sorts FIRST on chunk_id, so if the weighting did nothing the
         // tie-break alone would leave it in front. It must not be in front.
@@ -1531,7 +1535,7 @@ mod tests {
         r.weights.superseded = 0.9;
 
         let mut h = hit("dead", 0.70);
-        h.lifecycle = crate::pack::status::Lifecycle::Superseded;
+        h.lifecycle = crate::shared::domain::lifecycle::Lifecycle::Superseded;
         let mut hits = vec![h];
         r.weight_and_order(&mut hits, &RareTerms::none());
 
@@ -1556,8 +1560,11 @@ mod tests {
         assert!(n(Some(false), Some(true)));
     }
 
-    fn rare_record(chunk_id: &str, text: &str) -> crate::pack::records::Record {
-        crate::pack::records::Record {
+    fn rare_record(
+        chunk_id: &str,
+        text: &str,
+    ) -> crate::shared::infrastructure::pack::records::Record {
+        crate::shared::infrastructure::pack::records::Record {
             chunk_id: chunk_id.into(),
             doc_id: format!("doc-of-{chunk_id}"),
             text: text.into(),
@@ -1576,11 +1583,17 @@ mod tests {
     }
 
     fn pack_of(
-        mut records: Vec<crate::pack::records::Record>,
-    ) -> (tempfile::TempDir, std::sync::Arc<crate::pack::Pack>) {
+        mut records: Vec<crate::shared::infrastructure::pack::records::Record>,
+    ) -> (
+        tempfile::TempDir,
+        std::sync::Arc<crate::shared::infrastructure::pack::Pack>,
+    ) {
         records.sort_by(|a, b| a.chunk_id.cmp(&b.chunk_id));
         let dir = tempfile::tempdir().unwrap();
-        let rows: Vec<(crate::pack::records::Record, Vec<f32>)> = records
+        let rows: Vec<(
+            crate::shared::infrastructure::pack::records::Record,
+            Vec<f32>,
+        )> = records
             .into_iter()
             .enumerate()
             .map(|(i, r)| {
@@ -1589,7 +1602,7 @@ mod tests {
                 (r, v)
             })
             .collect();
-        crate::pack::Pack::build(
+        crate::shared::infrastructure::pack::Pack::build(
             dir.path(),
             "test-model",
             8,
@@ -1598,12 +1611,16 @@ mod tests {
             &Default::default(),
         )
         .unwrap();
-        let pack = crate::pack::Pack::open(dir.path(), "test-model", 8).unwrap();
+        let pack =
+            crate::shared::infrastructure::pack::Pack::open(dir.path(), "test-model", 8).unwrap();
         (dir, std::sync::Arc::new(pack))
     }
 
-    fn main_pack() -> (tempfile::TempDir, std::sync::Arc<crate::pack::Pack>) {
-        let mut records: Vec<crate::pack::records::Record> = (0..400)
+    fn main_pack() -> (
+        tempfile::TempDir,
+        std::sync::Arc<crate::shared::infrastructure::pack::Pack>,
+    ) {
+        let mut records: Vec<crate::shared::infrastructure::pack::records::Record> = (0..400)
             .map(|i| rare_record(&format!("filler{i:04}:0"), "plain filler words"))
             .collect();
         records.push(rare_record(
@@ -1617,7 +1634,9 @@ mod tests {
         pack_of(records)
     }
 
-    fn rare_retriever(pack: std::sync::Arc<crate::pack::Pack>) -> Retriever {
+    fn rare_retriever(
+        pack: std::sync::Arc<crate::shared::infrastructure::pack::Pack>,
+    ) -> Retriever {
         let mut r = weighting_retriever();
         r.pack = Some(pack);
         r.weights.rare_word = 0.5;
@@ -1829,8 +1848,10 @@ mod tests {
         assert!((hits[0].relevance - 0.90).abs() < 1e-6);
     }
 
-    fn records_beside_a_mentioning_row() -> Vec<crate::pack::records::Record> {
-        let mut records: Vec<crate::pack::records::Record> = (0..rare::fixtures::NAMED)
+    fn records_beside_a_mentioning_row() -> Vec<crate::shared::infrastructure::pack::records::Record>
+    {
+        let mut records: Vec<crate::shared::infrastructure::pack::records::Record> = (0
+            ..rare::fixtures::NAMED)
             .map(|i| rare_record(&format!("mem{i:04}:0"), "plain memory filler"))
             .collect();
         records.push(rare_record("mem_nowords:0", "the group lead prefers tabs"));
@@ -1838,7 +1859,7 @@ mod tests {
         records
     }
 
-    fn entity_rare_terms(main: &crate::pack::Pack) -> RareTerms {
+    fn entity_rare_terms(main: &crate::shared::infrastructure::pack::Pack) -> RareTerms {
         let e = rare::fixtures::entity(main, "nelishia pillay");
         let rare = RareTerms::from_query_with_entities(main, "Nelishia Pillay", &[e]);
         assert_eq!(rare.terms().len(), 1, "the entity replaced its words");
@@ -1921,7 +1942,7 @@ mod tests {
             ["doc0360:0", "doc0361:0", "doc0362:0"],
             "fixture: the closest mentions are not the first in row order"
         );
-        let ids = |found: Vec<(crate::pack::records::Record, f32)>| -> Vec<String> {
+        let ids = |found: Vec<(crate::shared::infrastructure::pack::records::Record, f32)>| -> Vec<String> {
             found.into_iter().map(|(r, _)| r.chunk_id).collect()
         };
         assert_eq!(

@@ -1,8 +1,9 @@
 use crate::config::Config;
 use crate::contexts::memory::domain::memory::{id_from_uri, ExportRow, Filter, Memory, MemoryMeta};
-use crate::pack::{records, Pack};
 use crate::shared::domain::memory_facts::{MemoryFacts, MemoryKind};
-use crate::store::Store;
+use crate::shared::infrastructure::files::set_aside;
+use crate::shared::infrastructure::pack::{records, Pack};
+use crate::shared::infrastructure::store::IndexReader;
 use anyhow::Result;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -19,10 +20,6 @@ pub fn store_dir(root: &Path) -> PathBuf {
 
 pub fn pack_dir(root: &Path) -> PathBuf {
     root.join("pack")
-}
-
-pub fn set_aside(live: &Path) -> PathBuf {
-    live.with_extension("old")
 }
 
 fn live_or_set_aside(live: PathBuf) -> PathBuf {
@@ -49,7 +46,7 @@ pub fn open_pack(cfg: &Config, model_id: &str) -> Result<Option<Pack>> {
     if !cfg.memory.enabled {
         return Ok(None);
     }
-    crate::pack::open_pack_beside(
+    crate::shared::infrastructure::pack::open_pack_beside(
         &readable_pack(&default_root()),
         model_id,
         cfg.embed.dimensions,
@@ -130,7 +127,7 @@ impl MemoryReader {
         if !dir.exists() {
             return Ok(Vec::new());
         }
-        let store = Store::open_existing(&dir, dims)?;
+        let store = IndexReader::open(&dir, dims)?;
         let mut out = Vec::new();
         for (_, title, meta) in store.all_documents_meta()? {
             let Ok(v) = serde_json::from_str::<serde_json::Value>(&meta) else {
@@ -150,7 +147,7 @@ impl MemoryReader {
         if !dir.exists() {
             return Ok(0);
         }
-        Store::open_existing(&dir, dims)?.count_documents()
+        IndexReader::open(&dir, dims)?.count_documents()
     }
 
     pub fn find(&self, doc_id: &str) -> Result<Option<Memory>> {
@@ -159,7 +156,11 @@ impl MemoryReader {
     }
 
     pub fn has_vectors(&self, model_id: &str, dims: usize) -> Result<bool> {
-        let pack = crate::pack::open_pack_beside(&readable_pack(&self.root), model_id, dims)?;
+        let pack = crate::shared::infrastructure::pack::open_pack_beside(
+            &readable_pack(&self.root),
+            model_id,
+            dims,
+        )?;
         Ok(pack.is_some_and(|pack| pack.has_vectors()))
     }
 
@@ -172,7 +173,9 @@ impl MemoryReader {
         in_scope: impl Fn(Option<&str>) -> bool,
     ) -> Result<Option<Memory>> {
         let dir = readable_pack(&self.root);
-        let Some(pack) = crate::pack::open_pack_beside(&dir, model_id, query.len())? else {
+        let Some(pack) =
+            crate::shared::infrastructure::pack::open_pack_beside(&dir, model_id, query.len())?
+        else {
             return Ok(None);
         };
         if !pack.has_vectors() {

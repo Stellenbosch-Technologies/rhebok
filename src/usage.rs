@@ -1,17 +1,10 @@
 use crate::shared::domain::usage::Map;
 use crate::shared::domain::usage::Usage;
+use crate::shared::infrastructure::index_paths::IndexPaths;
 use anyhow::Result;
 use std::collections::{BTreeSet, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-
-fn log_path(db: &Path) -> PathBuf {
-    db.with_extension(format!("usage.{}", std::process::id()))
-}
-
-fn map_path(db: &Path) -> PathBuf {
-    db.with_extension("usage.json")
-}
 
 pub fn record(db: &Path, doc_ids: &[String]) {
     let distinct: BTreeSet<&str> = doc_ids
@@ -24,7 +17,7 @@ pub fn record(db: &Path, doc_ids: &[String]) {
     }
     let ts = crate::shared::infrastructure::clock::now_secs();
     let lines: String = distinct.iter().map(|id| format!("{ts} {id}\n")).collect();
-    let path = log_path(db);
+    let path = IndexPaths::of(db).usage_log(std::process::id());
     let open = || {
         std::fs::OpenOptions::new()
             .create(true)
@@ -55,13 +48,13 @@ fn append_record(
     file.write_all(lines)
 }
 
-pub fn record_hits(db: &Path, hits: &[crate::store::Hit]) {
+pub fn record_hits(db: &Path, hits: &[crate::shared::domain::hit::Hit]) {
     let ids: Vec<String> = hits.iter().map(|h| h.doc_id.clone()).collect();
     record(db, &ids);
 }
 
 pub fn load(db: &Path) -> Result<Map> {
-    match std::fs::read(map_path(db)) {
+    match std::fs::read(IndexPaths::of(db).usage()) {
         Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Map::new()),
         Err(e) => Err(e.into()),
@@ -70,8 +63,7 @@ pub fn load(db: &Path) -> Result<Map> {
 
 fn pending_logs(db: &Path) -> Result<Vec<PathBuf>> {
     let dir = db.parent().unwrap_or(Path::new("."));
-    let stem = db.file_name().and_then(|s| s.to_str()).unwrap_or("db");
-    let prefix = format!("{stem}.usage.");
+    let prefix = IndexPaths::of(db).usage_log_prefix();
     let mut logs = Vec::new();
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
@@ -87,9 +79,9 @@ fn pending_logs(db: &Path) -> Result<Vec<PathBuf>> {
 }
 
 fn save(db: &Path, map: &Map) -> Result<()> {
-    let tmp = db.with_extension(format!("usage.json.{}.tmp", std::process::id()));
+    let tmp = IndexPaths::of(db).staged_usage(std::process::id());
     std::fs::write(&tmp, serde_json::to_vec(map)?)?;
-    std::fs::rename(&tmp, map_path(db))?;
+    std::fs::rename(&tmp, IndexPaths::of(db).usage())?;
     Ok(())
 }
 

@@ -1,4 +1,4 @@
-use crate::model::{Document, SourceType};
+use crate::shared::domain::model::{Document, SourceType};
 use anyhow::{bail, Result};
 use std::io::Read as _;
 

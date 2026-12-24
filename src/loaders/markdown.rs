@@ -1,4 +1,4 @@
-use crate::model::{Document, SourceType};
+use crate::shared::domain::model::{Document, SourceType};
 use anyhow::Result;
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -169,7 +169,7 @@ pub fn extract_wikilinks(text: &str) -> Vec<String> {
 
 pub struct MarkdownLoader {
     root: PathBuf,
-    ignore: crate::ignore_list::IgnoreList,
+    ignore: crate::shared::domain::ignore_list::IgnoreList,
 }
 
 impl MarkdownLoader {
@@ -182,7 +182,7 @@ impl MarkdownLoader {
 
     pub fn with_ignore(root: impl AsRef<Path>, ignore: &[String]) -> Self {
         let mut l = Self::new(root);
-        l.ignore = crate::ignore_list::IgnoreList::new(ignore);
+        l.ignore = crate::shared::domain::ignore_list::IgnoreList::new(ignore);
         l
     }
 

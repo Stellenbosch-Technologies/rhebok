@@ -18,7 +18,7 @@ fn no_ocr() -> PdfConfig {
     }
 }
 
-fn load(name: &str, cfg: &PdfConfig) -> anyhow::Result<rhebok::model::Document> {
+fn load(name: &str, cfg: &PdfConfig) -> anyhow::Result<rhebok::shared::domain::model::Document> {
     PdfLoader::load_file_with(
         std::path::Path::new(&format!("tests/fixtures/corpus/{name}")),
         cfg,

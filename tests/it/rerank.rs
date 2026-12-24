@@ -1,5 +1,5 @@
 use rhebok::retrieve::rerank::Reranker;
-use rhebok::store::Hit;
+use rhebok::shared::domain::hit::Hit;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::thread;
@@ -296,7 +296,7 @@ fn success_path_reorders_without_redefining_relevance() {
 
     let out = r.rerank("query", input, 10);
 
-    let by_id: std::collections::HashMap<&str, &rhebok::store::Hit> =
+    let by_id: std::collections::HashMap<&str, &rhebok::shared::domain::hit::Hit> =
         out.iter().map(|h| (h.chunk_id.as_str(), h)).collect();
 
     // Verdicts land on `score`, which is what ordering reads.

@@ -594,12 +594,12 @@ fn hook_stdout(s: &Scratch, stdin: &str) -> String {
 }
 
 fn seed_lesson(s: &Scratch, id: &str, text: &str, project: Option<&str>) {
-    use rhebok::pack::records::Record;
+    use rhebok::shared::infrastructure::pack::records::Record;
     let root = rhebok::memory::root(&s.db);
     let dir = rhebok::memory::pack_dir(&root);
     std::fs::create_dir_all(&dir).unwrap();
     let existing: Vec<(Record, Vec<f32>)> = if dir.join("pack.rec").exists() {
-        let r = rhebok::pack::records::Reader::open(&dir).unwrap();
+        let r = rhebok::shared::infrastructure::pack::records::Reader::open(&dir).unwrap();
         (0..r.len())
             .map(|i| (r.get(i).unwrap(), vec![0.5; 4]))
             .collect()
@@ -638,7 +638,7 @@ fn seed_lesson(s: &Scratch, id: &str, text: &str, project: Option<&str>) {
     rows.sort_by(|a, b| a.0.chunk_id.cmp(&b.0.chunk_id));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    rhebok::pack::Pack::build(
+    rhebok::shared::infrastructure::pack::Pack::build(
         &dir,
         "fake@4",
         4,

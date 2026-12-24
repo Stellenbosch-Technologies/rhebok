@@ -1,6 +1,6 @@
 use crate::common;
 use common::setup;
-use rhebok::model::{Document, SourceType};
+use rhebok::shared::domain::model::{Document, SourceType};
 
 #[test]
 fn wikilinks_resolve_to_links_to_edges_between_documents() {
@@ -189,7 +189,7 @@ fn web_documents_link_to_their_source_domain() {
 /// An inbound wikilink must survive its TARGET being re-indexed.
 ///
 /// `upsert_document` opens with `MATCH (d:Document {id: $id}) DETACH DELETE d`
-/// (`src/store/mod.rs`), and DETACH DELETE removes edges in BOTH directions —
+/// (`src/shared/infrastructure/store/mod.rs`), and DETACH DELETE removes edges in BOTH directions —
 /// so every `A -> B` edge dies when B is re-indexed. The incremental path then
 /// calls `resolve_links(&found.docs)` with only the CHANGED documents
 /// (`src/index.rs`, the `idx.resolve_links(&found.docs)` call), and

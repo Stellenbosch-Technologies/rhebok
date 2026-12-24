@@ -2,6 +2,7 @@ use super::DashboardError;
 use crate::config::{Config, EmbedBackend};
 use crate::embed::LOCAL_REMOTE_CONFLICT;
 use crate::embed::NO_LOCAL_EMBED_BUILD;
+use crate::shared::infrastructure::index_paths::IndexPaths;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -152,11 +153,11 @@ struct SetupRecord {
 }
 
 fn record_path(db: &Path) -> PathBuf {
-    db.with_extension("embedsetup")
+    IndexPaths::of(db).embed_setup()
 }
 
 fn outcome_path(db: &Path) -> PathBuf {
-    db.with_extension("embedsetup.outcome")
+    IndexPaths::of(db).embed_setup_outcome()
 }
 
 fn live_path(outcome: &Path) -> PathBuf {
@@ -314,7 +315,7 @@ pub fn start_local_setup(
     }
     super::update::require_cli(cli)?;
     let _ = std::fs::remove_file(outcome_path(db));
-    let log = db.with_extension("log");
+    let log = IndexPaths::of(db).log();
     let sink = || {
         crate::shared::infrastructure::log_file::open_log_for_append(&log)
             .map(std::process::Stdio::from)

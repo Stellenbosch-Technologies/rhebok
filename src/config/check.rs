@@ -629,7 +629,7 @@ impl Ranges<'_> {
 
     fn ignore(&mut self, cfg: &Config) {
         for entry in &cfg.ignore {
-            if let Err(why) = crate::ignore_list::Entry::parse(entry) {
+            if let Err(why) = crate::shared::domain::ignore_list::Entry::parse(entry) {
                 self.fail("ignore", why);
             }
         }

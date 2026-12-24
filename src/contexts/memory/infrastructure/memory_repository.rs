@@ -6,11 +6,11 @@ use crate::contexts::memory::domain::error::MemoryBusy;
 use crate::contexts::memory::domain::memory::ExportRow;
 use crate::embed::Embedder;
 use crate::index::{IndexLock, Indexer};
-use crate::model::Document;
-use crate::pack::manifest::Manifest;
+use crate::shared::domain::model::Document;
 use crate::shared::infrastructure::clock::now_secs;
 use crate::shared::infrastructure::files::{copy_dir, publish_shadow};
-use crate::store::Store;
+use crate::shared::infrastructure::pack::manifest::Manifest;
+use crate::shared::infrastructure::store::IndexWriter;
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 
@@ -185,7 +185,7 @@ impl MemoryRepository {
     }
 }
 
-fn apply(store: &Store, changes: &[Change]) -> Result<()> {
+fn apply(store: &IndexWriter, changes: &[Change]) -> Result<()> {
     store.in_transaction(|store| {
         changes.iter().try_for_each(|change| match change {
             Change::Put(memory) => memory.put(store),
@@ -212,7 +212,7 @@ mod tests {
     use super::super::store_draft::PACK_PUBLISHES;
     use super::super::test_support::{CountingEmbedder, PUBLISH_TEST_LOCK};
     use super::*;
-    use crate::model::{Document, SourceType};
+    use crate::shared::domain::model::{Document, SourceType};
     use std::sync::atomic::Ordering;
 
     fn squash_lesson() -> Change {
@@ -230,7 +230,7 @@ mod tests {
     #[test]
     fn applying_changes_commits_no_write_on_its_own() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path(), 4).unwrap();
+        let store = IndexWriter::open(dir.path(), 4).unwrap();
         let before = store.autocommitted_writes();
         apply(&store, &[squash_lesson()]).unwrap();
         assert_eq!(store.autocommitted_writes(), before);
@@ -257,7 +257,7 @@ mod tests {
     #[test]
     fn a_change_that_fails_leaves_the_earlier_ones_unwritten() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path(), 4).unwrap();
+        let store = IndexWriter::open(dir.path(), 4).unwrap();
         let without_vectors =
             Document::new(SourceType::Memory, "memory://lesson/def", "other", "Text.");
         let missing = Change::Put(Box::new(EmbeddedMemory::reusing_stored_vectors(

@@ -1,7 +1,12 @@
 use super::DashboardError;
 use crate::config::Config;
 use crate::shared::domain::entity_names::EXTRACTOR_KINDS;
-use crate::store::query::{GraphEdge, GraphEntity, GraphNode, GraphSnapshot};
+use crate::shared::domain::model::Document;
+use crate::shared::infrastructure::index_paths::IndexPaths;
+use crate::shared::infrastructure::store::query::{
+    GraphEdge, GraphEntity, GraphNode, GraphSnapshot,
+};
+use crate::shared::infrastructure::store::IndexReader;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -57,7 +62,7 @@ pub struct Graph {
 
 pub fn graph(cfg: &Config, min_docs: u32) -> Result<Graph, DashboardError> {
     let db = Config::db_path();
-    let mut graph = if crate::shared::infrastructure::index_paths::no_index_yet(&db) {
+    let mut graph = if IndexPaths::of(&db).has_no_index_yet() {
         Graph {
             nodes: Vec::new(),
             entities: Vec::new(),
@@ -68,7 +73,7 @@ pub fn graph(cfg: &Config, min_docs: u32) -> Result<Graph, DashboardError> {
         }
     } else {
         let snap = {
-            let store = crate::store::Store::open_existing(&db, cfg.embed.dimensions)?;
+            let store = IndexReader::open(&db, cfg.embed.dimensions)?;
             store.graph_snapshot()?
         };
         from_snapshot_for(cfg, snap, min_docs)
@@ -198,7 +203,7 @@ fn fold_in_memories(graph: &mut Graph) {
         if let Some(s) = &m.facts.session {
             graph.edges.push(GraphEdge {
                 from: m.doc_id.clone(),
-                to: crate::model::Document::new_id(s),
+                to: Document::new_id(s),
                 kind: "distilled-from".to_string(),
             });
         }

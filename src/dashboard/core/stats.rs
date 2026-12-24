@@ -1,6 +1,8 @@
 use super::DashboardError;
 use crate::config::Config;
-use crate::shared::infrastructure::index_paths::no_index_yet;
+use crate::shared::domain::skip::Skip;
+use crate::shared::infrastructure::index_paths::IndexPaths;
+use crate::shared::infrastructure::store::IndexReader;
 use std::collections::{BTreeMap, HashMap};
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -16,7 +18,7 @@ pub struct Stats {
     pub by_source: HashMap<String, u32>,
     pub sessions_by_agent: BTreeMap<String, u32>,
     pub model: Option<String>,
-    pub skipped: Vec<crate::skip::Skip>,
+    pub skipped: Vec<Skip>,
     pub skipped_ignored: usize,
     pub ocr_pending: Vec<String>,
     pub bench: Option<Vec<crate::bench::BenchTier>>,
@@ -29,9 +31,9 @@ pub struct Stats {
 
 pub fn stats(cfg: &Config) -> Result<Stats, DashboardError> {
     let db = Config::db_path();
-    let (snap, by_source, sessions_by_agent) = if no_index_yet(&db) {
+    let (snap, by_source, sessions_by_agent) = if IndexPaths::of(&db).has_no_index_yet() {
         (
-            crate::store::StatusSnapshot {
+            crate::shared::infrastructure::store::StatusSnapshot {
                 documents: 0,
                 chunks: 0,
                 model: None,
@@ -43,14 +45,15 @@ pub fn stats(cfg: &Config) -> Result<Stats, DashboardError> {
             Default::default(),
         )
     } else {
-        let store = crate::store::Store::open_existing(&db, cfg.embed.dimensions)?;
+        let store = IndexReader::open(&db, cfg.embed.dimensions)?;
         (
             store.status_snapshot(),
             store.counts_by_source().unwrap_or_default(),
             store.counts_sessions_by_agent().unwrap_or_default(),
         )
     };
-    let (skipped, skipped_ignored) = crate::skip::split_ignored(snap.skipped, &cfg.ignore);
+    let (skipped, skipped_ignored) =
+        crate::shared::domain::skip::split_ignored(snap.skipped, &cfg.ignore);
     let report_path = crate::bench::report_path();
     let report = crate::bench::read_report_at(&report_path);
     let bench_at = std::fs::metadata(&report_path)

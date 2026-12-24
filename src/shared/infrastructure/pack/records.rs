@@ -1,3 +1,6 @@
+use crate::shared::domain::hit::Successor;
+use crate::shared::domain::lifecycle::Lifecycle;
+use crate::shared::domain::memory_facts::MemoryFacts;
 use anyhow::{Context, Result};
 use memmap2::Mmap;
 use serde::{Deserialize, Serialize};
@@ -32,7 +35,7 @@ pub struct Record {
     ///
     /// Consequently it is 0 on a `Record` that has not come through
     /// `Pack::hydrate` — including every `Record` on the WRITE path
-    /// (`Store::all_rows_for_pack` never sets it, and `Pack::build` ignores
+    /// (`IndexReader::all_rows_for_pack` never sets it, and `Pack::build` ignores
     /// it in favour of the count map it is passed).
     #[serde(skip)]
     pub inbound: u32,
@@ -44,21 +47,15 @@ pub struct Record {
     /// on the write path, where `Pack::build` reads lifecycle from the
     /// `doc_id`-keyed map it is passed, not from this field.
     #[serde(skip)]
-    pub lifecycle: super::status::Lifecycle,
+    pub lifecycle: Lifecycle,
     #[serde(skip)]
     pub last_used: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub memory: Option<crate::shared::domain::memory_facts::MemoryFacts>,
+    pub memory: Option<MemoryFacts>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub superseded_by: Option<Successor>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Successor {
-    pub title: String,
-    pub uri: String,
 }
 
 /// Write rows in ordinal order, plus a u64 offset table.
@@ -142,7 +139,7 @@ impl Reader {
     /// REQUIRES rows to be sorted by `chunk_id` ascending — `Pack::build`
     /// checks that invariant once at write time (see its doc comment) so this
     /// method never has to. Records are written in the order
-    /// `Store::all_rows_for_pack` returns them, which is `ORDER BY c.id`
+    /// `IndexReader::all_rows_for_pack` returns them, which is `ORDER BY c.id`
     /// precisely so this search is valid.
     ///
     /// Returns `Ok(None)` when no row has this id — never a wrong neighbour.

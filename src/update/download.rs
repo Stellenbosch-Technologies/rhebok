@@ -30,7 +30,7 @@ pub fn verify_sha256(archive: &Path, sha_file: &Path) -> Result<()> {
     }
     let mut f =
         std::fs::File::open(archive).with_context(|| format!("open {}", archive.display()))?;
-    let actual = crate::sha256::hex_of_reader(&mut f)?;
+    let actual = crate::shared::infrastructure::sha256::hex_of_reader(&mut f)?;
     if actual != expected {
         bail!(
             "checksum mismatch for {}: expected {expected} vs actual {actual}",

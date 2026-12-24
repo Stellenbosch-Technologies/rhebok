@@ -4,7 +4,7 @@
 /// already compares `embed_model`, and demands `rhebok index --reindex` on a
 /// mismatch — an old index has no way to backfill a column that was dropped
 /// (this version's change: `fts_body` is gone, and with it lbug's FTS index —
-/// the pack serves BM25 now; see `Store::fts_search`), so it must be refused
+/// the pack serves BM25 now; see `IndexReader::fts_search`), so it must be refused
 /// rather than read wrongly.
 pub const SCHEMA_VERSION: &str = "3";
 
@@ -39,7 +39,7 @@ pub fn ddl(dims: usize) -> Vec<String> {
 /// Removes the legacy HNSW index a pre-fix binary built. `chunk_vec` and a
 /// NULL `embedding` in the same table are not merely inefficient — they are a
 /// process-killing combination, and the only way to write one is to remove
-/// the other. See `Store::drop_legacy_vector_index` for the mechanism.
+/// the other. See `IndexWriter::drop_legacy_vector_index` for the mechanism.
 ///
 /// Verified by spike against real lbug 0.19.1 rather than taken from
 /// documentation: the call exists, it succeeds, `CALL SHOW_INDEXES()` stops
@@ -57,7 +57,7 @@ pub const LEGACY_VEC_DROP: &str = "CALL DROP_VECTOR_INDEX('Chunk','chunk_vec')";
 // short heading with its body, e.g. "# Pooling\n\nPgBouncer runs..."
 // verbatim) — so `fts_body` existed only to give it newline-free text to
 // read. That whole path is retired now that the pack serves BM25 from its
-// own impact-ordered postings (`src/pack/`), verified against lbug's own
+// own impact-ordered postings (`src/shared/infrastructure/pack/`), verified against lbug's own
 // `stem(w,'porter')` over the live corpus with 0 mismatches across 37,358
-// distinct token types. `Store::fts_search` errors, naming the pack, rather
+// distinct token types. `IndexReader::fts_search` errors, naming the pack, rather
 // than silently returning nothing — see its doc comment.

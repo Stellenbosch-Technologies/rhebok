@@ -1,5 +1,5 @@
 use crate::config::{EmbedConfig, KeepAlive};
-use crate::model::{Chunk, Document};
+use crate::shared::domain::model::{Chunk, Document};
 use anyhow::Result;
 
 const SUMMARY_EXCERPT_CHARS: usize = 6000;
@@ -177,7 +177,7 @@ impl Enricher {
             self.add_blurbs(client, doc, chunks);
         }
         let summarized = doc.source_type.can_carry_a_summary()
-            && crate::model::wants_a_summary(&self.summaries, chunks.len())
+            && crate::shared::domain::model::wants_a_summary(&self.summaries, chunks.len())
             && self.add_summary(client, doc, chunks);
         Ok(Enriched { summarized })
     }

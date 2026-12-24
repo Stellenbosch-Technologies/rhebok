@@ -1,6 +1,6 @@
 use super::error::{MemoryAmbiguous, MemoryNotFound};
-use crate::model::{Document, SourceType};
 use crate::shared::domain::memory_facts::{MemoryFacts, MemoryKind, Origin};
+use crate::shared::domain::model::{Document, SourceType};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

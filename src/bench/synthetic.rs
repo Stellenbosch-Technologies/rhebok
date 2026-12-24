@@ -1,9 +1,9 @@
 use crate::config::{Config, Profile, Surface};
 use crate::embed::Embedder;
-use crate::model::{Chunk, Document};
-use crate::pack::records::Record;
-use crate::pack::Pack;
 use crate::retrieve::Retriever;
+use crate::shared::domain::model::{Chunk, Document};
+use crate::shared::infrastructure::pack::records::Record;
+use crate::shared::infrastructure::pack::Pack;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -299,7 +299,10 @@ pub fn hook_retriever(
     let embedder = QueryEmbedder::new(model_id.to_string(), dims, queries);
     Ok(
         Retriever::packed(pack, Box::new(embedder), cfg.embed.ollama_url.clone())
-            .with_memory(Ok(None::<crate::pack::Pack>), cfg.memory.clone())
+            .with_memory(
+                Ok(None::<crate::shared::infrastructure::pack::Pack>),
+                cfg.memory.clone(),
+            )
             .with_weights(cfg.weights_for(Surface::Hook))
             .with_entity_links(cfg.entities.follows_links())
             .with_entity_matches(cfg.entities.matches_query()),

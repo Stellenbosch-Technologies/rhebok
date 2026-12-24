@@ -1,3 +1,4 @@
+use super::index_paths::IndexPaths;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -13,7 +14,7 @@ fn safe_session(session: &str) -> Option<&str> {
 }
 
 pub fn marker(db: &Path, session: &str) -> Option<PathBuf> {
-    safe_session(session).map(|s| db.with_extension(format!("mod.{s}")))
+    safe_session(session).map(|s| IndexPaths::of(db).session_marker(s))
 }
 
 pub fn mark_mod_running(db: &Path, session: &str) -> std::io::Result<bool> {
@@ -29,10 +30,10 @@ pub fn mod_is_running(db: &Path, session: &str) -> bool {
 }
 
 pub fn sweep_stale_markers(db: &Path, max_age: Duration) {
-    let (Some(dir), Some(stem)) = (db.parent(), db.file_stem().and_then(|s| s.to_str())) else {
+    let (Some(dir), Some(prefix)) = (db.parent(), IndexPaths::of(db).session_marker_prefix())
+    else {
         return;
     };
-    let prefix = format!("{stem}.mod.");
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };

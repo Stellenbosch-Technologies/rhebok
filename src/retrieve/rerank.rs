@@ -1,4 +1,4 @@
-use crate::store::Hit;
+use crate::shared::domain::hit::Hit;
 
 pub struct Reranker {
     url: String,
