@@ -1,4 +1,4 @@
-use crate::model::{Chunk, Document};
+use crate::model::{Chunk, Document, SourceType};
 use text_splitter::{ChunkConfig, MarkdownSplitter};
 
 pub struct Chunker {
@@ -31,14 +31,21 @@ impl Chunker {
 
         let pages = doc.meta.get("pages").and_then(|p| p.as_array()).cloned();
 
-        let items: Vec<(usize, &str)> = splitter
-            .chunk_indices(&doc.text)
+        let sections: Vec<(usize, &str)> = splitter.chunk_indices(&doc.text).collect();
+        let prose: Vec<(usize, &str)> = sections
+            .iter()
+            .copied()
             // A heading is its own semantic unit, so the splitter emits chunks that
             // are nothing but a heading line. Those carry no information: they get
             // embedded, occupy index space, and can match a query while returning
             // nothing. Drop them; the heading survives as the next chunk's prefix.
             .filter(|(_, text)| !is_heading_only(text))
             .collect();
+        let items = if prose.is_empty() && doc.source_type == SourceType::Memory {
+            sections
+        } else {
+            prose
+        };
 
         // The splitter greedily merges a short section's heading together with
         // its own body into a single chunk (e.g. a small "# Doc" H1 plus its

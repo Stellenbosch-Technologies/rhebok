@@ -1191,6 +1191,7 @@ mod tests {
                 source_hash: None,
                 source_stamp: None,
             }),
+            memory_text: None,
             superseded_by: None,
         };
         let hit = mounted_hit("team", record, 0.5, 0.5);
@@ -1569,6 +1570,7 @@ mod tests {
             lifecycle: Default::default(),
             last_used: None,
             memory: None,
+            memory_text: None,
             superseded_by: None,
         }
     }

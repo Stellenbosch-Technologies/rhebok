@@ -13,7 +13,7 @@ pub use application::commands::import_memories::{
     shared_bulk_embedder, Embedders, ImportMemories, ImportMemoriesHandler,
 };
 pub use application::commands::promote_memory::{PromoteMemory, PromoteMemoryHandler};
-pub use application::commands::rebuild_memories::RebuildMemoriesHandler;
+pub use application::commands::rebuild_memories::{RebuildMemoriesHandler, Rebuilt};
 pub use application::commands::republish_memory_pack::RepublishMemoryPackHandler;
 pub use application::commands::save_memory::{SaveMemory, SaveMemoryBuilder, SaveMemoryHandler};
 pub use application::queries::count_memories::CountMemoriesHandler;

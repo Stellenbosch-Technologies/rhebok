@@ -1432,8 +1432,19 @@ fn main() -> Result<()> {
             MemoryCmd::Rebuild => {
                 let embedders = shared_bulk_embedder(&cfg)?;
                 let repository = MemoryRepository::at_default_root();
-                let n = RebuildMemoriesHandler::new(&repository, &embedders, &cfg).handle()?;
-                println!("rebuilt {n} memories with {}", cfg.embed.model);
+                let rebuilt =
+                    RebuildMemoriesHandler::new(&repository, &embedders, &cfg).handle()?;
+                if let Some(kept) = &rebuilt.unreadable_store {
+                    println!(
+                        "the memory store could not be read, so its memories were restored from \
+                         the last published copy; the unreadable store is kept at {}",
+                        kept.display()
+                    );
+                }
+                println!(
+                    "rebuilt {} memories with {}",
+                    rebuilt.memories, cfg.embed.model
+                );
             }
         },
         Cmd::AuditInjections { root } => {

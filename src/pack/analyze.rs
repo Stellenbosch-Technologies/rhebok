@@ -186,7 +186,7 @@ impl S {
             && self.cons(i)
             && !self.cons(i - 1)
             && self.cons(i - 2)
-            && !matches!(self.b[i], b'w' | b'x' | b'y')
+            && !matches!(self.b[i], b'w'..=b'y')
     }
 
     fn ends(&mut self, s: &str) -> bool {

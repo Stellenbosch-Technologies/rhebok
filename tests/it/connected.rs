@@ -34,6 +34,7 @@ fn record(n: usize, ord: usize) -> rhebok::pack::records::Record {
         lifecycle: Default::default(),
         last_used: None,
         memory: None,
+        memory_text: None,
         superseded_by: None,
     }
 }

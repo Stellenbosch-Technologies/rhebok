@@ -734,6 +734,37 @@ fn memories_are_backed_up_and_restored_when_the_store_is_gone() {
 }
 
 #[test]
+fn a_memory_store_left_aside_by_an_interrupted_swap_is_backed_up_and_never_overwritten() {
+    let fx = Fixture::new();
+    seed_memory(&fx, b"backed up", None);
+    let live = fx.memory().join("db");
+    let aside = fx.memory().join("db.old");
+    std::fs::rename(&live, &aside).unwrap();
+    let remote = FakeRemote::new();
+    back_up(&files_only(), &remote, None).unwrap();
+    assert_eq!(read_memory_store(&fx), b"backed up".to_vec());
+
+    seed_memory(&fx, b"written since", None);
+    std::fs::rename(&live, &aside).unwrap();
+    let stats = restore(&files_only(), &remote, None, &files()).unwrap();
+    assert_eq!(stats.memory, MemoryOutcome::KeptLocal);
+
+    let replacing = RestoreOptions {
+        memories: true,
+        ..files()
+    };
+    let stats = restore(&files_only(), &remote, None, &replacing).unwrap();
+    let MemoryOutcome::Replaced { previous } = stats.memory else {
+        panic!("expected Replaced, got {:?}", stats.memory)
+    };
+    assert_eq!(
+        std::fs::read(previous.join("graph.kz")).unwrap(),
+        b"written since".to_vec()
+    );
+    assert_eq!(read_memory_store(&fx), b"backed up".to_vec());
+}
+
+#[test]
 fn force_leaves_an_existing_memory_store_alone_and_memories_replaces_it_keeping_the_local_one() {
     let fx = Fixture::new();
     seed_memory(&fx, b"backed up", None);

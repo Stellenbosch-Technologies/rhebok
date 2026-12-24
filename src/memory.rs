@@ -74,7 +74,8 @@ pub fn import_at(
 }
 
 pub fn rebuild_at(root: &Path, cfg: &Config, embedders: Embedders) -> Result<usize> {
-    RebuildMemoriesHandler::new(&MemoryRepository::at(root), embedders, cfg).handle()
+    let rebuilt = RebuildMemoriesHandler::new(&MemoryRepository::at(root), embedders, cfg).handle();
+    rebuilt.map(|rebuilt| rebuilt.memories)
 }
 
 pub fn republish_an_outdated_pack_at(root: &Path, dims: usize) -> Result<bool> {

@@ -737,6 +737,7 @@ fn name_record(chunk_id: &str, text: &str) -> rhebok::pack::records::Record {
         lifecycle: Default::default(),
         last_used: None,
         memory: None,
+        memory_text: None,
         superseded_by: None,
     }
 }

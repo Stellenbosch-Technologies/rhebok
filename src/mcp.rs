@@ -1728,9 +1728,9 @@ impl RhebokTools {
                        outright; a memory you save below the configured floor (80 by default) is \
                        refused.\n\nBehavior: the text is sent to the configured embedding server, \
                        so a save fails while that server is unreachable; the memory itself stays \
-                       on this machine. A memory almost the same as one of the same kind (cosine \
-                       similarity 0.94 or more by default) replaces it, and the replaced memory \
-                       is deleted with no undo. Lessons appear at the start of every session in \
+                       on this machine. A memory almost the same as one of the same kind and scope \
+                       (cosine similarity 0.94 or more by default) replaces it, and the replaced \
+                       memory is deleted with no undo. Lessons appear at the start of every session in \
                        their project; every kind can be retrieved on later prompts.\n\nReturns: \
                        `status` saved, replaced, duplicate or rejected; the memory's `id`, which \
                        rhebok_delete_memory takes; the id and title of a memory it replaced; and \

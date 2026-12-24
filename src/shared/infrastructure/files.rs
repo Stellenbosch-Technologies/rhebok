@@ -57,6 +57,16 @@ pub(crate) fn publish_shadow(live: &std::path::Path, shadow: &std::path::Path) -
     Ok(())
 }
 
+pub fn sync_files_in(dir: &Path) -> Result<()> {
+    for entry in std::fs::read_dir(dir).with_context(|| format!("read {}", dir.display()))? {
+        let path = entry?.path();
+        std::fs::File::open(&path)
+            .and_then(|file| file.sync_all())
+            .with_context(|| format!("sync {}", path.display()))?;
+    }
+    Ok(())
+}
+
 static TEMP_COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 pub fn staging_path(path: &Path) -> PathBuf {

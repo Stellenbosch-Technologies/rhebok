@@ -8,6 +8,27 @@ another process swaps it in. Before this, two processes could both save nearly
 the same lesson. `tests/it/memory_concurrency.rs` pins
 it.
 
+**A write never touches the live store.** lbug can leave a write-ahead log it
+cannot read when the process is killed, and then no open succeeds. So every
+write goes through `StoreDraft`: copy `db` to `db.new`, change and pack the
+copy, then swap `db` and `pack` in by rename. Never call `Store::open` on
+`store_dir`. A process killed between the two renames of a swap leaves only
+`db.old` or `pack.old`; `acquire_lock` puts it back before anything else
+runs, and a reader without the lock reads it in place. A store that is
+already unreadable is refilled by `rhebok memory rebuild` from the pack, and
+the unreadable copy is kept as `db.unreadable-<time>`.
+`tests/it/memory_safety.rs` pins all of this, with real kills.
+
+**A memory's text is `memory_text`, not the text of a chunk.** The chunker
+splits a memory at its headings, so a pack row holds one section of it. Every
+memory row also carries the whole text. A pack without it comes from an older
+version: `list` joins its sections, and the next write or `rhebok index`
+republishes it from the store.
+
+**A near duplicate counts only within its own scope.** Global memories replace
+global ones, and a project's memories replace that project's. Two folders of
+one configured project are the same scope.
+
 **Lessons say who saved them, and none claims the user's authority.**
 `rhebok_save_memory` lets the agent write lessons itself. So the SessionStart
 `<rhebok-lessons>` block (`LESSONS_HEADER` in `application/queries/show_lessons.rs`) says the

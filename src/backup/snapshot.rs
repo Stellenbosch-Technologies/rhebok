@@ -93,7 +93,7 @@ pub const MEMORY_STORE_DIR: &str = "db";
 pub const MEMORY_PACK_DIR: &str = "pack";
 
 pub fn archive_memory(root: &Path, workdir: &Path) -> Result<Option<Archive>> {
-    if !crate::contexts::memory::store_dir(root).exists() {
+    if !crate::contexts::memory::MemoryReader::at(root).has_a_store() {
         return Ok(None);
     }
     let staging = workdir.join("memory-snapshot");

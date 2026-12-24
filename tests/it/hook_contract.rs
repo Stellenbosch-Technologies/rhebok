@@ -466,6 +466,7 @@ fn publish_a_refused_pack(db: &std::path::Path) {
                     lifecycle: Default::default(),
                     last_used: None,
                     memory: None,
+                    memory_text: None,
                     superseded_by: None,
                 },
                 v,
