@@ -155,7 +155,7 @@ pub struct Reader {
 }
 
 impl Reader {
-    /// SAFETY: the pack is immutable once published — `reindex_swap` builds it
+    /// SAFETY: the pack is immutable once published — `reindex` builds it
     /// in a shadow directory and installs it by rename, so the bytes behind
     /// this mapping are never modified in place. A reader either maps the
     /// whole old generation or the whole new one.

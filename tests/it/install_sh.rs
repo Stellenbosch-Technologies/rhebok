@@ -134,13 +134,17 @@ fn app_release_dir(dir: &Path, record: &Path, with_app: bool) -> String {
     .unwrap();
     if with_app {
         let app = b"app archive bytes";
-        std::fs::write(dir.join(rhebok::setup::app::archive_name(t)), app).unwrap();
         std::fs::write(
-            dir.join(rhebok::setup::app::checksum_name(t)),
+            dir.join(rhebok::contexts::installation::app::archive_name(t)),
+            app,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join(rhebok::contexts::installation::app::checksum_name(t)),
             format!(
                 "{}  {}\n",
                 hex::encode(sha2::Sha256::digest(app)),
-                rhebok::setup::app::archive_name(t)
+                rhebok::contexts::installation::app::archive_name(t)
             ),
         )
         .unwrap();
@@ -166,8 +170,8 @@ fn install_sh_fetches_the_app_archive_beside_the_cli() {
         String::from_utf8_lossy(&out.stderr)
     );
     let listing = std::fs::read_to_string(&record).unwrap();
-    let name = rhebok::setup::app::archive_name(target().unwrap());
-    let sha = rhebok::setup::app::checksum_name(target().unwrap());
+    let name = rhebok::contexts::installation::app::archive_name(target().unwrap());
+    let sha = rhebok::contexts::installation::app::checksum_name(target().unwrap());
     assert!(listing.lines().any(|l| l == name), "{listing}");
     assert!(listing.lines().any(|l| l == sha), "{listing}");
 }

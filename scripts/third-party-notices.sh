@@ -153,8 +153,8 @@ fi
     printf 'reproduced in full in the Rust crates section above.\n\n'
 
     printf '## English word list\n\n'
-    printf 'rhebok embeds a word list derived from SCOWL (src/entities/common_words.txt).\n\n'
-    fenced src/entities/common_words.NOTICE.txt
+    printf 'rhebok embeds a word list derived from SCOWL (src/contexts/corpus/domain/entities/common_words.txt).\n\n'
+    fenced src/contexts/corpus/domain/entities/common_words.NOTICE.txt
 
     if $app; then
         printf '## Lucide icons\n\n'

@@ -1,5 +1,6 @@
 use super::lifecycle::Lifecycle;
 use super::memory_facts::MemoryFacts;
+use super::scores::{FusionScore, Relevance};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone)]
@@ -11,18 +12,10 @@ pub struct Hit {
     pub uri: String,
     pub title: String,
     pub page_no: Option<i64>,
-    /// Fused rank value. Drives ORDER. Not comparable across pipelines: RRF sums
-    /// land in ~0.015-0.049, a reranked hit is exactly 1.0 or 0.0.
-    pub score: f32,
-    /// Semantic similarity in [0,1]. Drives the injection GATE.
-    ///
-    /// `score` cannot serve this purpose: RRF's maximum is about 0.049, so any
-    /// human-meaningful threshold (0.55, 0.4) rejects every hit and the prompt
-    /// hook silently injects nothing, forever, with no error. Vector search sets
-    /// this from the cosine similarity it already computes; BM25 and graph
-    /// expansion have no similarity of their own and set 0.0; fusion keeps the
-    /// MAX across merged duplicates; the reranker overwrites it with its verdict.
-    pub relevance: f32,
+    /// Drives ORDER among candidates. See `FusionScore`.
+    pub score: FusionScore,
+    /// Drives the injection GATE and the final order. See `Relevance`.
+    pub relevance: Relevance,
     /// Which loader produced the document: `markdown`, `pdf`, `web`,
     /// `transcript`. Retrieval treats these differently — see `source_weight`.
     pub source_type: String,
@@ -33,7 +26,7 @@ pub struct Hit {
     /// path already holds the whole `inbound_link_counts` map, which also
     /// covers graph-expanded hits that have no pack row at all. `rank_weight`
     /// reads exactly one of the two sources, never a mixture — see
-    /// `retrieve::Authority`.
+    /// `ranking::Authority`.
     ///
     /// Not a ranking signal on its own. It is `authority_lift`'s numerator,
     /// and `authority_lift` returns exactly 1.0 whenever authority is off, so

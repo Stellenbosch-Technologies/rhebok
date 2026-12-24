@@ -2,7 +2,7 @@
 //!
 //! `tests/transcript_settle.rs` pins `discover_stat_first`, which is where the
 //! decision lives. Nothing there can catch the two failures that actually
-//! shipped, because both are in what `reindex_swap_with` does with that
+//! shipped, because both are in what `reindex` does with that
 //! decision afterwards:
 //!
 //!   * `rhebok index --reindex` REMOVED every live transcript from the index.
@@ -319,7 +319,7 @@ fn the_deferral_line_reaches_stderr_on_a_real_run() {
 #[test]
 fn a_deferred_transcript_is_counted_as_skipped_on_both_paths() {
     // Two code paths add `deferred.len()` to the skip count — the
-    // unchanged-corpus fast path in `reindex_swap_with`, and the real build
+    // unchanged-corpus fast path in `reindex`, and the real build
     // below it — and deleting BOTH left the suite green. The number is
     // user-facing: `indexed: 0 added, 0 updated, N skipped` is how a run says
     // it looked at something and chose not to read it.

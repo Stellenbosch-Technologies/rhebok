@@ -1,12 +1,12 @@
 use crate::common;
 
-use rhebok::backup::crypto::Key;
-use rhebok::backup::manifest::{blob_key, index_key, memory_key, IndexEntry, Manifest};
-use rhebok::backup::remote::{FakeRemote, Remote};
-use rhebok::backup::{
+use rhebok::contexts::backup::crypto::Key;
+use rhebok::contexts::backup::manifest::{blob_key, index_key, memory_key, IndexEntry, Manifest};
+use rhebok::contexts::backup::remote::{FakeRemote, Remote};
+use rhebok::contexts::backup::{
     back_up, resolve_generation, restore, MemoryOutcome, RestoreOptions, RestoreStats,
 };
-use rhebok::config::{BackupConfig, Config};
+use rhebok::shared::domain::config::{BackupConfig, Config};
 use std::path::PathBuf;
 
 const CONFIG: &str = "sources = []\n";
@@ -451,7 +451,7 @@ fn restoring_the_index_while_indexing_runs_is_refused_and_changes_nothing() {
     back_up(&with_index(), &remote, None).unwrap();
     seed_index(&fx.db(), b"live");
 
-    let _indexing = rhebok::index::IndexLock::acquire(&fx.db()).unwrap();
+    let _indexing = rhebok::contexts::corpus::IndexLock::acquire(&fx.db()).unwrap();
     let opts = RestoreOptions {
         index: true,
         ..files()
@@ -479,7 +479,7 @@ fn a_substituted_index_snapshot_is_refused_and_the_live_index_survives() {
     let elsewhere = tempfile::tempdir().unwrap();
     let other_db = elsewhere.path().join("db");
     seed_index(&other_db, b"a different, perfectly valid index");
-    let substitute = rhebok::backup::snapshot::archive_index(&other_db, elsewhere.path())
+    let substitute = rhebok::contexts::backup::snapshot::archive_index(&other_db, elsewhere.path())
         .unwrap()
         .unwrap();
     remote
@@ -854,7 +854,7 @@ fn a_dry_run_proves_the_memory_snapshot_decrypts_and_writes_nothing() {
 fn a_backup_waits_for_no_memory_write_and_fails_loudly_while_one_holds_the_lock() {
     let fx = Fixture::new();
     seed_memory(&fx, b"mid-write", None);
-    let _writing = rhebok::index::IndexLock::acquire(&fx.memory_store()).unwrap();
+    let _writing = rhebok::contexts::corpus::IndexLock::acquire(&fx.memory_store()).unwrap();
     let remote = FakeRemote::new();
 
     let err = format!("{:#}", back_up(&files_only(), &remote, None).unwrap_err());
@@ -874,7 +874,7 @@ fn restoring_memories_while_a_memory_write_holds_the_lock_changes_nothing() {
     seed_memory(&fx, b"live", None);
     std::fs::write(fx.config(), "edited since the backup\n").unwrap();
 
-    let _writing = rhebok::index::IndexLock::acquire(&fx.memory_store()).unwrap();
+    let _writing = rhebok::contexts::corpus::IndexLock::acquire(&fx.memory_store()).unwrap();
     let forced = RestoreOptions {
         force: true,
         memories: true,
@@ -905,7 +905,7 @@ fn pruning_keeps_the_memory_snapshot_a_surviving_generation_needs_and_drops_the_
     let current = manifest_of(&remote, &second).memory.unwrap();
     assert_ne!(old.hash, current.hash);
 
-    let stats = rhebok::backup::prune(&remote, 1, 1).unwrap();
+    let stats = rhebok::contexts::backup::prune(&remote, 1, 1).unwrap();
     assert_eq!(stats.memory_deleted, 1);
     assert!(remote.get_bytes(&memory_key(None, &old.hash)).is_err());
     assert!(remote.get_bytes(&memory_key(None, &current.hash)).is_ok());
@@ -1115,12 +1115,12 @@ fn memories_are_checked_against_the_config_the_same_restore_brings_back() {
 fn a_generation_name_round_trips_through_its_created_at() {
     let mut m = Manifest::new(None);
     m.created_at = "2026-11-16T18:03:42.123Z".into();
-    let parsed = rhebok::backup::manifest::created_at_of(&m.generation_key()).unwrap();
+    let parsed = rhebok::contexts::backup::manifest::created_at_of(&m.generation_key()).unwrap();
     assert_eq!(
         parsed.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
         m.created_at
     );
-    assert!(rhebok::backup::manifest::created_at_of("manifest/latest.json").is_none());
+    assert!(rhebok::contexts::backup::manifest::created_at_of("manifest/latest.json").is_none());
 }
 
 #[test]
@@ -1216,7 +1216,7 @@ fn a_latest_pointer_planted_far_in_the_future_cannot_date_the_next_backup() {
 
     let generation = back_up(&files_only(), &remote, None).unwrap().generation;
 
-    let dated = rhebok::backup::manifest::created_at_of(&generation).unwrap();
+    let dated = rhebok::contexts::backup::manifest::created_at_of(&generation).unwrap();
     assert!(
         dated >= before - chrono::Duration::seconds(1),
         "{generation}"

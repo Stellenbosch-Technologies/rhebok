@@ -67,7 +67,7 @@ fn reaped(mut child: std::process::Child) -> u32 {
 }
 
 fn alive(pid: u32) -> bool {
-    rhebok::index::pid_is_alive(pid)
+    rhebok::contexts::corpus::pid_is_alive(pid)
 }
 
 fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
@@ -185,17 +185,17 @@ fn restart_stops_a_running_index_and_starts_it_again_with_the_same_arguments() {
     );
     let _old = KillOnDrop(old);
     wait_for("the index to take the lock", || {
-        rhebok::index::IndexLock::holder(&db) == Some(old)
+        rhebok::contexts::corpus::IndexLock::holder(&db) == Some(old)
     });
 
     let (ok, out) = sandbox.restart();
     let deadline = Instant::now() + Duration::from_secs(30);
     let mut new = None;
     while new.is_none() && Instant::now() < deadline {
-        new = rhebok::index::IndexLock::holder(&db).filter(|pid| *pid != old);
+        new = rhebok::contexts::corpus::IndexLock::holder(&db).filter(|pid| *pid != old);
         std::thread::sleep(Duration::from_millis(50));
     }
-    let argv = new.and_then(rhebok::restart::argv_of);
+    let argv = new.and_then(rhebok::contexts::installation::restart::argv_of);
     if let Some(pid) = new {
         kill(pid);
     }
@@ -244,7 +244,7 @@ fn a_dashboard_record_whose_process_is_gone_is_swept_and_not_restarted() {
     let record = db.with_extension(format!("dashboard.{pid}"));
     std::fs::write(&record, r#"{"port":1}"#).unwrap();
 
-    assert!(rhebok::restart::running_dashboards(&db).is_empty());
+    assert!(rhebok::contexts::installation::restart::running_dashboards(&db).is_empty());
     assert!(!record.exists(), "the stale record was left behind");
 }
 
@@ -281,7 +281,7 @@ fn argv_of_reads_a_live_process_arguments_including_spaces() {
     let _cleanup = KillOnDrop(pid);
     let mut argv = None;
     wait_for("the shell's arguments to be readable", || {
-        argv = rhebok::restart::argv_of(pid);
+        argv = rhebok::contexts::installation::restart::argv_of(pid);
         argv.is_some()
     });
     assert_eq!(
@@ -295,8 +295,11 @@ fn procargs2_parsing_skips_the_exec_path_and_its_padding() {
     let mut buf = 2i32.to_ne_bytes().to_vec();
     buf.extend_from_slice(b"/opt/bin/rhebok\0\0\0\0rhebok\0dashboard\0HOME=/x\0");
     assert_eq!(
-        rhebok::restart::parse_procargs2(&buf).unwrap(),
+        rhebok::contexts::installation::restart::parse_procargs2(&buf).unwrap(),
         ["rhebok", "dashboard"]
     );
-    assert_eq!(rhebok::restart::parse_procargs2(&buf[..10]), None);
+    assert_eq!(
+        rhebok::contexts::installation::restart::parse_procargs2(&buf[..10]),
+        None
+    );
 }

@@ -1,8 +1,8 @@
 use crate::common;
 
-use rhebok::backup::snapshot::{archive_index, collect, copy_index_under_lock};
-use rhebok::config::Config;
-use rhebok::index::IndexLock;
+use rhebok::contexts::backup::snapshot::{archive_index, collect, copy_index_under_lock};
+use rhebok::contexts::corpus::IndexLock;
+use rhebok::shared::domain::config::Config;
 use sha2::{Digest, Sha256};
 
 fn seed(dir: &std::path::Path, golden: bool) {
@@ -152,7 +152,7 @@ fn a_held_index_lock_stops_the_archive() {
     let work = dir.path().join("work");
     std::fs::create_dir_all(&work).unwrap();
 
-    let held = rhebok::index::IndexLock::acquire(&db).expect("lock is free");
+    let held = rhebok::contexts::corpus::IndexLock::acquire(&db).expect("lock is free");
     let err = archive_index(&db, &work).unwrap_err().to_string();
     assert!(err.contains("index"), "must name the cause: {err}");
     drop(held);

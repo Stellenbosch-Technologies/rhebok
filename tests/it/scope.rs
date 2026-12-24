@@ -196,7 +196,7 @@ fn explain_names_the_rule_that_decided() {
 fn a_large_scope_is_searched_by_the_filtered_index_and_still_stays_inside() {
     use rhebok::shared::infrastructure::pack::records::Record;
     use rhebok::shared::infrastructure::pack::scope::RowSet;
-    use rhebok::shared::infrastructure::pack::{Pack, EXACT_SCOPE_ROWS};
+    use rhebok::shared::infrastructure::pack::{Pack, PackBuilder, EXACT_SCOPE_ROWS};
     let t = tempfile::tempdir().unwrap();
     let dims = 8;
     let rows = EXACT_SCOPE_ROWS * 2 + 1000;
@@ -225,15 +225,10 @@ fn a_large_scope_is_searched_by_the_filtered_index_and_still_stays_inside() {
         };
         data.push((record, v));
     }
-    Pack::build(
-        t.path(),
-        "fake@8",
-        dims,
-        data,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
+    PackBuilder::new(t.path(), "fake@8", dims)
+        .rows(data)
+        .build()
+        .unwrap();
     let pack = Pack::open(t.path(), "fake@8", dims).unwrap();
     let mut scope = RowSet::empty(rows);
     for row in (0..rows).filter(|r| r % 2 == 0) {

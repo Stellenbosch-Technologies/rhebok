@@ -253,10 +253,11 @@ fn publish_a_refused_pack(db: &std::path::Path) {
     use rhebok::shared::infrastructure::pack::records::Record;
 
     std::fs::create_dir_all(db).unwrap();
-    let cfg = rhebok::config::Config::default();
+    let cfg = rhebok::shared::domain::config::Config::default();
     let dims = cfg.embed.dimensions;
-    let model_id =
-        rhebok::embed::Embedder::model_id(&rhebok::embed::OllamaEmbedder::new(&cfg.embed));
+    let model_id = rhebok::contexts::embedding::Embedder::model_id(
+        &rhebok::contexts::embedding::OllamaEmbedder::new(&cfg.embed),
+    );
 
     // Sorted by `chunk_id`: `Pack::build` refuses anything else.
     let rows: Vec<(Record, Vec<f32>)> = (0..3)
@@ -284,15 +285,10 @@ fn publish_a_refused_pack(db: &std::path::Path) {
             )
         })
         .collect();
-    rhebok::shared::infrastructure::pack::Pack::build(
-        db,
-        &model_id,
-        dims,
-        rows,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
+    rhebok::shared::infrastructure::pack::PackBuilder::new(db, &model_id, dims)
+        .rows(rows)
+        .build()
+        .unwrap();
 
     let mut m = rhebok::shared::infrastructure::pack::manifest::Manifest::read(db).unwrap();
     m.analyzer = "something-else/9".into();
@@ -390,10 +386,11 @@ fn publish_a_pack_with_a_mismatched_status_file(db: &std::path::Path) -> (String
     use rhebok::shared::infrastructure::pack::records::Record;
 
     std::fs::create_dir_all(db).unwrap();
-    let cfg = rhebok::config::Config::default();
+    let cfg = rhebok::shared::domain::config::Config::default();
     let dims = cfg.embed.dimensions;
-    let model_id =
-        rhebok::embed::Embedder::model_id(&rhebok::embed::OllamaEmbedder::new(&cfg.embed));
+    let model_id = rhebok::contexts::embedding::Embedder::model_id(
+        &rhebok::contexts::embedding::OllamaEmbedder::new(&cfg.embed),
+    );
 
     let n = 3;
     let rows: Vec<(Record, Vec<f32>)> = (0..n)
@@ -421,15 +418,10 @@ fn publish_a_pack_with_a_mismatched_status_file(db: &std::path::Path) -> (String
             )
         })
         .collect();
-    rhebok::shared::infrastructure::pack::Pack::build(
-        db,
-        &model_id,
-        dims,
-        rows,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
+    rhebok::shared::infrastructure::pack::PackBuilder::new(db, &model_id, dims)
+        .rows(rows)
+        .build()
+        .unwrap();
 
     // Overwrite the side-file `Pack::build` just wrote with one covering
     // `n - 1` rows instead of `n` — a real generation mismatch, not a
@@ -459,10 +451,11 @@ fn publish_a_pack_with_a_corrupt_status_file(db: &std::path::Path) -> (String, u
     use rhebok::shared::infrastructure::pack::records::Record;
 
     std::fs::create_dir_all(db).unwrap();
-    let cfg = rhebok::config::Config::default();
+    let cfg = rhebok::shared::domain::config::Config::default();
     let dims = cfg.embed.dimensions;
-    let model_id =
-        rhebok::embed::Embedder::model_id(&rhebok::embed::OllamaEmbedder::new(&cfg.embed));
+    let model_id = rhebok::contexts::embedding::Embedder::model_id(
+        &rhebok::contexts::embedding::OllamaEmbedder::new(&cfg.embed),
+    );
 
     let n = 3;
     let rows: Vec<(Record, Vec<f32>)> = (0..n)
@@ -490,15 +483,10 @@ fn publish_a_pack_with_a_corrupt_status_file(db: &std::path::Path) -> (String, u
             )
         })
         .collect();
-    rhebok::shared::infrastructure::pack::Pack::build(
-        db,
-        &model_id,
-        dims,
-        rows,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
+    rhebok::shared::infrastructure::pack::PackBuilder::new(db, &model_id, dims)
+        .rows(rows)
+        .build()
+        .unwrap();
 
     // Overwrite the side-file with a 16-byte header (long enough to pass the
     // truncation check) whose first 8 bytes are not the magic `BRNSTAT1` —
@@ -737,7 +725,7 @@ fn search_reports_a_packless_index_on_stderr_instead_of_answering_empty() {
 /// It reads as run-to-run nondeterminism in retrieval, which sends you looking
 /// at the wrong code entirely.
 ///
-/// Same trigger as the hook's test, and for the same reason: `retrieve::run`'s
+/// Same trigger as the hook's test, and for the same reason: `Retriever::run`'s
 /// clock starts before the query embed, so a stub holding every response for
 /// 500ms blows the 220ms budget deterministically — no timing luck, no live
 /// Ollama.

@@ -7,8 +7,8 @@
 //! load-bearing, because the codebase has shipped tests whose surviving
 //! assertion also passed with the feature deleted.
 
-use rhebok::bench::{golden_path, parse_golden, Case, MIN_NEGATIVE_CASES};
-use rhebok::golden::{
+use rhebok::contexts::evaluation::bench::{golden_path, parse_golden, Case, MIN_NEGATIVE_CASES};
+use rhebok::contexts::evaluation::golden::{
     blank_queries, check_cases, choose_seeds, contradictory_cases, duplicate_queries, fatal_errors,
     init_path, load_cases, starter_toml, title_echoes, title_overlap, unnamed_cases, verbatim_run,
     CorpusView, Doc, Problem, Report, Severity, MIN_TITLE_TERMS, SEED_CASES, TITLE_ECHO_THRESHOLD,

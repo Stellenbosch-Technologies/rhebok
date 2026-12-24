@@ -458,7 +458,7 @@ fn concurrent_searches_at_different_efs_do_not_corrupt_or_fail() {
     });
 }
 
-use rhebok::shared::infrastructure::pack::Pack;
+use rhebok::shared::infrastructure::pack::{Pack, PackBuilder};
 
 fn build_pack(dir: &std::path::Path, n: usize) {
     build_pack_with_links(dir, n, &Default::default());
@@ -473,15 +473,11 @@ fn build_pack_with_links(
     inbound: &std::collections::HashMap<String, u32>,
 ) {
     let rows: Vec<(Record, Vec<f32>)> = (0..n).map(|i| (rec(i), basis(8, i))).collect();
-    Pack::build(
-        dir,
-        "qwen3-embedding:0.6b@512+qwen3",
-        8,
-        rows,
-        inbound,
-        &Default::default(),
-    )
-    .unwrap();
+    PackBuilder::new(dir, "qwen3-embedding:0.6b@512+qwen3", 8)
+        .rows(rows)
+        .inbound_links(inbound.clone())
+        .build()
+        .unwrap();
 }
 
 /// `build_pack`, with a lifecycle map. Split out for the same reason
@@ -493,15 +489,11 @@ fn build_pack_with_lifecycles(
     lifecycles: &std::collections::HashMap<String, rhebok::shared::domain::lifecycle::Lifecycle>,
 ) {
     let rows: Vec<(Record, Vec<f32>)> = (0..n).map(|i| (rec(i), basis(8, i))).collect();
-    Pack::build(
-        dir,
-        "qwen3-embedding:0.6b@512+qwen3",
-        8,
-        rows,
-        &Default::default(),
-        lifecycles,
-    )
-    .unwrap();
+    PackBuilder::new(dir, "qwen3-embedding:0.6b@512+qwen3", 8)
+        .rows(rows)
+        .lifecycles(lifecycles.clone())
+        .build()
+        .unwrap();
 }
 
 #[test]
@@ -525,7 +517,7 @@ fn a_pack_round_trips_search_and_hydration_together() {
 /// ASCENDING — the same key `weight_and_order` uses downstream, and the pack
 /// is the one vector search backend the prompt hook actually runs on.
 ///
-/// This is not about display order. `retrieve::run` seeds graph expansion from
+/// This is not about display order. `Retriever::run` seeds graph expansion from
 /// `vector_hits.iter().take(5)` — the RAW list, before any weighting or
 /// re-ordering — so the order here decides WHICH chunks get expanded.
 ///
@@ -1053,15 +1045,10 @@ fn whitespace_between_query_terms_preserves_the_single_line_ranking() {
             (record, basis(8, i))
         })
         .collect::<Vec<_>>();
-    Pack::build(
-        dir.path(),
-        model,
-        8,
-        rows,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
+    PackBuilder::new(dir.path(), model, 8)
+        .rows(rows)
+        .build()
+        .unwrap();
     let pack = Pack::open(dir.path(), model, 8).unwrap();
     let ids = |query: &str| {
         pack.bm25(query, 2)
@@ -1099,15 +1086,10 @@ fn a_row_split_by_any_whitespace_is_found_by_each_of_its_words() {
         (record, basis(8, i))
     })
     .collect::<Vec<_>>();
-    Pack::build(
-        dir.path(),
-        model,
-        8,
-        rows,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
+    PackBuilder::new(dir.path(), model, 8)
+        .rows(rows)
+        .build()
+        .unwrap();
     let pack = Pack::open(dir.path(), model, 8).unwrap();
     for word in ["tune", "connection", "pooler", "settings", "nightly"] {
         let ids = pack
@@ -1192,15 +1174,10 @@ fn build_refuses_records_not_sorted_by_chunk_id() {
     // rec(1)'s chunk_id "doc1:0" sorts after rec(0)'s "doc0:0", so writing
     // them in this order is out of sequence.
     let rows: Vec<(Record, Vec<f32>)> = vec![(rec(1), basis(8, 1)), (rec(0), basis(8, 0))];
-    let err = Pack::build(
-        d.path(),
-        "qwen3-embedding:0.6b@512+qwen3",
-        8,
-        rows,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap_err();
+    let err = PackBuilder::new(d.path(), "qwen3-embedding:0.6b@512+qwen3", 8)
+        .rows(rows)
+        .build()
+        .unwrap_err();
     assert!(
         err.to_string().contains("not sorted by chunk_id"),
         "got: {err}"
@@ -1312,15 +1289,10 @@ fn a_refused_vector_file_does_not_close_this_process_s_stdin() {
 fn build_with_every_vector_empty_publishes_no_vec_file() {
     let d = tempfile::tempdir().unwrap();
     let rows: Vec<(Record, Vec<f32>)> = (0..8).map(|i| (rec(i), Vec::new())).collect();
-    Pack::build(
-        d.path(),
-        "qwen3-embedding:0.6b@512+qwen3",
-        8,
-        rows,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
+    PackBuilder::new(d.path(), "qwen3-embedding:0.6b@512+qwen3", 8)
+        .rows(rows)
+        .build()
+        .unwrap();
 
     assert!(
         !d.path()
@@ -1353,15 +1325,10 @@ fn build_refuses_a_mix_of_embedded_and_unembedded_rows() {
     let rows: Vec<(Record, Vec<f32>)> = (0..8)
         .map(|i| (rec(i), if i < 4 { basis(8, i) } else { Vec::new() }))
         .collect();
-    let err = Pack::build(
-        d.path(),
-        "qwen3-embedding:0.6b@512+qwen3",
-        8,
-        rows,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap_err();
+    let err = PackBuilder::new(d.path(), "qwen3-embedding:0.6b@512+qwen3", 8)
+        .rows(rows)
+        .build()
+        .unwrap_err();
     assert!(err.to_string().contains("mixed pack"), "got: {err}");
     assert!(
         !d.path()
@@ -1999,16 +1966,11 @@ fn a_pack_hydrates_each_rows_last_use_from_the_usage_map() {
     )]
     .into_iter()
     .collect();
-    Pack::build_with_usage(
-        d.path(),
-        "qwen3-embedding:0.6b@512+qwen3",
-        8,
-        rows,
-        &Default::default(),
-        &Default::default(),
-        &usage,
-    )
-    .unwrap();
+    PackBuilder::new(d.path(), "qwen3-embedding:0.6b@512+qwen3", 8)
+        .rows(rows)
+        .usage(usage)
+        .build()
+        .unwrap();
 
     let p = Pack::open(d.path(), "qwen3-embedding:0.6b@512+qwen3", 8).unwrap();
     let hits = p.search(&basis(8, 3), 1, 64).unwrap();
@@ -2048,15 +2010,10 @@ fn pack_reports_document_frequency_and_rows_per_analyzed_term() {
             (r, basis(8, i))
         })
         .collect();
-    Pack::build(
-        d.path(),
-        "qwen3-embedding:0.6b@512+qwen3",
-        8,
-        rows,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
+    PackBuilder::new(d.path(), "qwen3-embedding:0.6b@512+qwen3", 8)
+        .rows(rows)
+        .build()
+        .unwrap();
     let pack = Pack::open(d.path(), "qwen3-embedding:0.6b@512+qwen3", 8).unwrap();
     let pillay = &analyze::analyze("Pillay")[0];
     let sudoku = &analyze::analyze("sudoku")[0];
@@ -2293,11 +2250,11 @@ fn pack_entities_from_another_generation_is_refused() {
         .is_none());
 }
 
-fn entity_indexer(dir: &std::path::Path, enabled: bool) -> rhebok::index::Indexer {
+fn entity_indexer(dir: &std::path::Path, enabled: bool) -> rhebok::contexts::corpus::Indexer {
     let store = rhebok::shared::infrastructure::store::IndexWriter::open(dir, 4).unwrap();
-    let mut cfg = rhebok::config::Config::default();
+    let mut cfg = rhebok::shared::domain::config::Config::default();
     cfg.entities.enabled = enabled;
-    rhebok::index::Indexer::new(
+    rhebok::contexts::corpus::Indexer::new(
         store,
         Box::new(crate::common::FakeEmbedder {
             calls: Default::default(),
@@ -2341,15 +2298,10 @@ fn publish_with_graph(
     let rows = store.all_rows_for_pack().unwrap();
     let ids: Vec<String> = rows.iter().map(|(r, _)| r.chunk_id.clone()).collect();
     std::fs::create_dir_all(dir).unwrap();
-    Pack::build(
-        dir,
-        "fake@4",
-        4,
-        rows,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
+    PackBuilder::new(dir, "fake@4", 4)
+        .rows(rows)
+        .build()
+        .unwrap();
     graph::write(dir, &ids, &store.graph_for_pack().unwrap()).unwrap();
     ids
 }
@@ -2599,15 +2551,10 @@ fn pack_with_entities(dir: &std::path::Path, mentions: &[(usize, usize, &str, &s
         .iter()
         .map(|id| (entity_record(id), Vec::new()))
         .collect();
-    Pack::build(
-        dir,
-        "fake@4",
-        4,
-        rows,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
+    PackBuilder::new(dir, "fake@4", 4)
+        .rows(rows)
+        .build()
+        .unwrap();
     graph::write(dir, &ids, &source).unwrap();
 }
 
@@ -2730,7 +2677,7 @@ fn compaction_publishes_the_same_entity_arm_and_entities_as_a_full_index() {
 
 #[test]
 fn status_names_a_pack_whose_entities_cannot_be_matched() {
-    use rhebok::status::EntityNames;
+    use rhebok::contexts::diagnostics::status::EntityNames;
     let dir = tempfile::tempdir().unwrap();
     let idx = entity_indexer(dir.path(), false);
     let notes: Vec<Document> = (0..40).map(plain_note).collect();

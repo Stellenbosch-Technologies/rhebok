@@ -1,5 +1,5 @@
-use rhebok::embed::choice::{GEMMA, QWEN3};
-use rhebok::embed::source::{parse, ModelSource};
+use rhebok::contexts::embedding::choice::{GEMMA, QWEN3};
+use rhebok::contexts::embedding::source::{parse, ModelSource};
 
 fn ollama(m: &str) -> ModelSource {
     ModelSource::Ollama(m.to_string())

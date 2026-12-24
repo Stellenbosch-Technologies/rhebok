@@ -1,3 +1,4 @@
+use crate::shared::domain::config;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -43,7 +44,7 @@ impl SourceType {
     }
 }
 
-pub fn wants_a_summary(cfg: &crate::config::EmbedConfig, chunks: usize) -> bool {
+pub fn wants_a_summary(cfg: &config::EmbedConfig, chunks: usize) -> bool {
     cfg.summarize_long_documents && chunks > cfg.long_document_chunks
 }
 

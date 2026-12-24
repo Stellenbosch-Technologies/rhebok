@@ -1,7 +1,7 @@
 use crate::common::setup;
-use rhebok::loaders::links;
-use rhebok::loaders::markdown::MarkdownLoader;
-use rhebok::loaders::web::WebLoader;
+use rhebok::contexts::corpus::loaders::links;
+use rhebok::contexts::corpus::loaders::markdown::MarkdownLoader;
+use rhebok::contexts::corpus::loaders::web::WebLoader;
 use rhebok::shared::domain::model::{Document, SourceType};
 
 fn file_uri(p: &std::path::Path) -> String {

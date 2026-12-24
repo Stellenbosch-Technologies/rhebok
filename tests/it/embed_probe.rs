@@ -1,4 +1,4 @@
-use rhebok::embed::probe::{endpoint_dimensions, endpoint_models, ollama_dimensions};
+use rhebok::contexts::embedding::probe::{endpoint_dimensions, endpoint_models, ollama_dimensions};
 use std::io::{Read, Write};
 
 fn stub(status: &'static str, body: String) -> (String, std::sync::mpsc::Receiver<String>) {

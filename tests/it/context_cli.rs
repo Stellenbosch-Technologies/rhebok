@@ -258,7 +258,9 @@ fn the_mcp_tool_ranks_and_gates_with_the_hook_surface_not_the_mcp_one() {
 
 #[test]
 fn the_tool_router_lists_rhebok_context() {
-    assert!(rhebok::mcp::RhebokTools::tools().contains(&"rhebok_get_context".to_string()));
+    assert!(
+        rhebok::interfaces::mcp::RhebokTools::tools().contains(&"rhebok_get_context".to_string())
+    );
 }
 
 #[test]
@@ -291,9 +293,13 @@ fn the_mcp_tool_scopes_to_the_project_its_cwd_names() {
 #[test]
 fn a_tool_call_searches_with_the_mcp_budget_and_the_prehook_with_the_hooks() {
     let s = indexed("");
-    let cfg = rhebok::config::Config::default();
-    let hook = cfg.profile_for(rhebok::config::Surface::Hook).budget_ms;
-    let mcp = cfg.profile_for(rhebok::config::Surface::Mcp).budget_ms;
+    let cfg = rhebok::shared::domain::config::Config::default();
+    let hook = cfg
+        .profile_for(rhebok::shared::domain::config::Surface::Hook)
+        .budget_ms;
+    let mcp = cfg
+        .profile_for(rhebok::shared::domain::config::Surface::Mcp)
+        .budget_ms;
     assert!(mcp > hook);
     let tool = mcp_call(
         &s,
@@ -332,7 +338,8 @@ fn a_prehook_call_searches_at_the_tier_the_config_names_after_the_server_started
 
 #[test]
 fn the_tool_description_says_to_use_it_before_answering_without_a_priority_rule() {
-    let text = rhebok::mcp::RhebokTools::tool_description("rhebok_get_context").unwrap();
+    let text =
+        rhebok::interfaces::mcp::RhebokTools::tool_description("rhebok_get_context").unwrap();
     assert!(text.contains("before answering"), "{text}");
     assert!(text.contains("<rhebok-context>"), "{text}");
     assert!(text.contains("rhebok_search_knowledge"), "{text}");

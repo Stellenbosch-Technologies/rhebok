@@ -1,6 +1,6 @@
 use crate::common;
 
-use rhebok::index::IndexLock;
+use rhebok::contexts::corpus::IndexLock;
 use rhebok::memory::{list_at, pack_dir, store_dir, Filter, MemoryKind};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};

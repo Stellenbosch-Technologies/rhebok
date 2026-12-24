@@ -1,8 +1,8 @@
-use rhebok::setup::agents::{claude_desktop::ClaudeDesktop, codex, cursor::Cursor, AgentEnv};
-use rhebok::setup::claude::ClaudeCli;
-use rhebok::setup::migrate::{migrate, renamed_env_text, Crontab};
+use rhebok::contexts::agents::claude::ClaudeCli;
+use rhebok::contexts::agents::{claude_desktop::ClaudeDesktop, codex, cursor::Cursor, AgentEnv};
+use rhebok::contexts::installation::migrate::{migrate, renamed_env_text, Crontab};
 #[cfg(feature = "backup")]
-use rhebok::setup::migrate::{migrated_cron_line, quoted_cron_line};
+use rhebok::contexts::installation::migrate::{migrated_cron_line, quoted_cron_line};
 use rhebok::shared::infrastructure::install_paths::Paths;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -518,7 +518,7 @@ fn an_unquoted_line_with_a_config_override_splits_at_the_program() {
 #[test]
 fn a_quoted_rhebok_backup_line_is_left_byte_identical() {
     let fx = fixture();
-    let quoted = rhebok::backup::cron_line(
+    let quoted = rhebok::contexts::backup::cron_line(
         "0 3 * * *",
         Path::new(SPACED_BIN),
         Some(Path::new(SPACED_CONFIG)),
@@ -599,13 +599,13 @@ fn a_repo_that_still_has_a_br8n_project_file_is_found() {
     std::fs::create_dir_all(&nested).unwrap();
 
     assert_eq!(
-        rhebok::project::find_repo_file(&nested),
+        rhebok::contexts::projects::find_repo_file(&nested),
         Some(repo.join(".br8n/project.toml"))
     );
 
     write(&repo.join(".rhebok/project.toml"), "name = \"new\"\n");
     assert_eq!(
-        rhebok::project::find_repo_file(&nested),
+        rhebok::contexts::projects::find_repo_file(&nested),
         Some(repo.join(".rhebok/project.toml"))
     );
 }
@@ -628,7 +628,7 @@ fn the_audit_counts_injections_made_under_the_br8n_tag() {
         &format!("{}\n{}\n", block("br8n-context"), block("rhebok-context")),
     );
 
-    let a = rhebok::audit::audit(t.path()).unwrap();
+    let a = rhebok::contexts::evaluation::audit::audit(t.path()).unwrap();
 
     assert_eq!(a.injections, 2);
 }
@@ -638,7 +638,7 @@ fn the_audit_counts_injections_made_under_the_br8n_tag() {
 fn a_backup_manifest_written_by_br8n_still_reads() {
     let json =
         r#"{"version":1,"created_at":"2026-11-01T00:00:00Z","host":"h","br8n_version":"0.1.0"}"#;
-    let m: rhebok::backup::manifest::Manifest = serde_json::from_str(json).unwrap();
+    let m: rhebok::contexts::backup::manifest::Manifest = serde_json::from_str(json).unwrap();
     assert_eq!(m.rhebok_version, "0.1.0");
 }
 
@@ -699,7 +699,8 @@ fn config_paths_into_the_moved_directory_follow_it_and_keep_their_comments() {
     let text = "sources = [\"~/notes\", \"/home/u/.config/br8n/extra\"]\n\n[backup]\n# the key\nkey_file = \"/home/u/.config/br8n/backup.key\"\n\n[backup.drive]\nclient_secret_file = \"~/.config/br8n/drive-client.json\" # from Google\n";
 
     let (updated, changes) =
-        rhebok::setup::migrate::moved_config_text(text, &moves, Some(home)).unwrap();
+        rhebok::contexts::installation::migrate::moved_config_text(text, &moves, Some(home))
+            .unwrap();
 
     assert_eq!(
         updated,
@@ -710,12 +711,15 @@ fn config_paths_into_the_moved_directory_follow_it_and_keep_their_comments() {
 
 #[test]
 fn a_migrated_s3_backup_keeps_reading_the_br8n_prefix() {
-    let (updated, _) =
-        rhebok::setup::migrate::moved_config_text("[backup.s3]\nbucket = \"b\"\n", &[], None)
-            .unwrap();
+    let (updated, _) = rhebok::contexts::installation::migrate::moved_config_text(
+        "[backup.s3]\nbucket = \"b\"\n",
+        &[],
+        None,
+    )
+    .unwrap();
     assert_eq!(updated, "[backup.s3]\nbucket = \"b\"\nprefix = \"br8n/\"\n");
 
-    assert!(rhebok::setup::migrate::moved_config_text(
+    assert!(rhebok::contexts::installation::migrate::moved_config_text(
         "[backup.s3]\nbucket = \"b\"\nprefix = \"mine/\"\n",
         &[],
         None,
@@ -769,7 +773,7 @@ fn an_existing_br8n_backup_of_an_agent_config_becomes_the_rhebok_one() {
     )
     .unwrap();
 
-    let backup = rhebok::setup::agents::files::backup_path(&file);
+    let backup = rhebok::contexts::agents::files::backup_path(&file);
     assert_eq!(read(&backup), "{\"before\": \"rhebok\"}\n");
     assert!(!file.with_file_name(original).exists());
 }
@@ -779,7 +783,7 @@ fn a_gemini_hook_left_named_br8n_is_renamed() {
     let fx = fixture();
     legacy_install(&fx);
     let e = env(&fx);
-    let file = rhebok::setup::agents::gemini::Gemini::config_file(&e);
+    let file = rhebok::contexts::agents::gemini::Gemini::config_file(&e);
     write(
         &file,
         r#"{"mcpServers":{"br8n":{"command":"/old/br8n","args":["mcp"]}},"hooks":{"BeforeAgent":[{"hooks":[{"name":"br8n","type":"command","command":"\"/old/br8n\" hook prompt --agent gemini","timeout":5000}]}]}}"#,
@@ -817,7 +821,7 @@ fn a_br8n_embed_endpoint_left_in_the_env_file_is_refused_not_ignored() {
 
 #[test]
 fn leftover_br8n_variables_are_named_with_their_replacement() {
-    let warnings = rhebok::setup::migrate::legacy_env_warnings(
+    let warnings = rhebok::contexts::installation::migrate::legacy_env_warnings(
         ["PATH", "BR8N_DB", "RHEBOK_CONFIG"]
             .into_iter()
             .map(String::from),

@@ -1,6 +1,6 @@
-use rhebok::embed::ollama::probe;
-use rhebok::embed::ollama::OllamaState;
-use rhebok::setup::ollama::{preflight, status_lines, Consent, OllamaModels};
+use rhebok::contexts::embedding::ollama::probe;
+use rhebok::contexts::embedding::ollama::OllamaState;
+use rhebok::contexts::installation::ollama::{preflight, status_lines, Consent, OllamaModels};
 use std::io::{Read, Write};
 
 fn serve(body: &'static str) -> String {
@@ -535,7 +535,7 @@ fn the_required_model_is_offered_with_yes_as_the_default_and_the_optional_one_wi
 
 #[test]
 fn an_empty_answer_takes_the_default_and_only_yes_counts_as_yes() {
-    use rhebok::setup::answer_is_yes;
+    use rhebok::contexts::installation::answer_is_yes;
     assert!(answer_is_yes("\n", true));
     assert!(!answer_is_yes("\n", false));
     assert!(answer_is_yes("  y \n", false));
@@ -598,7 +598,12 @@ const PULL_STREAM: &str = concat!(
 fn a_model_is_pulled_through_the_api_of_the_ollama_rhebok_reached() {
     let (url, requests) = serve_pull(PULL_STREAM);
     let mut progress = Vec::new();
-    rhebok::setup::ollama::pull_with_progress(&url, "qwen3-embedding:0.6b", &mut progress).unwrap();
+    rhebok::contexts::installation::ollama::pull_with_progress(
+        &url,
+        "qwen3-embedding:0.6b",
+        &mut progress,
+    )
+    .unwrap();
     let request = requests.recv().unwrap();
     assert!(request.starts_with("POST /api/pull "), "{request}");
     assert!(
@@ -620,8 +625,12 @@ fn an_error_from_ollama_fails_the_pull_with_its_reason() {
         "{\"status\":\"pulling manifest\"}\n",
         "{\"error\":\"pull model manifest: file does not exist\"}\n",
     ));
-    let e = rhebok::setup::ollama::pull_with_progress(&url, "no-such-model", &mut Vec::new())
-        .unwrap_err();
+    let e = rhebok::contexts::installation::ollama::pull_with_progress(
+        &url,
+        "no-such-model",
+        &mut Vec::new(),
+    )
+    .unwrap_err();
     let e = format!("{e:#}");
     assert!(
         e.contains("no-such-model") && e.contains("file does not exist"),
@@ -632,9 +641,12 @@ fn an_error_from_ollama_fails_the_pull_with_its_reason() {
 #[test]
 fn a_pull_that_ends_before_success_is_a_failure() {
     let (url, _requests) = serve_pull("{\"status\":\"pulling manifest\"}\n");
-    let e =
-        rhebok::setup::ollama::pull_with_progress(&url, "qwen3-embedding:0.6b", &mut Vec::new())
-            .unwrap_err();
+    let e = rhebok::contexts::installation::ollama::pull_with_progress(
+        &url,
+        "qwen3-embedding:0.6b",
+        &mut Vec::new(),
+    )
+    .unwrap_err();
     assert!(format!("{e:#}").contains("before it finished"), "{e:#}");
 }
 
@@ -643,9 +655,12 @@ fn an_unreachable_ollama_fails_the_pull_and_names_where_it_looked() {
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", l.local_addr().unwrap());
     drop(l);
-    let e =
-        rhebok::setup::ollama::pull_with_progress(&url, "qwen3-embedding:0.6b", &mut Vec::new())
-            .unwrap_err();
+    let e = rhebok::contexts::installation::ollama::pull_with_progress(
+        &url,
+        "qwen3-embedding:0.6b",
+        &mut Vec::new(),
+    )
+    .unwrap_err();
     assert!(
         format!("{e:#}").contains(&format!("{url}/api/pull")),
         "{e:#}"

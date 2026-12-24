@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 /// Recursively copies a directory. Seeds the shadow index from the live one so
 /// incremental indexing keeps working across the swap, and takes the
-/// consistent snapshot `rhebok::backup` archives — both callers need
+/// consistent snapshot `rhebok::contexts::backup` archives — both callers need
 /// `graph.kz` and `graph.kz.wal` copied as a pair.
 pub fn copy_dir(src: &std::path::Path, dst: &std::path::Path) -> Result<()> {
     std::fs::create_dir_all(dst).with_context(|| format!("create {}", dst.display()))?;
@@ -32,7 +32,7 @@ pub fn set_aside(live: &Path) -> PathBuf {
 
 /// Swaps `shadow` into `live` with a double rename, and its ENOTEMPTY retry.
 ///
-/// Factored out of `reindex_swap_with` so `compact_swap` publishes its own
+/// Factored out of `reindex` so `compact_swap` publishes its own
 /// shadow through the identical dance rather than a second copy of it that
 /// could drift. The caller must have already dropped whatever `IndexWriter` built
 /// the shadow — renaming a directory whose database lock is still held

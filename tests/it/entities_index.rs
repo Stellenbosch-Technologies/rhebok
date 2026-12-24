@@ -1,6 +1,6 @@
 use crate::common::FakeEmbedder;
-use rhebok::config::Config;
-use rhebok::index::{IndexStats, Indexer};
+use rhebok::contexts::corpus::{IndexStats, Indexer};
+use rhebok::shared::domain::config::Config;
 use rhebok::shared::domain::entity_names::EXTRACTOR_KINDS;
 use rhebok::shared::domain::model::{Document, SourceType};
 use rhebok::shared::infrastructure::store::{IndexReader, IndexWriter};
@@ -346,7 +346,7 @@ fn chunk_texts_for_extraction_lists_prose_chunks_and_never_transcripts_or_memori
 fn an_indexer_writing_the_live_store_leaves_full_passes_to_the_index() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("db");
-    let side_file = rhebok::index::extraction_stamp_path(&db);
+    let side_file = rhebok::contexts::corpus::extraction_stamp_path(&db);
     let first = note("a", "Graham Kendall reviewed the pooling design.");
     {
         let (idx, _) = indexer(&db, true);

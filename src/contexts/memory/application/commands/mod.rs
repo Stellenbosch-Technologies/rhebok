@@ -7,3 +7,4 @@ pub mod promote_memory;
 pub mod rebuild_memories;
 pub mod republish_memory_pack;
 pub mod save_memory;
+pub mod write_requests;

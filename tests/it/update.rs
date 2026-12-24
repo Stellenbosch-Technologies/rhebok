@@ -1,9 +1,9 @@
-use rhebok::shared::infrastructure::install_paths::Paths;
-use rhebok::update::download::{extract_single, verify_sha256};
-use rhebok::update::release::parse_release;
-use rhebok::update::{
+use rhebok::contexts::installation::download::{extract_single, verify_sha256};
+use rhebok::contexts::installation::release::parse_release;
+use rhebok::contexts::installation::update::{
     check, check_decision, run, CheckDecision, Outcome, Status, UpdateCheck, UpdateOpts,
 };
+use rhebok::shared::infrastructure::install_paths::Paths;
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -103,13 +103,16 @@ fn assets_with_app(version: &str, record: &Path) -> Vec<(String, Vec<u8>)> {
     let name = format!("rhebok-{TARGET}.tar.gz");
     let sha = sha_line(&tgz, &name);
     let app = b"not really an archive".to_vec();
-    let app_name = rhebok::setup::app::archive_name(TARGET);
+    let app_name = rhebok::contexts::installation::app::archive_name(TARGET);
     let app_sha = sha_line(&app, &app_name);
     vec![
         (name, tgz),
         (format!("rhebok-{TARGET}.sha256"), sha),
         (app_name, app),
-        (rhebok::setup::app::checksum_name(TARGET), app_sha),
+        (
+            rhebok::contexts::installation::app::checksum_name(TARGET),
+            app_sha,
+        ),
     ]
 }
 
@@ -809,13 +812,19 @@ fn no_refusal_calls_the_release_repository_private_and_none_requires_a_token() {
         StatusCode::BAD_GATEWAY,
     ] {
         for token in [None, Some("ghp_test")] {
-            let msg = rhebok::update::release::refusal("https://api/x", status, token).to_string();
+            let msg =
+                rhebok::contexts::installation::release::refusal("https://api/x", status, token)
+                    .to_string();
             assert!(!msg.to_lowercase().contains("private"), "{msg}");
             assert!(!msg.contains("create a"), "{msg}");
         }
     }
-    let msg =
-        rhebok::update::release::refusal("https://api/x", StatusCode::FORBIDDEN, None).to_string();
+    let msg = rhebok::contexts::installation::release::refusal(
+        "https://api/x",
+        StatusCode::FORBIDDEN,
+        None,
+    )
+    .to_string();
     assert!(msg.contains("RHEBOK_GITHUB_TOKEN is optional"), "{msg}");
 }
 
@@ -832,13 +841,13 @@ fn an_update_puts_the_app_archive_beside_the_new_binary() {
     assert!(
         listing
             .lines()
-            .any(|l| l == rhebok::setup::app::archive_name(TARGET)),
+            .any(|l| l == rhebok::contexts::installation::app::archive_name(TARGET)),
         "{listing}"
     );
     assert!(
         listing
             .lines()
-            .any(|l| l == rhebok::setup::app::checksum_name(TARGET)),
+            .any(|l| l == rhebok::contexts::installation::app::checksum_name(TARGET)),
         "{listing}"
     );
 }

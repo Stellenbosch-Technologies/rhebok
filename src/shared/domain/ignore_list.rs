@@ -1,3 +1,4 @@
+use crate::shared::domain::config;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone)]
@@ -16,7 +17,7 @@ impl Entry {
         let rooted = text.starts_with('/') || text.starts_with("~/") || text == "~";
         if text.contains(['*', '?', '[', '{']) {
             let expanded = if rooted {
-                crate::config::Config::expand_tilde_path(Path::new(text))
+                config::Config::expand_tilde_path(Path::new(text))
                     .display()
                     .to_string()
             } else {
@@ -35,9 +36,9 @@ impl Entry {
             return Ok(Entry::Glob(glob.compile_matcher(), per_component));
         }
         if rooted {
-            return Ok(Entry::Path(crate::config::Config::expand_tilde_path(
-                Path::new(text),
-            )));
+            return Ok(Entry::Path(config::Config::expand_tilde_path(Path::new(
+                text,
+            ))));
         }
         if text.contains('/') {
             return Err(format!(

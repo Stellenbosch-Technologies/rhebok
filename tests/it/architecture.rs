@@ -5,57 +5,10 @@ use std::path::{Path, PathBuf};
 
 const HOMES: &[(&str, &str)] = &[
     ("main.rs", "interfaces"),
-    ("mcp.rs", "interfaces"),
-    ("hook.rs", "interfaces"),
-    ("dashboard/http.rs", "interfaces"),
-    ("dashboard/mod.rs", "interfaces"),
-    ("lib.rs", "composition"),
-    ("dashboard/core/memories.rs", "memory"),
-    ("dashboard/core/memory_write.rs", "memory"),
-    ("dashboard/core/search.rs", "retrieval"),
-    ("dashboard/core/document.rs", "retrieval"),
-    ("dashboard/core/index.rs", "corpus"),
-    ("dashboard/core/ignore.rs", "corpus"),
-    ("dashboard/core/agents.rs", "agents"),
-    ("dashboard/core/config.rs", "settings"),
-    ("dashboard/core/embed.rs", "installation"),
-    ("dashboard/core/update.rs", "installation"),
-    ("dashboard/core/version.rs", "installation"),
-    ("dashboard/core/stats.rs", "diagnostics"),
-    ("dashboard/core/graph.rs", "diagnostics"),
-    ("dashboard/core/install.rs", "diagnostics"),
-    ("dashboard/core/mod.rs", "shared/domain"),
+    ("dashboard.rs", "interfaces"),
     ("index.rs", "corpus"),
-    ("chunk.rs", "corpus"),
-    ("entities/", "corpus"),
-    ("loaders/", "corpus"),
-    ("usage.rs", "corpus"),
-    ("enrich.rs", "corpus"),
-    ("retrieve/", "retrieval"),
-    ("context.rs", "retrieval"),
-    ("budget.rs", "retrieval"),
     ("memory.rs", "memory"),
-    ("project.rs", "projects"),
-    ("embed/", "embedding"),
-    ("local/", "embedding"),
-    ("onnx.rs", "embedding"),
-    ("setup/agents/", "agents"),
-    ("setup/claude.rs", "agents"),
-    ("setup/plugin.rs", "agents"),
-    ("setup/lmstudio_plugin.rs", "agents"),
-    ("prehook.rs", "agents"),
-    ("setup/", "installation"),
-    ("update/", "installation"),
-    ("restart.rs", "installation"),
-    ("config/mod.rs", "shared/domain"),
-    ("config/", "settings"),
-    ("backup/", "backup"),
-    ("status.rs", "diagnostics"),
-    ("doctor.rs", "diagnostics"),
-    ("bench.rs", "evaluation"),
-    ("bench/", "evaluation"),
-    ("golden.rs", "evaluation"),
-    ("audit.rs", "evaluation"),
+    ("lib.rs", "composition"),
     ("composition.rs", "composition"),
     ("contexts/mod.rs", "composition"),
     ("shared/mod.rs", "composition"),
@@ -540,16 +493,16 @@ const NAME_OWNERS: &[&str] = &[
 ];
 
 const NAMED_ELSEWHERE: &[&str] = &[
-    "embed/autostart.rs: ostart.tmp",
-    "embed/bulk.rs: ibackend.{}",
+    "contexts/corpus/infrastructure/loaders/links.rs: md",
+    "contexts/corpus/infrastructure/progress.rs: progress.staged",
+    "contexts/embedding/infrastructure/autostart.rs: ostart.tmp",
+    "contexts/embedding/infrastructure/bulk.rs: ibackend.{}",
+    "contexts/installation/infrastructure/uninstall.rs: lock",
+    "contexts/installation/infrastructure/update.rs: lock",
+    "contexts/projects/infrastructure/trust.rs: json.tmp",
     "index.rs: lock",
     "index.rs: lock.{}.{}",
-    "index.rs: progress.staged",
-    "loaders/links.rs: md",
-    "project.rs: json.tmp",
-    "setup/install.rs: lock",
     "shared/infrastructure/log_file.rs: log.1",
-    "update/mod.rs: lock",
 ];
 
 fn file_names_built_outside_index_paths(tree: &Tree) -> Vec<String> {
@@ -782,19 +735,19 @@ fn a_new_file_in_an_old_place_or_an_unknown_context_is_misplaced() {
         ("lib.rs", ""),
         ("composition.rs", ""),
         ("helpers.rs", ""),
-        ("retrieve/mod.rs", ""),
-        ("retrieve/brand_new.rs", ""),
+        ("index.rs", ""),
+        ("index/brand_new.rs", ""),
         ("contexts/memory/mod.rs", ""),
         ("contexts/billing/mod.rs", ""),
         ("shared/domain/hit.rs", ""),
         ("interfaces/cli/mod.rs", ""),
     ]);
     assert_eq!(
-        misplaced(&fixture.tree(), &["lib.rs", "retrieve/mod.rs"]),
+        misplaced(&fixture.tree(), &["lib.rs", "index.rs"]),
         [
             "contexts/billing/mod.rs",
             "helpers.rs",
-            "retrieve/brand_new.rs"
+            "index/brand_new.rs"
         ]
     );
 }
@@ -948,16 +901,18 @@ fn nothing_outside_interfaces_uses_interfaces_or_composition() {
 #[test]
 fn a_name_imported_first_and_used_later_is_still_a_dependency() {
     let fixture = Fixture::new(&[
-        ("lib.rs", "pub mod contexts; pub mod index; pub mod config;"),
+        (
+            "lib.rs",
+            "pub mod contexts; pub mod index; pub mod dashboard;",
+        ),
         ("index.rs", ""),
-        ("config/mod.rs", ""),
-        ("config/edit.rs", ""),
+        ("dashboard.rs", ""),
         (
             "contexts/backup/infrastructure/snapshot.rs",
-            "use crate::config;
+            "use crate::dashboard;
              use crate::index as corpus;
              use crate::index::IndexLock;
-             fn a() { config::edit::update(); corpus::reindex_swap(); IndexLock::acquire(); }",
+             fn a() { dashboard::serve(); corpus::reindex_swap(); IndexLock::acquire(); }",
         ),
     ]);
     assert_eq!(
@@ -965,7 +920,7 @@ fn a_name_imported_first_and_used_later_is_still_a_dependency() {
         [
             "src/contexts/backup/infrastructure/snapshot.rs -> corpus: index::IndexLock",
             "src/contexts/backup/infrastructure/snapshot.rs -> corpus: index::reindex_swap",
-            "src/contexts/backup/infrastructure/snapshot.rs -> settings: config::edit::update",
+            "src/contexts/backup/infrastructure/snapshot.rs -> interfaces: dashboard::serve",
         ]
     );
 }
@@ -993,13 +948,20 @@ fn a_dependency_reads_the_same_through_an_import_and_through_a_full_path() {
 
 #[test]
 fn a_new_file_beside_an_old_module_file_can_be_listed_as_old() {
-    let fixture = Fixture::new(&[("lib.rs", ""), ("mcp.rs", ""), ("mcp/show_sizes.rs", "")]);
+    let fixture = Fixture::new(&[
+        ("lib.rs", ""),
+        ("index.rs", ""),
+        ("index/show_sizes.rs", ""),
+    ]);
     assert_eq!(
-        misplaced(&fixture.tree(), &["lib.rs", "mcp.rs"]),
-        ["mcp/show_sizes.rs"]
+        misplaced(&fixture.tree(), &["lib.rs", "index.rs"]),
+        ["index/show_sizes.rs"]
     );
     assert_eq!(
-        misplaced(&fixture.tree(), &["lib.rs", "mcp.rs", "mcp/show_sizes.rs"]),
+        misplaced(
+            &fixture.tree(),
+            &["lib.rs", "index.rs", "index/show_sizes.rs"]
+        ),
         Vec::<String>::new()
     );
 }
@@ -1046,14 +1008,20 @@ fn a_query_that_runs_a_command_handler_of_any_context_is_reported() {
 }
 
 #[test]
-fn production_code_does_not_use_the_memory_facade() {
-    let users: Vec<String> = Tree::of("src")
-        .dependencies()
-        .iter()
-        .filter(|d| d.file != "memory.rs" && is_within(&d.path, "memory"))
-        .map(Dependency::to_string)
-        .collect();
-    assert!(users.is_empty(), "use crate::contexts::memory: {users:#?}");
+fn production_code_does_not_use_the_facades_kept_for_old_callers() {
+    let dependencies = Tree::of("src").dependencies();
+    for facade in ["memory", "dashboard"] {
+        let users: Vec<String> = dependencies
+            .iter()
+            .filter(|d| d.file != format!("{facade}.rs") && is_within(&d.path, facade))
+            .map(Dependency::to_string)
+            .collect();
+        assert!(
+            users.is_empty(),
+            "src/{facade}.rs only forwards old names; use crate::contexts or crate::interfaces: \
+             {users:#?}"
+        );
+    }
 }
 
 #[test]
@@ -1222,8 +1190,7 @@ fn well_shaped_with(extra: &[(&str, &str)]) -> Fixture {
             "lib.rs",
             "pub mod contexts; pub mod interfaces; pub mod shared;",
         ),
-        ("chunk.rs", ""),
-        ("config/mod.rs", ""),
+        ("shared/domain/config/mod.rs", ""),
         ("contexts/mod.rs", "pub mod memory;"),
         (
             "contexts/memory/mod.rs",
@@ -1232,7 +1199,7 @@ fn well_shaped_with(extra: &[(&str, &str)]) -> Fixture {
         (
             "contexts/memory/domain/memory.rs",
             "use super::confidence::Floor;
-             use crate::config::Config;
+             use crate::shared::domain::config::Config;
              use crate::shared::domain::text::one_line;
              use std::path::Path;",
         ),

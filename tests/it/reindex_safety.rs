@@ -659,9 +659,9 @@ fn compaction_reads_the_live_store_in_one_pass_then_releases_it() {
     let cfg_path = corpus(t.path(), 4);
     rhebok(&live, &cfg_path).arg("index").assert().success();
 
-    let cfg = rhebok::config::Config::default();
+    let cfg = rhebok::shared::domain::config::Config::default();
 
-    let snap = rhebok::index::read_source_for_test(&cfg, &live).unwrap();
+    let snap = rhebok::contexts::corpus::read_source_for_test(&cfg, &live).unwrap();
     assert_eq!(snap.docs.len(), 4, "every document is read in the one pass");
     assert!(!snap.chunks.is_empty(), "chunks come across too");
     assert!(

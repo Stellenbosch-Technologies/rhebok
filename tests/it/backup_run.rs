@@ -1,11 +1,11 @@
 use crate::common;
 
-use rhebok::backup::crypto::Key;
-use rhebok::backup::manifest::{blob_key, index_key, LatestPointer, Manifest};
-use rhebok::backup::remote::{FakeRemote, Remote};
-use rhebok::backup::snapshot::unpack_index;
-use rhebok::backup::{back_up, BackupLock};
-use rhebok::config::Config;
+use rhebok::contexts::backup::crypto::Key;
+use rhebok::contexts::backup::manifest::{blob_key, index_key, LatestPointer, Manifest};
+use rhebok::contexts::backup::remote::{FakeRemote, Remote};
+use rhebok::contexts::backup::snapshot::unpack_index;
+use rhebok::contexts::backup::{back_up, BackupLock};
+use rhebok::shared::domain::config::Config;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -36,7 +36,10 @@ impl Remote for RemoteThatRewritesAFileOnFirstPut {
     fn get_bytes(&self, key: &str) -> anyhow::Result<Vec<u8>> {
         self.inner.get_bytes(key)
     }
-    fn list(&self, prefix: &str) -> anyhow::Result<Vec<rhebok::backup::remote::RemoteObject>> {
+    fn list(
+        &self,
+        prefix: &str,
+    ) -> anyhow::Result<Vec<rhebok::contexts::backup::remote::RemoteObject>> {
         self.inner.list(prefix)
     }
     fn delete(&self, key: &str) -> anyhow::Result<()> {
@@ -58,7 +61,7 @@ fn a_backup_uploads_once_dedupes_thereafter_and_records_a_generation() {
 
     let cfg = Config {
         index_transcripts: false,
-        backup: rhebok::config::BackupConfig {
+        backup: rhebok::shared::domain::config::BackupConfig {
             include_index: false,
             ..Default::default()
         },
@@ -94,7 +97,7 @@ fn a_backup_uploads_once_dedupes_thereafter_and_records_a_generation() {
         .unwrap();
     assert_ne!(stored, b"[[case]]\n".to_vec(), "must not be plaintext");
     assert_eq!(
-        rhebok::backup::crypto::open_bytes(&key, &golden.hash, &stored).unwrap(),
+        rhebok::contexts::backup::crypto::open_bytes(&key, &golden.hash, &stored).unwrap(),
         b"[[case]]\n".to_vec()
     );
 
@@ -167,7 +170,7 @@ fn rotating_the_key_reuploads_instead_of_wrongly_deduping() {
 
     let cfg = Config {
         index_transcripts: false,
-        backup: rhebok::config::BackupConfig {
+        backup: rhebok::shared::domain::config::BackupConfig {
             include_index: false,
             ..Default::default()
         },
@@ -231,7 +234,7 @@ fn exactly_two_list_calls_happen_per_run() {
 
     let cfg = Config {
         index_transcripts: false,
-        backup: rhebok::config::BackupConfig {
+        backup: rhebok::shared::domain::config::BackupConfig {
             include_index: false,
             ..Default::default()
         },
@@ -271,7 +274,7 @@ fn an_index_is_uploaded_and_recorded_in_the_manifest() {
 
     let cfg = Config {
         index_transcripts: false,
-        backup: rhebok::config::BackupConfig {
+        backup: rhebok::shared::domain::config::BackupConfig {
             include_index: true,
             ..Default::default()
         },
@@ -316,7 +319,7 @@ fn an_unchanged_index_dedupes_on_the_second_run() {
 
     let cfg = Config {
         index_transcripts: false,
-        backup: rhebok::config::BackupConfig {
+        backup: rhebok::shared::domain::config::BackupConfig {
             include_index: true,
             ..Default::default()
         },
@@ -362,7 +365,7 @@ fn the_uploaded_index_blob_decrypts_to_the_original_archive_contents() {
 
     let cfg = Config {
         index_transcripts: false,
-        backup: rhebok::config::BackupConfig {
+        backup: rhebok::shared::domain::config::BackupConfig {
             include_index: true,
             ..Default::default()
         },
@@ -378,7 +381,7 @@ fn the_uploaded_index_blob_decrypts_to_the_original_archive_contents() {
     let object = index_key(Some(key.id().as_str()), &index.hash);
     let sealed = remote.get_bytes(&object).unwrap();
 
-    let plain = rhebok::backup::crypto::open_bytes(&key, &index.hash, &sealed).unwrap();
+    let plain = rhebok::contexts::backup::crypto::open_bytes(&key, &index.hash, &sealed).unwrap();
 
     let workdir = tempfile::tempdir().unwrap();
     let archive_path = workdir.path().join("index.tar.gz");
@@ -410,7 +413,7 @@ fn a_put_failure_between_the_manifest_and_the_latest_pointer_leaves_no_dangling_
 
     let cfg = Config {
         index_transcripts: false,
-        backup: rhebok::config::BackupConfig {
+        backup: rhebok::shared::domain::config::BackupConfig {
             include_index: true,
             ..Default::default()
         },
@@ -478,7 +481,7 @@ fn the_backup_lock_is_separate_from_the_index_lock() {
     std::fs::create_dir_all(&db).unwrap();
     let _backup = BackupLock::acquire(&db).unwrap();
     assert!(
-        rhebok::index::IndexLock::acquire(&db).is_some(),
+        rhebok::contexts::corpus::IndexLock::acquire(&db).is_some(),
         "holding the backup lock must not hold the index lock"
     );
 }
@@ -497,7 +500,7 @@ fn a_file_rewritten_mid_run_is_sealed_as_the_bytes_that_were_hashed() {
 
     let cfg = Config {
         index_transcripts: false,
-        backup: rhebok::config::BackupConfig {
+        backup: rhebok::shared::domain::config::BackupConfig {
             include_index: false,
             ..Default::default()
         },
@@ -533,7 +536,9 @@ fn a_file_rewritten_mid_run_is_sealed_as_the_bytes_that_were_hashed() {
             .get_bytes(&blob_key(key_id.as_deref(), &golden.hash))
             .unwrap();
         let plain = match used_key {
-            Some(k) => rhebok::backup::crypto::open_bytes(k, &golden.hash, &stored).unwrap(),
+            Some(k) => {
+                rhebok::contexts::backup::crypto::open_bytes(k, &golden.hash, &stored).unwrap()
+            }
             None => stored,
         };
         assert_eq!(
@@ -563,7 +568,7 @@ fn rotating_the_key_reuploads_the_index_instead_of_wrongly_deduping() {
 
     let cfg = Config {
         index_transcripts: false,
-        backup: rhebok::config::BackupConfig {
+        backup: rhebok::shared::domain::config::BackupConfig {
             include_index: true,
             ..Default::default()
         },
@@ -588,7 +593,7 @@ fn rotating_the_key_reuploads_the_index_instead_of_wrongly_deduping() {
         .get_bytes(&index_key(Some(key_b.id().as_str()), &index.hash))
         .unwrap();
     assert!(
-        rhebok::backup::crypto::open_bytes(&key_b, &index.hash, &sealed).is_ok(),
+        rhebok::contexts::backup::crypto::open_bytes(&key_b, &index.hash, &sealed).is_ok(),
         "the index the new manifest names must open under the new key"
     );
 }
@@ -607,7 +612,7 @@ fn one_target_setup() -> (
     let db_guard = common::EnvVarGuard::set("RHEBOK_DB", data.join("db"));
     let cfg = Config {
         index_transcripts: false,
-        backup: rhebok::config::BackupConfig {
+        backup: rhebok::shared::domain::config::BackupConfig {
             include_index: false,
             ..Default::default()
         },
@@ -626,8 +631,8 @@ fn a_target_that_cannot_be_built_does_not_cost_the_other_its_backup() {
         ("s3".into(), Ok(Box::new(SharedRemote(fake.clone())))),
     ];
 
-    let outcome = rhebok::backup::run_targets(&cfg, None, remotes);
-    let rhebok::backup::RunOutcome::Failed(why) = outcome else {
+    let outcome = rhebok::contexts::backup::run_targets(&cfg, None, remotes);
+    let rhebok::contexts::backup::RunOutcome::Failed(why) = outcome else {
         panic!("a failed target must fail the run, got {outcome:?}");
     };
     assert!(why.contains("1 of 2"), "got: {why}");
@@ -637,7 +642,7 @@ fn a_target_that_cannot_be_built_does_not_cost_the_other_its_backup() {
         "the healthy target must still receive a generation"
     );
     assert!(
-        rhebok::backup::read_stamp(&Config::db_path()).is_none(),
+        rhebok::contexts::backup::read_stamp(&Config::db_path()).is_none(),
         "a run that left a target behind must not look fresh in `rhebok status`"
     );
 }
@@ -649,12 +654,12 @@ fn a_run_where_every_target_succeeds_writes_the_stamp() {
     let remotes: Vec<(String, anyhow::Result<Box<dyn Remote>>)> =
         vec![("s3".into(), Ok(Box::new(FakeRemote::new())))];
 
-    let outcome = rhebok::backup::run_targets(&cfg, None, remotes);
+    let outcome = rhebok::contexts::backup::run_targets(&cfg, None, remotes);
     assert!(
-        matches!(outcome, rhebok::backup::RunOutcome::Done(ref t) if t.len() == 1),
+        matches!(outcome, rhebok::contexts::backup::RunOutcome::Done(ref t) if t.len() == 1),
         "got {outcome:?}"
     );
-    assert!(rhebok::backup::read_stamp(&Config::db_path()).is_some());
+    assert!(rhebok::contexts::backup::read_stamp(&Config::db_path()).is_some());
 }
 
 #[test]
@@ -666,13 +671,13 @@ fn a_prune_failure_is_reported_but_the_backup_still_counts() {
     let remotes: Vec<(String, anyhow::Result<Box<dyn Remote>>)> =
         vec![("s3".into(), Ok(Box::new(SharedRemote(fake.clone()))))];
 
-    let outcome = rhebok::backup::run_targets(&cfg, None, remotes);
-    let rhebok::backup::RunOutcome::Failed(why) = outcome else {
+    let outcome = rhebok::contexts::backup::run_targets(&cfg, None, remotes);
+    let rhebok::contexts::backup::RunOutcome::Failed(why) = outcome else {
         panic!("a prune failure must be visible, got {outcome:?}");
     };
     assert!(why.contains("pruning failed"), "got: {why}");
     assert!(fake.keys().iter().any(|k| k.starts_with("manifest/2")));
-    assert!(rhebok::backup::read_stamp(&Config::db_path()).is_some());
+    assert!(rhebok::contexts::backup::read_stamp(&Config::db_path()).is_some());
 }
 
 #[test]
@@ -684,7 +689,7 @@ fn run_all_prunes_to_the_configured_budget() {
     for _ in 0..4 {
         let remotes: Vec<(String, anyhow::Result<Box<dyn Remote>>)> =
             vec![("s3".into(), Ok(Box::new(SharedRemote(fake.clone()))))];
-        rhebok::backup::run_targets(&cfg, None, remotes);
+        rhebok::contexts::backup::run_targets(&cfg, None, remotes);
         std::thread::sleep(std::time::Duration::from_millis(3));
     }
     let generations = fake
@@ -698,12 +703,12 @@ fn run_all_prunes_to_the_configured_budget() {
 #[test]
 fn scrubbing_removes_every_shell_only_credential() {
     let _lock = common::lock_env_vars();
-    let guards: Vec<common::EnvVarGuard> = rhebok::backup::SHELL_ONLY_CREDENTIAL_VARS
+    let guards: Vec<common::EnvVarGuard> = rhebok::contexts::backup::SHELL_ONLY_CREDENTIAL_VARS
         .iter()
         .map(|v| common::EnvVarGuard::set(v, "from-an-interactive-shell"))
         .collect();
-    rhebok::backup::scrub_credential_env();
-    for var in rhebok::backup::SHELL_ONLY_CREDENTIAL_VARS {
+    rhebok::contexts::backup::scrub_credential_env();
+    for var in rhebok::contexts::backup::SHELL_ONLY_CREDENTIAL_VARS {
         assert!(std::env::var_os(var).is_none(), "{var} survived the scrub");
     }
     drop(guards);
@@ -727,7 +732,10 @@ impl Remote for SharedRemote {
     fn get_bytes(&self, key: &str) -> anyhow::Result<Vec<u8>> {
         self.0.get_bytes(key)
     }
-    fn list(&self, prefix: &str) -> anyhow::Result<Vec<rhebok::backup::remote::RemoteObject>> {
+    fn list(
+        &self,
+        prefix: &str,
+    ) -> anyhow::Result<Vec<rhebok::contexts::backup::remote::RemoteObject>> {
         self.0.list(prefix)
     }
     fn delete(&self, key: &str) -> anyhow::Result<()> {

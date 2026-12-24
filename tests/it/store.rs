@@ -155,13 +155,13 @@ fn values_containing_cypher_syntax_are_stored_literally_not_executed() {
 fn graph_snapshot_reports_nodes_edges_and_counts() {
     let dir = tempfile::tempdir().unwrap();
     let store = rhebok::shared::infrastructure::store::IndexWriter::open(dir.path(), 4).unwrap();
-    let idx = rhebok::index::Indexer::new(
+    let idx = rhebok::contexts::corpus::Indexer::new(
         store,
         Box::new(common::FakeEmbedder {
             calls: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             queries: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         }),
-        rhebok::config::Config::default(),
+        rhebok::shared::domain::config::Config::default(),
     );
     let mut a = rhebok::shared::domain::model::Document::new(
         rhebok::shared::domain::model::SourceType::Markdown,
@@ -338,7 +338,9 @@ fn the_chunk_table_stores_a_hash_not_the_embedded_text() {
         heading_path: String::new(),
         page_no: None,
     };
-    let v = vec![rhebok::embed::normalize(vec![1.0, 0.0, 0.0, 0.0])];
+    let v = vec![rhebok::contexts::embedding::normalize(vec![
+        1.0, 0.0, 0.0, 0.0,
+    ])];
     store
         .insert_chunks(&doc.id, std::slice::from_ref(&c), &v)
         .unwrap();
@@ -744,10 +746,10 @@ fn setting_a_batch_of_embeddings_commits_no_write_on_its_own() {
 #[test]
 fn copying_a_snapshot_commits_no_write_on_its_own_and_copies_everything() {
     let src_dir = tmpdb();
-    let cfg = rhebok::config::Config::default();
+    let cfg = rhebok::shared::domain::config::Config::default();
     {
         let store = IndexWriter::open(src_dir.path(), 4).unwrap();
-        let idx = rhebok::index::Indexer::new(
+        let idx = rhebok::contexts::corpus::Indexer::new(
             store,
             Box::new(crate::common::FakeEmbedder::default()),
             cfg.clone(),
@@ -768,13 +770,13 @@ fn copying_a_snapshot_commits_no_write_on_its_own_and_copies_everything() {
         idx.index_documents(&[a, b.clone()]).unwrap();
         idx.resolve_links(&[b]).unwrap();
     }
-    let snap = rhebok::index::read_source_for_test(&cfg, src_dir.path()).unwrap();
+    let snap = rhebok::contexts::corpus::read_source_for_test(&cfg, src_dir.path()).unwrap();
     assert!(snap.chunks.len() > 2 && !snap.next_chunk.is_empty() && !snap.links_to.is_empty());
 
     let dst_dir = tmpdb();
     let dst = IndexWriter::open(dst_dir.path(), 4).unwrap();
     let before = dst.autocommitted_writes();
-    rhebok::index::copy_snapshot(&dst, &snap).unwrap();
+    rhebok::contexts::corpus::copy_snapshot(&dst, &snap).unwrap();
     assert_eq!(dst.autocommitted_writes(), before);
     assert_eq!(dst.count_documents().unwrap(), snap.docs.len() as i64);
     assert_eq!(dst.count_chunks().unwrap(), snap.chunks.len() as i64);

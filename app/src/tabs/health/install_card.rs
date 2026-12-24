@@ -3,10 +3,10 @@ use gpui_kit::*;
 
 use crate::widgets::baseline;
 use crate::widgets::css_box::{css_box, css_rule_top};
+use rhebok::contexts::installation::install::Fix;
 use rhebok::dashboard::core::agents::AgentRequest;
 use rhebok::dashboard::core::embed::EmbedTest;
 use rhebok::dashboard::core::install::{InstallCheckView, InstallView};
-use rhebok::setup::install::Fix;
 
 use crate::backend::run_backend;
 use crate::shell::Shell;

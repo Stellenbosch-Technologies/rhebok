@@ -2,7 +2,7 @@
 //!
 //! `relevance` is EFFECTIVE relevance — cosine discounted by source authority —
 //! and it is weighted BEFORE the gate reads it. That is deliberate (see the note
-//! in `retrieve::Retriever::run`), but it means the weight decides admission and
+//! in `Retriever::run`), but it means the weight decides admission and
 //! not merely ordering: at the global transcript weight of 0.45 a transcript
 //! needs a 1.56 cosine to clear the hook's 0.70 gate and 1.22 to clear the MCP's
 //! 0.55, so no transcript could ever be injected or returned by an explicit
@@ -10,10 +10,10 @@
 //! it fires unasked, while `[mcp.weights]` lets a deliberate search admit a
 //! transcript that genuinely is the best answer.
 
-use rhebok::config::{Config, Surface};
-use rhebok::embed::Embedder;
-use rhebok::index::Indexer;
-use rhebok::retrieve::Retriever;
+use rhebok::contexts::corpus::Indexer;
+use rhebok::contexts::embedding::Embedder;
+use rhebok::contexts::retrieval::Retriever;
+use rhebok::shared::domain::config::{Config, Surface};
 use rhebok::shared::domain::model::{Document, SourceType};
 use rhebok::shared::infrastructure::store::IndexWriter;
 
@@ -93,22 +93,19 @@ fn search(
     // weighting.
     let rows = store.all_rows_for_pack().unwrap();
     let pack_dir = tempfile::tempdir().unwrap();
-    rhebok::shared::infrastructure::pack::Pack::build(
-        pack_dir.path(),
-        "fixed-angle@4",
-        4,
-        rows,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
+    rhebok::shared::infrastructure::pack::PackBuilder::new(pack_dir.path(), "fixed-angle@4", 4)
+        .rows(rows)
+        .build()
+        .unwrap();
     let pack =
         rhebok::shared::infrastructure::pack::Pack::open(pack_dir.path(), "fixed-angle@4", 4)
             .unwrap();
 
-    Retriever::new(store, Box::new(FixedAngleEmbedder), String::new())
+    Retriever::from_store(store, Box::new(FixedAngleEmbedder), String::new())
         .with_pack(Some(pack))
         .with_weights(cfg.weights_for(surface))
+        .build()
+        .unwrap()
         .search_gated(
             "why did we pick rust",
             &cfg.profile_for(surface),
@@ -118,7 +115,9 @@ fn search(
 }
 
 fn relevance_of(hits: &[rhebok::shared::domain::hit::Hit], uri: &str) -> Option<f32> {
-    hits.iter().find(|h| h.uri == uri).map(|h| h.relevance)
+    hits.iter()
+        .find(|h| h.uri == uri)
+        .map(|h| h.relevance.value())
 }
 
 fn per_surface_config() -> Config {
@@ -259,15 +258,15 @@ fn only_the_mcp_default_lets_a_perfect_transcript_match_reach_its_gate() {
 /// answers are, not the hubs.
 #[test]
 fn authority_lifts_the_linked_and_never_demotes_the_rest() {
-    use rhebok::config::Weights;
+    use rhebok::shared::domain::config::Weights;
 
     let off = Weights {
         authority: 0.0,
-        ..rhebok::config::Config::default().weights
+        ..rhebok::shared::domain::config::Config::default().weights
     };
     let on = Weights {
         authority: 0.5,
-        ..rhebok::config::Config::default().weights
+        ..rhebok::shared::domain::config::Config::default().weights
     };
 
     // Off: every document is untouched, however well linked.
@@ -298,5 +297,10 @@ fn authority_lifts_the_linked_and_never_demotes_the_rest() {
 #[test]
 fn authority_is_off_in_the_shipped_defaults() {
     // Opt-in: link structure is only a signal where linking is a real practice.
-    assert_eq!(rhebok::config::Config::default().weights.authority, 0.0);
+    assert_eq!(
+        rhebok::shared::domain::config::Config::default()
+            .weights
+            .authority,
+        0.0
+    );
 }

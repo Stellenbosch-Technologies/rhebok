@@ -1,6 +1,6 @@
-use rhebok::backup::remote::s3::{normalized_prefix, S3Remote};
-use rhebok::backup::remote::Remote;
-use rhebok::config::S3Config;
+use rhebok::contexts::backup::remote::s3::{normalized_prefix, S3Remote};
+use rhebok::contexts::backup::remote::Remote;
+use rhebok::shared::domain::config::S3Config;
 
 fn cfg(prefix: &str) -> S3Config {
     S3Config {
@@ -104,7 +104,7 @@ fn an_sdk_error_reads_as_its_causes_without_a_debug_dump() {
         ))),
     );
     assert_eq!(
-        rhebok::backup::remote::s3::error_chain(&e),
+        rhebok::contexts::backup::remote::s3::error_chain(&e),
         "dispatch failure: no credentials found: profile `nope` is not defined"
     );
 }

@@ -30,7 +30,7 @@ fn concurrent_writers_do_not_lose_or_interleave_records() {
             let d = db(t.path());
             std::thread::spawn(move || {
                 for i in 0..50 {
-                    rhebok::usage::record(&d, &[format!("doc-{w}-{i}")]);
+                    rhebok::contexts::corpus::usage::record(&d, &[format!("doc-{w}-{i}")]);
                 }
             })
         })
@@ -39,10 +39,10 @@ fn concurrent_writers_do_not_lose_or_interleave_records() {
         h.join().unwrap();
     }
 
-    let folded = rhebok::usage::fold(&db(t.path())).unwrap();
+    let folded = rhebok::contexts::corpus::usage::fold(&db(t.path())).unwrap();
     assert_eq!(folded, 200, "every record written must survive the fold");
 
-    let map = rhebok::usage::load(&db(t.path())).unwrap();
+    let map = rhebok::contexts::corpus::usage::load(&db(t.path())).unwrap();
     assert_eq!(map.len(), 200, "and each document must appear exactly once");
     assert!(
         map.values().all(|u| u.last_used.is_some()),
@@ -61,7 +61,7 @@ fn folds_while_a_writer_is_still_recording() {
     let live_log = db.with_extension(format!("usage.{}", std::process::id()));
     let dead_log = db.with_extension("usage.2147483647");
     std::fs::write(&dead_log, "1 dead\n").unwrap();
-    rhebok::usage::record(&db, &["first".to_string()]);
+    rhebok::contexts::corpus::usage::record(&db, &["first".to_string()]);
     let start = std::sync::Barrier::new(2);
     std::thread::scope(|scope| {
         let start = &start;
@@ -69,17 +69,17 @@ fn folds_while_a_writer_is_still_recording() {
         let writer = scope.spawn(move || {
             start.wait();
             for i in 0..500 {
-                rhebok::usage::record(db, &[format!("live-{i}")]);
+                rhebok::contexts::corpus::usage::record(db, &[format!("live-{i}")]);
             }
         });
         start.wait();
         while !writer.is_finished() {
-            rhebok::usage::fold(db).unwrap();
+            rhebok::contexts::corpus::usage::fold(db).unwrap();
         }
         writer.join().unwrap();
     });
-    rhebok::usage::fold(&db).unwrap();
-    let map = rhebok::usage::load(&db).unwrap();
+    rhebok::contexts::corpus::usage::fold(&db).unwrap();
+    let map = rhebok::contexts::corpus::usage::load(&db).unwrap();
     assert_eq!(map.len(), 502);
     assert_eq!(std::fs::metadata(live_log).unwrap().len(), 0);
     assert!(!dead_log.exists());
@@ -89,13 +89,13 @@ fn folds_while_a_writer_is_still_recording() {
 fn folding_twice_changes_nothing_the_second_time() {
     let t = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(db(t.path())).unwrap();
-    rhebok::usage::record(&db(t.path()), &["doc-a".to_string()]);
-    rhebok::usage::fold(&db(t.path())).unwrap();
-    let first = rhebok::usage::load(&db(t.path())).unwrap();
+    rhebok::contexts::corpus::usage::record(&db(t.path()), &["doc-a".to_string()]);
+    rhebok::contexts::corpus::usage::fold(&db(t.path())).unwrap();
+    let first = rhebok::contexts::corpus::usage::load(&db(t.path())).unwrap();
 
-    let folded = rhebok::usage::fold(&db(t.path())).unwrap();
+    let folded = rhebok::contexts::corpus::usage::fold(&db(t.path())).unwrap();
     assert_eq!(folded, 0, "a second fold has nothing to fold");
-    let second = rhebok::usage::load(&db(t.path())).unwrap();
+    let second = rhebok::contexts::corpus::usage::load(&db(t.path())).unwrap();
     assert_eq!(first.get("doc-a"), second.get("doc-a"));
 }
 
@@ -103,12 +103,12 @@ fn folding_twice_changes_nothing_the_second_time() {
 fn a_later_fold_keeps_what_an_earlier_fold_recorded() {
     let t = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(db(t.path())).unwrap();
-    rhebok::usage::record(&db(t.path()), &["doc-a".to_string()]);
-    rhebok::usage::fold(&db(t.path())).unwrap();
-    rhebok::usage::record(&db(t.path()), &["doc-b".to_string()]);
-    rhebok::usage::fold(&db(t.path())).unwrap();
+    rhebok::contexts::corpus::usage::record(&db(t.path()), &["doc-a".to_string()]);
+    rhebok::contexts::corpus::usage::fold(&db(t.path())).unwrap();
+    rhebok::contexts::corpus::usage::record(&db(t.path()), &["doc-b".to_string()]);
+    rhebok::contexts::corpus::usage::fold(&db(t.path())).unwrap();
 
-    let map = rhebok::usage::load(&db(t.path())).unwrap();
+    let map = rhebok::contexts::corpus::usage::load(&db(t.path())).unwrap();
     assert!(map.contains_key("doc-a"), "the first fold's entry was lost");
     assert!(map.contains_key("doc-b"));
 }
@@ -116,7 +116,7 @@ fn a_later_fold_keeps_what_an_earlier_fold_recorded() {
 #[test]
 fn recording_into_an_unwritable_location_is_silent_and_harmless() {
     let missing = Path::new("/nonexistent-rhebok-usage-test/db");
-    rhebok::usage::record(missing, &["doc-a".to_string()]);
+    rhebok::contexts::corpus::usage::record(missing, &["doc-a".to_string()]);
 }
 
 struct Fixture {
@@ -175,9 +175,10 @@ impl Fixture {
     }
 
     fn pack(&self) -> rhebok::shared::infrastructure::pack::Pack {
-        let cfg = rhebok::config::Config::default();
-        let model_id =
-            rhebok::embed::Embedder::model_id(&rhebok::embed::OllamaEmbedder::new(&cfg.embed));
+        let cfg = rhebok::shared::domain::config::Config::default();
+        let model_id = rhebok::contexts::embedding::Embedder::model_id(
+            &rhebok::contexts::embedding::OllamaEmbedder::new(&cfg.embed),
+        );
         rhebok::shared::infrastructure::pack::open_pack_beside(
             &self.db,
             &model_id,
@@ -215,7 +216,7 @@ fn the_hook_records_only_what_it_injected_and_the_next_index_folds_it() {
         String::from_utf8_lossy(&index.stderr)
     );
     assert!(pending_logs(f.t.path()).is_empty());
-    let map = rhebok::usage::load(&f.db).unwrap();
+    let map = rhebok::contexts::corpus::usage::load(&f.db).unwrap();
     assert_eq!(map.len(), 1);
     assert!(map.values().all(|u| u.last_used.is_some()));
 }
@@ -287,7 +288,7 @@ fn a_document_unused_for_decades_keeps_its_usage_while_it_is_still_indexed() {
         "{stderr}"
     );
 
-    let map = rhebok::usage::load(&f.db).unwrap();
+    let map = rhebok::contexts::corpus::usage::load(&f.db).unwrap();
     assert_eq!(
         map.get(&doc_id).and_then(|u| u.last_used),
         Some(1),
@@ -303,7 +304,9 @@ fn usage_leaves_with_the_document_that_left_the_index() {
     let log = PathBuf::from(format!("{}.usage.999999", f.db.display()));
     std::fs::write(&log, format!("1 {doc_id}\n")).unwrap();
     f.rhebok().arg("index").assert().success();
-    assert!(rhebok::usage::load(&f.db).unwrap().contains_key(&doc_id));
+    assert!(rhebok::contexts::corpus::usage::load(&f.db)
+        .unwrap()
+        .contains_key(&doc_id));
 
     for name in ["a", "b", "c"] {
         std::fs::remove_file(f.t.path().join(format!("notes/{name}.md"))).unwrap();
@@ -316,7 +319,9 @@ fn usage_leaves_with_the_document_that_left_the_index() {
     f.rhebok().arg("index").assert().success();
 
     assert!(
-        !rhebok::usage::load(&f.db).unwrap().contains_key(&doc_id),
+        !rhebok::contexts::corpus::usage::load(&f.db)
+            .unwrap()
+            .contains_key(&doc_id),
         "a document the index no longer holds must not keep a usage entry"
     );
 }
@@ -330,7 +335,7 @@ fn compaction_drops_usage_for_documents_it_does_not_publish() {
 
     f.rhebok().args(["index", "--compact"]).assert().success();
 
-    let map = rhebok::usage::load(&f.db).unwrap();
+    let map = rhebok::contexts::corpus::usage::load(&f.db).unwrap();
     assert!(map.contains_key(&doc_id));
     assert!(!map.contains_key("never-indexed"));
 }

@@ -1,7 +1,7 @@
 mod common;
 
-use rhebok::config::Config;
 use rhebok::memory::{edit_at, remember_at, MemoryKind, Origin, Outcome, Remember};
+use rhebok::shared::domain::config::Config;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 const THE_YIELD_CAP: Duration = Duration::from_secs(5);
 const ATTEMPTS: usize = 3;
 
-fn fake() -> Box<dyn rhebok::embed::Embedder> {
+fn fake() -> Box<dyn rhebok::contexts::embedding::Embedder> {
     Box::new(common::FakeEmbedder::default())
 }
 
@@ -35,8 +35,8 @@ fn cfg4() -> Config {
 }
 
 fn with_query_marker_announced<T>(write: impl FnOnce() -> T) -> (T, Duration) {
-    let marker = rhebok::index::query_marker_path(&Config::db_path());
-    let priority = rhebok::index::QueryPriority::announce(&Config::db_path());
+    let marker = rhebok::contexts::corpus::query_marker_path(&Config::db_path());
+    let priority = rhebok::contexts::corpus::QueryPriority::announce(&Config::db_path());
     let stop = Arc::new(AtomicBool::new(false));
     let refresher = {
         let stop = stop.clone();

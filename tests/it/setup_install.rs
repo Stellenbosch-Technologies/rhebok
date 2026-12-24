@@ -1,6 +1,6 @@
-use rhebok::setup::claude::ClaudeCli;
-use rhebok::setup::install::{install, uninstall, InstallOpts, UninstallOpts};
-use rhebok::setup::ollama::OllamaModels;
+use rhebok::contexts::agents::claude::ClaudeCli;
+use rhebok::contexts::installation::install::{install, uninstall, InstallOpts, UninstallOpts};
+use rhebok::contexts::installation::ollama::OllamaModels;
 use rhebok::shared::infrastructure::install_paths::Paths;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -499,7 +499,8 @@ fn with_no_model_left_on_ollama_install_does_not_ask_for_ollama() {
 
 #[test]
 fn each_failed_install_check_names_the_fix_the_dashboard_offers() {
-    use rhebok::setup::install::{fix_for, Fix, InstallCheck};
+    use rhebok::contexts::agents::InstallCheck;
+    use rhebok::contexts::installation::install::{fix_for, Fix};
     let exe = Path::new("/opt/build/rhebok");
     let failed = |name: &'static str| InstallCheck {
         name,
@@ -605,27 +606,27 @@ fn install_yes_quiet_as_update_runs_it_does_not_pull_the_distill_model() {
 fn a_first_install_that_chooses_gemma_writes_its_model_and_both_gates() {
     let fx = fixture("1.2.3");
     let opts = InstallOpts {
-        embed: Some(&rhebok::embed::choice::GEMMA),
+        embed: Some(&rhebok::contexts::embedding::choice::GEMMA),
         ..clone_opts(&fx.opts)
     };
     let report = install(&fx.paths, &opts).unwrap();
-    let cfg = rhebok::config::Config::load_from(&fx.opts.config_path);
+    let cfg = rhebok::shared::domain::config::Config::load_from(&fx.opts.config_path);
     assert_eq!(cfg.embed.model, "embeddinggemma-2:270m-bf16-text");
     assert_eq!(cfg.embed.dimensions, 512);
     assert_eq!(cfg.hook.threshold, 0.82);
     assert_eq!(cfg.mcp.threshold, 0.68);
     let text = std::fs::read_to_string(&fx.opts.config_path).unwrap();
     assert!(
-        text.starts_with(rhebok::setup::install::STARTER_CONFIG),
+        text.starts_with(rhebok::contexts::installation::install::STARTER_CONFIG),
         "the model goes after the starter, so its commented top-level switches stay top-level: {text}"
     );
     let uncommented = text.replace("# index_transcripts = false", "index_transcripts = false");
-    let uncommented: rhebok::config::Config = toml::from_str(&uncommented).unwrap();
+    let uncommented: rhebok::shared::domain::config::Config = toml::from_str(&uncommented).unwrap();
     assert!(!uncommented.index_transcripts, "{text}");
     assert!(
-        rhebok::config::check::check(&text).is_empty(),
+        rhebok::contexts::settings::check::check(&text).is_empty(),
         "{:?}",
-        rhebok::config::check::check(&text)
+        rhebok::contexts::settings::check::check(&text)
     );
     assert!(
         report
@@ -668,10 +669,10 @@ fn a_local_install_must_not_pull(_url: &str, model: &str) -> anyhow::Result<()> 
 
 fn local_opts(fx: &Fx) -> InstallOpts {
     InstallOpts {
-        embed_backend: Some(rhebok::config::EmbedBackend::Local),
+        embed_backend: Some(rhebok::shared::domain::config::EmbedBackend::Local),
         ollama_url: serve_ollama_without_models(),
         models: OllamaModels {
-            required: vec![rhebok::embed::choice::GEMMA.model.to_string()],
+            required: vec![rhebok::contexts::embedding::choice::GEMMA.model.to_string()],
             optional: vec!["qwen3:4b-instruct".to_string()],
         },
         pull: a_local_install_must_not_pull,
@@ -682,27 +683,30 @@ fn local_opts(fx: &Fx) -> InstallOpts {
 #[cfg(feature = "local-embed")]
 #[test]
 fn a_first_local_install_writes_the_gemma_preset_and_the_backend_and_pulls_nothing() {
-    use rhebok::embed::choice::GEMMA;
+    use rhebok::contexts::embedding::choice::GEMMA;
     let fx = fixture("1.2.3");
     let report = install(&fx.paths, &local_opts(&fx)).unwrap();
-    let cfg = rhebok::config::Config::load_from(&fx.opts.config_path);
-    assert_eq!(cfg.embed.backend, rhebok::config::EmbedBackend::Local);
+    let cfg = rhebok::shared::domain::config::Config::load_from(&fx.opts.config_path);
+    assert_eq!(
+        cfg.embed.backend,
+        rhebok::shared::domain::config::EmbedBackend::Local
+    );
     assert_eq!(cfg.embed.model, GEMMA.model);
     assert_eq!(cfg.embed.dimensions, 512);
     assert_eq!(cfg.hook.threshold, 0.82);
     assert_eq!(cfg.mcp.threshold, 0.68);
     let text = std::fs::read_to_string(&fx.opts.config_path).unwrap();
     assert!(
-        text.starts_with(rhebok::setup::install::STARTER_CONFIG),
+        text.starts_with(rhebok::contexts::installation::install::STARTER_CONFIG),
         "the commented top-level switches stay top-level: {text}"
     );
     let uncommented = text.replace("# index_transcripts = false", "index_transcripts = false");
-    let uncommented: rhebok::config::Config = toml::from_str(&uncommented).unwrap();
+    let uncommented: rhebok::shared::domain::config::Config = toml::from_str(&uncommented).unwrap();
     assert!(!uncommented.index_transcripts, "{text}");
     assert!(
-        rhebok::config::check::check(&text).is_empty(),
+        rhebok::contexts::settings::check::check(&text).is_empty(),
         "{:?}",
-        rhebok::config::check::check(&text)
+        rhebok::contexts::settings::check::check(&text)
     );
     let embed_lines: Vec<&String> = report
         .lines
@@ -715,10 +719,11 @@ fn a_first_local_install_writes_the_gemma_preset_and_the_backend_and_pulls_nothi
         "{embed_lines:?}"
     );
     assert!(
-        report
-            .lines
-            .iter()
-            .any(|l| l == &format!("index:    {}", rhebok::setup::local::INDEXES_ON_CPU)),
+        report.lines.iter().any(|l| l
+            == &format!(
+                "index:    {}",
+                rhebok::contexts::installation::local::INDEXES_ON_CPU
+            )),
         "{:?}",
         report.lines
     );
@@ -745,10 +750,10 @@ fn a_first_local_install_writes_the_gemma_preset_and_the_backend_and_pulls_nothi
         },
     )
     .unwrap();
-    let ollama_gemma = rhebok::config::Config::load_from(&preset.opts.config_path);
+    let ollama_gemma = rhebok::shared::domain::config::Config::load_from(&preset.opts.config_path);
     assert_eq!(
         ollama_gemma.embed.backend,
-        rhebok::config::EmbedBackend::Ollama
+        rhebok::shared::domain::config::EmbedBackend::Ollama
     );
     assert_eq!(
         (
@@ -773,7 +778,7 @@ fn a_local_install_whose_backend_cannot_be_set_fails_with_the_reason() {
     std::fs::create_dir_all(fx.opts.config_path.parent().unwrap()).unwrap();
     let text = format!(
         "[embed]\nmodel = \"{}\"\ndimensions = 512\nkeep_alive = \"-1\"\n\n[hook]\nthreshold = 0.82\n\n[mcp]\nthreshold = 0.68\n",
-        rhebok::embed::choice::GEMMA.model
+        rhebok::contexts::embedding::choice::GEMMA.model
     );
     std::fs::write(&fx.opts.config_path, &text).unwrap();
     let err = install(&fx.paths, &local_opts(&fx)).unwrap_err();
@@ -802,9 +807,15 @@ fn assert_a_qwen3_install_is_left_alone_when_local_is_refused(keep_alive: &str) 
     );
     assert!(message.contains("keep_alive"), "{message}");
     assert_eq!(std::fs::read_to_string(&fx.opts.config_path).unwrap(), text);
-    let cfg = rhebok::config::Config::load_from(&fx.opts.config_path);
-    assert_eq!(cfg.embed.model, rhebok::embed::choice::QWEN3.model);
-    assert_eq!(cfg.embed.backend, rhebok::config::EmbedBackend::Ollama);
+    let cfg = rhebok::shared::domain::config::Config::load_from(&fx.opts.config_path);
+    assert_eq!(
+        cfg.embed.model,
+        rhebok::contexts::embedding::choice::QWEN3.model
+    );
+    assert_eq!(
+        cfg.embed.backend,
+        rhebok::shared::domain::config::EmbedBackend::Ollama
+    );
 }
 
 #[test]
@@ -837,18 +848,27 @@ fn switching_an_ollama_install_to_local_says_to_reindex_once_and_back_keeps_gemm
         "{:?}",
         report.warnings
     );
-    let cfg = rhebok::config::Config::load_from(&fx.opts.config_path);
-    assert_eq!(cfg.embed.backend, rhebok::config::EmbedBackend::Local);
+    let cfg = rhebok::shared::domain::config::Config::load_from(&fx.opts.config_path);
+    assert_eq!(
+        cfg.embed.backend,
+        rhebok::shared::domain::config::EmbedBackend::Local
+    );
 
     let back = InstallOpts {
         exe: fx.paths.bin.clone(),
-        embed_backend: Some(rhebok::config::EmbedBackend::Ollama),
+        embed_backend: Some(rhebok::shared::domain::config::EmbedBackend::Ollama),
         ..clone_opts(&fx.opts)
     };
     let report = install(&fx.paths, &back).unwrap();
-    let cfg = rhebok::config::Config::load_from(&fx.opts.config_path);
-    assert_eq!(cfg.embed.backend, rhebok::config::EmbedBackend::Ollama);
-    assert_eq!(cfg.embed.model, rhebok::embed::choice::GEMMA.model);
+    let cfg = rhebok::shared::domain::config::Config::load_from(&fx.opts.config_path);
+    assert_eq!(
+        cfg.embed.backend,
+        rhebok::shared::domain::config::EmbedBackend::Ollama
+    );
+    assert_eq!(
+        cfg.embed.model,
+        rhebok::contexts::embedding::choice::GEMMA.model
+    );
     assert!(
         !report.warnings.iter().any(|w| w.contains("--reindex")),
         "the same model on Ollama stamps the same index: {:?}",
@@ -860,13 +880,13 @@ fn switching_an_ollama_install_to_local_says_to_reindex_once_and_back_keeps_gemm
 fn a_first_install_that_keeps_the_default_model_leaves_the_starter_untouched() {
     let fx = fixture("1.2.3");
     let opts = InstallOpts {
-        embed: Some(&rhebok::embed::choice::QWEN3),
+        embed: Some(&rhebok::contexts::embedding::choice::QWEN3),
         ..clone_opts(&fx.opts)
     };
     install(&fx.paths, &opts).unwrap();
     assert_eq!(
         std::fs::read_to_string(&fx.opts.config_path).unwrap(),
-        rhebok::setup::install::STARTER_CONFIG
+        rhebok::contexts::installation::install::STARTER_CONFIG
     );
 }
 
@@ -881,11 +901,11 @@ fn choosing_a_different_model_on_reinstall_switches_it_and_says_to_reindex() {
     .unwrap();
     let opts = InstallOpts {
         exe: fx.paths.bin.clone(),
-        embed: Some(&rhebok::embed::choice::GEMMA),
+        embed: Some(&rhebok::contexts::embedding::choice::GEMMA),
         ..clone_opts(&fx.opts)
     };
     let report = install(&fx.paths, &opts).unwrap();
-    let cfg = rhebok::config::Config::load_from(&fx.opts.config_path);
+    let cfg = rhebok::shared::domain::config::Config::load_from(&fx.opts.config_path);
     assert_eq!(cfg.embed.model, "embeddinggemma-2:270m-bf16-text");
     assert_eq!(cfg.hook.threshold, 0.82, "the old model's gate is replaced");
     assert_eq!(cfg.sources, vec![std::path::PathBuf::from("/mine")]);
@@ -917,7 +937,7 @@ fn reinstalling_the_configured_model_reports_the_gates_config_toml_holds() {
     std::fs::write(&fx.opts.config_path, written).unwrap();
     let opts = InstallOpts {
         exe: fx.paths.bin.clone(),
-        embed: Some(&rhebok::embed::choice::GEMMA),
+        embed: Some(&rhebok::contexts::embedding::choice::GEMMA),
         ..clone_opts(&fx.opts)
     };
     let report = install(&fx.paths, &opts).unwrap();
@@ -953,14 +973,14 @@ fn reinstalling_the_configured_model_reports_the_gates_config_toml_holds() {
 #[test]
 fn the_closing_summary_points_at_the_warnings_when_there_are_any() {
     let config = Path::new("/home/someone/.config/rhebok/config.toml");
-    let clean = rhebok::setup::install::next_steps(config, 0);
+    let clean = rhebok::contexts::installation::install::next_steps(config, 0);
     assert!(clean.contains("Installed. Two things left"), "{clean}");
     assert!(!clean.contains("marked !"), "{clean}");
 
-    let one = rhebok::setup::install::next_steps(config, 1);
+    let one = rhebok::contexts::installation::install::next_steps(config, 1);
     assert!(one.contains("read the line marked ! above"), "{one}");
 
-    let three = rhebok::setup::install::next_steps(config, 3);
+    let three = rhebok::contexts::installation::install::next_steps(config, 3);
     assert!(three.contains("read the 3 lines marked ! above"), "{three}");
 
     for summary in [&clean, &one, &three] {
@@ -971,7 +991,7 @@ fn the_closing_summary_points_at_the_warnings_when_there_are_any() {
 
 #[test]
 fn install_with_an_app_archive_beside_the_binary_reports_the_bundle() {
-    use rhebok::setup::app::{archive_name, checksum_name, AppOpts, BUNDLE_ID};
+    use rhebok::contexts::installation::app::{archive_name, checksum_name, AppOpts, BUNDLE_ID};
     use sha2::Digest;
     let mut fx = fixture("1.2.3");
     let target = "test-target";
@@ -1010,8 +1030,10 @@ fn purge_also_removes_the_bundle() {
     let staging = fx._t.path().join("bundle-staging");
     std::fs::create_dir_all(&staging).unwrap();
     let archive = crate::setup_app::bundle_archive(&staging, "1.2.3", "com.stelltec.rhebok");
-    let staged = rhebok::setup::app::extract_bundle(&archive, &staging.join("unpack")).unwrap();
-    rhebok::setup::app::place_bundle(&staged, &fx.paths.app_bundle()).unwrap();
+    let staged =
+        rhebok::contexts::installation::app::extract_bundle(&archive, &staging.join("unpack"))
+            .unwrap();
+    rhebok::contexts::installation::app::place_bundle(&staged, &fx.paths.app_bundle()).unwrap();
     assert!(fx.paths.app_bundle().is_dir());
     let report = uninstall(&fx.paths, &unopts(&fx, true)).unwrap();
     assert!(!fx.paths.app_bundle().exists());
@@ -1032,8 +1054,10 @@ fn uninstall_removes_the_bundle_without_a_purge() {
     let staging = fx._t.path().join("bundle-staging");
     std::fs::create_dir_all(&staging).unwrap();
     let archive = crate::setup_app::bundle_archive(&staging, "1.2.3", "com.stelltec.rhebok");
-    let staged = rhebok::setup::app::extract_bundle(&archive, &staging.join("unpack")).unwrap();
-    rhebok::setup::app::place_bundle(&staged, &fx.paths.app_bundle()).unwrap();
+    let staged =
+        rhebok::contexts::installation::app::extract_bundle(&archive, &staging.join("unpack"))
+            .unwrap();
+    rhebok::contexts::installation::app::place_bundle(&staged, &fx.paths.app_bundle()).unwrap();
     uninstall(&fx.paths, &unopts(&fx, false)).unwrap();
     assert!(!fx.paths.app_bundle().exists());
     assert!(fx.paths.db.join("graph.kz").is_file());
@@ -1098,7 +1122,7 @@ fn an_install_over_a_running_mcp_server_says_it_still_runs_the_previous_binary()
         "a server started from another binary is not this install's to report: {warning}"
     );
     assert!(
-        rhebok::index::pid_is_alive(installed.0.id()),
+        rhebok::contexts::corpus::pid_is_alive(installed.0.id()),
         "install must not stop a running server"
     );
 
@@ -1117,7 +1141,7 @@ fn an_install_over_a_running_mcp_server_says_it_still_runs_the_previous_binary()
 
 #[test]
 fn the_servers_notice_counts_them_and_is_silent_when_there_are_none() {
-    use rhebok::setup::install::servers_left_on_the_previous_binary as notice;
+    use rhebok::contexts::installation::install::servers_left_on_the_previous_binary as notice;
     assert_eq!(notice(&[]), None);
     let several = notice(&[41, 97]).unwrap();
     assert!(

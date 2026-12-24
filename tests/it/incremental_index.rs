@@ -1,6 +1,6 @@
-use rhebok::config::Config;
-use rhebok::embed::Embedder;
-use rhebok::index::Indexer;
+use rhebok::contexts::corpus::Indexer;
+use rhebok::contexts::embedding::Embedder;
+use rhebok::shared::domain::config::Config;
 use rhebok::shared::domain::model::Document;
 use rhebok::shared::infrastructure::store::IndexWriter;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -32,7 +32,7 @@ impl Embedder for CountingEmbedder {
 }
 fn hash4(s: &str) -> Vec<f32> {
     let b = s.as_bytes();
-    rhebok::embed::normalize(
+    rhebok::contexts::embedding::normalize(
         (0..4)
             .map(|i| b.iter().skip(i).step_by(4).map(|x| *x as f32).sum())
             .collect(),
@@ -134,7 +134,7 @@ fn reindexing_a_grown_document_rewrites_only_what_changed() {
                 page_no: None,
             })
             .collect();
-        let vs = vec![rhebok::embed::normalize(vec![1.0, 0.0, 0.0, 0.0]); n];
+        let vs = vec![rhebok::contexts::embedding::normalize(vec![1.0, 0.0, 0.0, 0.0]); n];
         (cs, vs)
     };
 
@@ -184,7 +184,7 @@ fn only_the_edited_chunk_is_rewritten() {
                 page_no: None,
             })
             .collect();
-        let vs = vec![rhebok::embed::normalize(vec![1.0, 0.0, 0.0, 0.0]); 3];
+        let vs = vec![rhebok::contexts::embedding::normalize(vec![1.0, 0.0, 0.0, 0.0]); 3];
         (cs, vs)
     };
 
@@ -226,7 +226,7 @@ fn chunks_removed_from_a_document_are_deleted() {
             .collect();
         (
             cs,
-            vec![rhebok::embed::normalize(vec![1.0, 0.0, 0.0, 0.0]); n],
+            vec![rhebok::contexts::embedding::normalize(vec![1.0, 0.0, 0.0, 0.0]); n],
         )
     };
 
@@ -242,7 +242,7 @@ fn chunks_removed_from_a_document_are_deleted() {
 }
 
 mod query_priority {
-    use rhebok::index::{query_marker_path, QueryPriority};
+    use rhebok::contexts::corpus::{query_marker_path, QueryPriority};
 
     #[test]
     fn the_marker_appears_while_a_query_is_announced_and_is_gone_after() {

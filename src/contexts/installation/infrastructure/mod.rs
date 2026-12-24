@@ -1,0 +1,16 @@
+pub mod advice;
+pub mod app;
+pub mod download;
+pub mod embed_setup;
+pub mod install;
+pub mod local;
+pub mod migrate;
+pub mod model;
+pub mod ollama;
+pub mod place_binary;
+pub mod release;
+pub mod restart;
+pub mod uninstall;
+pub mod update;
+pub mod update_runs;
+pub mod version;

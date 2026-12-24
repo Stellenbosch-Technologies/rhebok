@@ -12,7 +12,7 @@ pub enum PdfError {
         /// The caller cannot infer it from `[pdf] ocr` alone: `OCR_DISABLED`
         /// is a PROCESS-WIDE latch, so the second scanned PDF of a run on a
         /// machine with no ONNX Runtime is never attempted at all even though
-        /// the user asked for recognition. `src/index.rs` stamps an attempted
+        /// the user asked for recognition. `consider_into` stamps an attempted
         /// failure (the anti-retry rule) and must NOT stamp this one — a
         /// stamp here makes a document that was never even looked at
         /// permanently invisible. See the `Err` arm of `consider_into`.
