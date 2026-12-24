@@ -1,63 +1,18 @@
-use super::{as_f32_vec, as_f64, as_i64, as_string, string_pairs, Store};
+use super::{as_f32_vec, as_f64, as_i64, as_string, string_pairs, IndexReader};
+use crate::shared::domain::hit::Hit;
+use crate::shared::domain::hit::Successor;
+use crate::shared::domain::memory_facts::MemoryFacts;
+use crate::shared::domain::model::Chunk;
+use crate::shared::domain::model::SourceType;
+use crate::shared::domain::skip::Skip;
+use crate::shared::infrastructure::pack;
 use anyhow::Result;
 use std::collections::{HashMap, HashSet};
 
-use crate::expansion::{adjacent_order, interleave, linked_order, FOLLOWED_LINK_KINDS};
+use crate::shared::domain::expansion::{
+    adjacent_order, interleave, linked_order, FOLLOWED_LINK_KINDS,
+};
 use lbug::{LogicalType, Value};
-
-#[derive(Debug, Clone)]
-pub struct Hit {
-    pub chunk_id: String,
-    pub doc_id: String,
-    pub text: String,
-    pub heading_path: String,
-    pub uri: String,
-    pub title: String,
-    pub page_no: Option<i64>,
-    /// Fused rank value. Drives ORDER. Not comparable across pipelines: RRF sums
-    /// land in ~0.015-0.049, a reranked hit is exactly 1.0 or 0.0.
-    pub score: f32,
-    /// Semantic similarity in [0,1]. Drives the injection GATE.
-    ///
-    /// `score` cannot serve this purpose: RRF's maximum is about 0.049, so any
-    /// human-meaningful threshold (0.55, 0.4) rejects every hit and the prompt
-    /// hook silently injects nothing, forever, with no error. Vector search sets
-    /// this from the cosine similarity it already computes; BM25 and graph
-    /// expansion have no similarity of their own and set 0.0; fusion keeps the
-    /// MAX across merged duplicates; the reranker overwrites it with its verdict.
-    pub relevance: f32,
-    /// Which loader produced the document: `markdown`, `pdf`, `web`,
-    /// `transcript`. Retrieval treats these differently — see `source_weight`.
-    pub source_type: String,
-    /// How many documents link to this hit's document, carried from the pack
-    /// row this hit was hydrated from (`pack.links`, joined by row ordinal).
-    ///
-    /// It is 0 on every hit the STORE produced, and deliberately so: the store
-    /// path already holds the whole `inbound_link_counts` map, which also
-    /// covers graph-expanded hits that have no pack row at all. `rank_weight`
-    /// reads exactly one of the two sources, never a mixture — see
-    /// `retrieve::Authority`.
-    ///
-    /// Not a ranking signal on its own. It is `authority_lift`'s numerator,
-    /// and `authority_lift` returns exactly 1.0 whenever authority is off, so
-    /// a populated `inbound` changes nothing until `[weights] authority` is.
-    pub inbound: u32,
-    /// This row's document lifecycle. Filled by `Pack::hydrate` from
-    /// `pack.status` using the row ordinal, exactly as `inbound` is filled from
-    /// `pack.links`. `Current` on any `Hit` that did not come through hydrate —
-    /// including every write-path `Hit` — which is the no-op value.
-    pub lifecycle: crate::pack::status::Lifecycle,
-    pub last_used: Option<i64>,
-    pub memory: Option<crate::shared::domain::memory_facts::MemoryFacts>,
-    pub mount: Option<String>,
-    pub superseded_by: Option<crate::pack::records::Successor>,
-}
-
-impl Hit {
-    pub fn is_superseded(&self) -> bool {
-        self.superseded_by.is_some() || self.lifecycle == crate::pack::status::Lifecycle::Superseded
-    }
-}
 
 const HIT_RETURN: &str =
     "c.id, c.doc_id, c.text, c.heading_path, d.uri, d.title, c.page_no, d.source_type";
@@ -123,7 +78,7 @@ pub struct DocumentDetail {
     /// a note that said `investigating` from a `proposed` note promoted by an
     /// inbound link, and those are different facts about the document.
     pub status: Option<String>,
-    pub lifecycle: crate::pack::status::Lifecycle,
+    pub lifecycle: crate::shared::domain::lifecycle::Lifecycle,
 }
 
 /// What both `rhebok status` and `/api/stats` report about an index.
@@ -136,7 +91,7 @@ pub struct StatusSnapshot {
     pub documents: i64,
     pub chunks: i64,
     pub model: Option<String>,
-    pub skipped: Vec<crate::skip::Skip>,
+    pub skipped: Vec<Skip>,
     pub ocr_pending: Vec<String>,
     /// Chunks with no stored embedding — the backlog `backfill_vectors`
     /// drains. A half-embedded index that presents as complete is worse than
@@ -147,11 +102,11 @@ pub struct StatusSnapshot {
 
 /// One `Document`'s row, exactly as compaction must reproduce it.
 ///
-/// Distinct from `crate::model::Document`: that struct drives normal
+/// Distinct from `crate::shared::domain::model::Document`: that struct drives normal
 /// indexing and carries `source_type` as the `SourceType` enum and `meta` as
 /// parsed JSON. A compacted document is copied verbatim from the live store
 /// instead, so this carries both as the raw stored strings, and it carries
-/// `indexed_at` — which `Store::upsert_document` stamps with the current
+/// `indexed_at` — which `IndexWriter::upsert_document` stamps with the current
 /// time — because compaction is not a new indexing event and must not
 /// silently reset it.
 #[derive(Debug, Clone)]
@@ -187,12 +142,12 @@ struct PackDocument {
     uri: String,
     title: String,
     source_type: String,
-    memory: Option<crate::shared::domain::memory_facts::MemoryFacts>,
+    memory: Option<MemoryFacts>,
     memory_text: Option<String>,
-    superseded_by: Option<crate::pack::records::Successor>,
+    superseded_by: Option<Successor>,
 }
 
-impl Store {
+impl IndexReader {
     /// Cosine similarity between `query` and each named chunk's stored embedding.
     ///
     /// BM25 and graph expansion find chunks by words and by edges, so their hits
@@ -306,7 +261,7 @@ impl Store {
     }
 
     /// `doc_id -> Lifecycle` for every document that is not `Current`, per the
-    /// ladder in `pack::status`'s module docs — where a document with NO
+    /// ladder in `shared/domain/lifecycle.rs` — where a document with NO
     /// `status:` key lands on `Proposed` (or `Investigating`, with an inbound
     /// wikilink) exactly like `proposed`/`draft`/`shaping`/anything
     /// unrecognised, because `Lifecycle::from_status(None, _)` already says
@@ -329,8 +284,9 @@ impl Store {
     pub fn all_lifecycles(
         &self,
         inbound: &std::collections::HashMap<String, u32>,
-    ) -> Result<std::collections::HashMap<String, crate::pack::status::Lifecycle>> {
-        use crate::pack::status::Lifecycle;
+    ) -> Result<std::collections::HashMap<String, crate::shared::domain::lifecycle::Lifecycle>>
+    {
+        use crate::shared::domain::lifecycle::Lifecycle;
         let mut out = std::collections::HashMap::new();
         for row in self.exec("MATCH (d:Document) RETURN d.id, d.meta", vec![])? {
             let (Some(id), Some(meta)) = (
@@ -431,7 +387,10 @@ impl Store {
             indexed_at,
             chunks: chunks.max(0) as u32,
             inbound: inbound.max(0) as u32,
-            lifecycle: crate::pack::status::Lifecycle::from_status(status.as_deref(), inbound > 0),
+            lifecycle: crate::shared::domain::lifecycle::Lifecycle::from_status(
+                status.as_deref(),
+                inbound > 0,
+            ),
             status,
         }))
     }
@@ -480,7 +439,7 @@ impl Store {
                 .get_meta("skipped")
                 .ok()
                 .flatten()
-                .map(|j| crate::skip::decode(&j))
+                .map(|j| crate::shared::domain::skip::decode(&j))
                 .unwrap_or_default(),
             ocr_pending: self
                 .get_meta("ocr_pending")
@@ -723,7 +682,7 @@ impl Store {
         Ok(out)
     }
 
-    /// BM25 moved to the pack (`src/pack/`) as of schema version 3 — this
+    /// BM25 moved to the pack (`src/shared/infrastructure/pack/`) as of schema version 3 — this
     /// store no longer builds lbug's FTS index (see `schema.rs`'s comment on
     /// the retired `FTS_INDEX`/`FTS_DROP` constants), so there is no
     /// `chunk_fts` index left to query.
@@ -939,7 +898,7 @@ impl Store {
     /// the pipeline cannot distinguish from a measured one. `Pack::build`
     /// refuses a MIX of the two rather than guessing which chunks belong in
     /// `pack.vec` — see its doc comment.
-    pub fn all_rows_for_pack(&self) -> Result<Vec<(crate::pack::records::Record, Vec<f32>)>> {
+    pub fn all_rows_for_pack(&self) -> Result<Vec<(pack::records::Record, Vec<f32>)>> {
         let documents = self.documents_for_pack()?;
         let rows = self.exec(
             "MATCH (d:Document)-[:HAS_CHUNK]->(c:Chunk) \
@@ -971,7 +930,7 @@ impl Store {
                 );
             };
             out.push((
-                crate::pack::records::Record {
+                pack::records::Record {
                     chunk_id,
                     doc_id,
                     text,
@@ -1041,9 +1000,7 @@ impl Store {
         Ok(documents)
     }
 
-    fn successors(
-        &self,
-    ) -> Result<std::collections::HashMap<String, crate::pack::records::Successor>> {
+    fn successors(&self) -> Result<std::collections::HashMap<String, Successor>> {
         let mut successors = std::collections::HashMap::new();
         for query in [
             "MATCH (dead:Document)-[r:LINKS_TO]->(live:Document) WHERE r.kind = 'superseded-by' \
@@ -1058,12 +1015,10 @@ impl Store {
                 ) else {
                     continue;
                 };
-                successors
-                    .entry(dead)
-                    .or_insert_with(|| crate::pack::records::Successor {
-                        title: row.get(1).and_then(as_string).unwrap_or_default(),
-                        uri,
-                    });
+                successors.entry(dead).or_insert_with(|| Successor {
+                    title: row.get(1).and_then(as_string).unwrap_or_default(),
+                    uri,
+                });
             }
         }
         Ok(successors)
@@ -1087,7 +1042,7 @@ impl Store {
     /// hash (see `schema.rs`). See `Chunk::plain_embed_text`'s doc comment
     /// for the one case (contextual enrichment) where this is not exact.
     ///
-    /// `limit` is not user input — same reasoning as `Store::expand`'s
+    /// `limit` is not user input — same reasoning as `IndexReader::expand`'s
     /// `max_neighbors` — so it is interpolated into the query rather than
     /// bound as a parameter; lbug's Cypher takes no parameter for `LIMIT`.
     pub fn chunks_without_vectors(&self, limit: usize) -> Result<Vec<(String, String)>> {
@@ -1260,7 +1215,7 @@ impl Store {
         )?))
     }
 
-    pub fn graph_for_pack(&self) -> Result<crate::pack::graph::Source> {
+    pub fn graph_for_pack(&self) -> Result<pack::graph::Source> {
         let chunks = self
             .exec(
                 "MATCH (d:Document)-[:HAS_CHUNK]->(c:Chunk) RETURN c.id, d.id, c.ord",
@@ -1286,7 +1241,7 @@ impl Store {
             .collect();
         let eligible_documents = self.eligible_document_ids()?;
         let mentions = self.linkable_mentions(&chunks, &eligible_documents)?;
-        Ok(crate::pack::graph::Source {
+        Ok(pack::graph::Source {
             chunks,
             documents,
             next_chunk: self.all_next_chunk_edges()?,
@@ -1305,11 +1260,11 @@ impl Store {
                 vec![
                     (
                         "transcript",
-                        Value::String(crate::model::SourceType::Transcript.as_str().to_string()),
+                        Value::String(SourceType::Transcript.as_str().to_string()),
                     ),
                     (
                         "memory",
-                        Value::String(crate::model::SourceType::Memory.as_str().to_string()),
+                        Value::String(SourceType::Memory.as_str().to_string()),
                     ),
                 ],
             )?
@@ -1383,11 +1338,11 @@ impl Store {
             vec![
                 (
                     "transcript",
-                    Value::String(crate::model::SourceType::Transcript.as_str().to_string()),
+                    Value::String(SourceType::Transcript.as_str().to_string()),
                 ),
                 (
                     "memory",
-                    Value::String(crate::model::SourceType::Memory.as_str().to_string()),
+                    Value::String(SourceType::Memory.as_str().to_string()),
                 ),
             ],
         )?;
@@ -1488,8 +1443,5 @@ fn pending_row(row: &[Value]) -> Option<(String, String)> {
     let title = row.get(1).and_then(as_string)?;
     let text = row.get(3).and_then(as_string)?;
     let heading_path = row.get(2).and_then(as_string).unwrap_or_default();
-    Some((
-        id,
-        crate::model::Chunk::plain_embed_text(&title, &heading_path, &text),
-    ))
+    Some((id, Chunk::plain_embed_text(&title, &heading_path, &text)))
 }

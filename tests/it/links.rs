@@ -2,7 +2,7 @@ use crate::common::setup;
 use rhebok::loaders::links;
 use rhebok::loaders::markdown::MarkdownLoader;
 use rhebok::loaders::web::WebLoader;
-use rhebok::model::{Document, SourceType};
+use rhebok::shared::domain::model::{Document, SourceType};
 
 fn file_uri(p: &std::path::Path) -> String {
     format!("file://{}", p.canonicalize().unwrap().display())
@@ -208,7 +208,11 @@ fn graph_expansion_and_the_document_panel_follow_a_link_by_path() {
 
     let expanded = idx
         .store()
-        .expand(&[rhebok::model::Chunk::id(&note.id, 0)], 1, 5)
+        .expand(
+            &[rhebok::shared::domain::model::Chunk::id(&note.id, 0)],
+            1,
+            5,
+        )
         .unwrap();
     assert!(expanded.iter().any(|h| h.doc_id == pdf.id), "{expanded:?}");
 

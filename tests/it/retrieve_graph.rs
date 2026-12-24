@@ -1,5 +1,5 @@
 use crate::common;
-use rhebok::model::{Chunk, Document, SourceType};
+use rhebok::shared::domain::model::{Chunk, Document, SourceType};
 
 #[test]
 fn expansion_pulls_adjacent_chunks_replacing_text_overlap() {
@@ -12,7 +12,7 @@ fn expansion_pulls_adjacent_chunks_replacing_text_overlap() {
     let doc = Document::new(SourceType::Markdown, "file:///a.md", "T", &body);
     idx.index_documents(std::slice::from_ref(&doc)).unwrap();
 
-    let seed = rhebok::model::Chunk::id(&doc.id, 0);
+    let seed = rhebok::shared::domain::model::Chunk::id(&doc.id, 0);
     let expanded = idx
         .store()
         .expand(std::slice::from_ref(&seed), 1, 5)
@@ -20,7 +20,7 @@ fn expansion_pulls_adjacent_chunks_replacing_text_overlap() {
 
     assert!(expanded
         .iter()
-        .any(|h| h.chunk_id == rhebok::model::Chunk::id(&doc.id, 1)));
+        .any(|h| h.chunk_id == rhebok::shared::domain::model::Chunk::id(&doc.id, 1)));
     assert!(
         !expanded.iter().any(|h| h.chunk_id == seed),
         "seeds are not re-returned"
@@ -43,7 +43,7 @@ fn expansion_follows_wikilinks_to_other_documents() {
 
     let expanded = idx
         .store()
-        .expand(&[rhebok::model::Chunk::id(&a.id, 0)], 1, 5)
+        .expand(&[rhebok::shared::domain::model::Chunk::id(&a.id, 0)], 1, 5)
         .unwrap();
     assert!(
         expanded.iter().any(|h| h.doc_id == b.id),
@@ -120,7 +120,7 @@ fn expansion_respects_max_neighbors() {
     let body = format!("# T\n\n{}", "word ".repeat(4000));
     let doc = Document::new(SourceType::Markdown, "file:///a.md", "T", &body);
     idx.index_documents(std::slice::from_ref(&doc)).unwrap();
-    let seed = rhebok::model::Chunk::id(&doc.id, 0);
+    let seed = rhebok::shared::domain::model::Chunk::id(&doc.id, 0);
     assert!(idx.store().expand(&[seed], 2, 2).unwrap().len() <= 2);
 }
 
@@ -175,7 +175,7 @@ fn expansion_follows_wikilinks_and_not_lifecycle_edges() {
         .link_documents(&live.id, &dead.id, "supersedes")
         .unwrap();
 
-    let seed = rhebok::model::Chunk::id(&live.id, 0);
+    let seed = rhebok::shared::domain::model::Chunk::id(&live.id, 0);
     let expanded = idx
         .store()
         .expand(std::slice::from_ref(&seed), 1, 10)
@@ -208,7 +208,7 @@ fn expansion_follows_wikilinks_and_not_lifecycle_edges() {
     idx.store()
         .link_documents(&dead.id, &live.id, "superseded-by")
         .unwrap();
-    let from_dead = rhebok::model::Chunk::id(&dead.id, 0);
+    let from_dead = rhebok::shared::domain::model::Chunk::id(&dead.id, 0);
     let reached_from_dead: std::collections::HashSet<String> = idx
         .store()
         .expand(std::slice::from_ref(&from_dead), 1, 10)
@@ -334,7 +334,9 @@ fn expand_footprint_probe() {
     let Some(dir) = std::env::var_os(EXPAND_PROBE_STORE) else {
         return;
     };
-    let store = rhebok::store::Store::open_existing(std::path::Path::new(&dir), 4).unwrap();
+    let store =
+        rhebok::shared::infrastructure::store::IndexReader::open(std::path::Path::new(&dir), 4)
+            .unwrap();
     let before = rhebok::bench::synthetic::peak_rss_bytes();
     let hits = store.expand(&[expand_probe_seed()], 2, 12).unwrap();
     let grown = rhebok::bench::synthetic::peak_rss_bytes().saturating_sub(before);
@@ -358,12 +360,15 @@ fn entity_graph_source(
     docs: usize,
     links: &[(usize, usize)],
     mentions: &[(usize, usize, &str)],
-) -> (Vec<String>, rhebok::pack::graph::Source) {
+) -> (
+    Vec<String>,
+    rhebok::shared::infrastructure::pack::graph::Source,
+) {
     let ids: Vec<String> = (0..docs)
         .flat_map(|d| [row_chunk(d, 0), row_chunk(d, 1)])
         .collect();
     let documents: Vec<String> = (0..docs).map(|d| format!("doc{d:03}")).collect();
-    let source = rhebok::pack::graph::Source {
+    let source = rhebok::shared::infrastructure::pack::graph::Source {
         chunks: (0..docs)
             .flat_map(|d| (0..2).map(move |o| (row_chunk(d, o), format!("doc{d:03}"), o as i64)))
             .collect(),
@@ -394,11 +399,14 @@ fn entity_graph(
     docs: usize,
     links: &[(usize, usize)],
     mentions: &[(usize, usize, &str)],
-) -> (tempfile::TempDir, rhebok::pack::graph::Reader) {
+) -> (
+    tempfile::TempDir,
+    rhebok::shared::infrastructure::pack::graph::Reader,
+) {
     let dir = tempfile::tempdir().unwrap();
     let (ids, source) = entity_graph_source(docs, links, mentions);
-    rhebok::pack::graph::write(dir.path(), &ids, &source).unwrap();
-    let reader = rhebok::pack::graph::Reader::open(dir.path(), ids.len())
+    rhebok::shared::infrastructure::pack::graph::write(dir.path(), &ids, &source).unwrap();
+    let reader = rhebok::shared::infrastructure::pack::graph::Reader::open(dir.path(), ids.len())
         .unwrap()
         .unwrap();
     (dir, reader)
@@ -528,7 +536,10 @@ struct EntityCorpus {
     b: Document,
 }
 
-fn first_chunk_of(store: &rhebok::store::Store, doc: &Document) -> String {
+fn first_chunk_of(
+    store: &rhebok::shared::infrastructure::store::IndexWriter,
+    doc: &Document,
+) -> String {
     store
         .all_rows_for_pack()
         .unwrap()
@@ -597,7 +608,7 @@ fn entity_corpus() -> EntityCorpus {
     let pack_dir = tempfile::tempdir().unwrap();
     let rows = store.all_rows_for_pack().unwrap();
     let ids: Vec<String> = rows.iter().map(|(r, _)| r.chunk_id.clone()).collect();
-    rhebok::pack::Pack::build(
+    rhebok::shared::infrastructure::pack::Pack::build(
         pack_dir.path(),
         "fake@4",
         4,
@@ -606,7 +617,12 @@ fn entity_corpus() -> EntityCorpus {
         &Default::default(),
     )
     .unwrap();
-    rhebok::pack::graph::write(pack_dir.path(), &ids, &store.graph_for_pack().unwrap()).unwrap();
+    rhebok::shared::infrastructure::pack::graph::write(
+        pack_dir.path(),
+        &ids,
+        &store.graph_for_pack().unwrap(),
+    )
+    .unwrap();
     EntityCorpus {
         _dir: dir,
         idx,
@@ -617,7 +633,7 @@ fn entity_corpus() -> EntityCorpus {
 }
 
 fn pack_ids(
-    pack: &rhebok::pack::Pack,
+    pack: &rhebok::shared::infrastructure::pack::Pack,
     seeds: &[String],
     hops: u8,
     max: usize,
@@ -633,7 +649,8 @@ fn pack_ids(
 #[test]
 fn following_an_entity_reaches_a_chunk_in_another_document() {
     let c = entity_corpus();
-    let pack = rhebok::pack::Pack::open(c.pack_dir.path(), "fake@4", 4).unwrap();
+    let pack =
+        rhebok::shared::infrastructure::pack::Pack::open(c.pack_dir.path(), "fake@4", 4).unwrap();
     let seed = first_chunk_of(c.idx.store(), &c.a);
     let target = first_chunk_of(c.idx.store(), &c.b);
 
@@ -653,7 +670,8 @@ fn following_an_entity_reaches_a_chunk_in_another_document() {
 #[test]
 fn link_off_expands_exactly_as_before() {
     let c = entity_corpus();
-    let pack = rhebok::pack::Pack::open(c.pack_dir.path(), "fake@4", 4).unwrap();
+    let pack =
+        rhebok::shared::infrastructure::pack::Pack::open(c.pack_dir.path(), "fake@4", 4).unwrap();
     let store = c.idx.store();
     let chunks: Vec<String> = store
         .all_rows_for_pack()
@@ -713,9 +731,9 @@ impl rhebok::embed::Embedder for FixedQuery {
     }
 }
 
-fn ranking_record(chunk_id: &str) -> rhebok::pack::records::Record {
+fn ranking_record(chunk_id: &str) -> rhebok::shared::infrastructure::pack::records::Record {
     let (doc, _) = chunk_id.split_once(':').unwrap();
-    rhebok::pack::records::Record {
+    rhebok::shared::infrastructure::pack::records::Record {
         chunk_id: chunk_id.to_string(),
         doc_id: doc.to_string(),
         text: format!("record body {chunk_id}"),
@@ -751,7 +769,10 @@ fn ranking_pack(dir: &std::path::Path) {
             (LINKED_DOC, 0, "Graham Kendall"),
         ],
     );
-    let rows: Vec<(rhebok::pack::records::Record, Vec<f32>)> = ids
+    let rows: Vec<(
+        rhebok::shared::infrastructure::pack::records::Record,
+        Vec<f32>,
+    )> = ids
         .iter()
         .enumerate()
         .map(|(i, id)| {
@@ -768,7 +789,7 @@ fn ranking_pack(dir: &std::path::Path) {
             (ranking_record(id), vector)
         })
         .collect();
-    rhebok::pack::Pack::build(
+    rhebok::shared::infrastructure::pack::Pack::build(
         dir,
         "fake@4",
         4,
@@ -777,14 +798,16 @@ fn ranking_pack(dir: &std::path::Path) {
         &Default::default(),
     )
     .unwrap();
-    rhebok::pack::graph::write(dir, &ids, &source).unwrap();
+    rhebok::shared::infrastructure::pack::graph::write(dir, &ids, &source).unwrap();
 }
 
 #[test]
 fn an_entity_linked_hit_is_ranked_by_relevance_like_any_graph_hit() {
     let dir = tempfile::tempdir().unwrap();
     ranking_pack(dir.path());
-    let pack = std::sync::Arc::new(rhebok::pack::Pack::open(dir.path(), "fake@4", 4).unwrap());
+    let pack = std::sync::Arc::new(
+        rhebok::shared::infrastructure::pack::Pack::open(dir.path(), "fake@4", 4).unwrap(),
+    );
     let profile = rhebok::config::Profile::tier(4);
     let linked = row_chunk(LINKED_DOC, 0);
     let high = row_chunk(HIGH_DOC, 0);
@@ -853,7 +876,9 @@ fn an_entity_linked_hit_is_ranked_by_relevance_like_any_graph_hit() {
 fn entity_links_are_followed_only_when_entities_and_link_are_both_on() {
     let dir = tempfile::tempdir().unwrap();
     ranking_pack(dir.path());
-    let pack = std::sync::Arc::new(rhebok::pack::Pack::open(dir.path(), "fake@4", 4).unwrap());
+    let pack = std::sync::Arc::new(
+        rhebok::shared::infrastructure::pack::Pack::open(dir.path(), "fake@4", 4).unwrap(),
+    );
     let profile = rhebok::config::Profile::tier(4);
     let linked = row_chunk(LINKED_DOC, 0);
 

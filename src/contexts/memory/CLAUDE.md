@@ -11,7 +11,7 @@ it.
 **A write never touches the live store.** lbug can leave a write-ahead log it
 cannot read when the process is killed, and then no open succeeds. So every
 write goes through `StoreDraft`: copy `db` to `db.new`, change and pack the
-copy, then swap `db` and `pack` in by rename. Never call `Store::open` on
+copy, then swap `db` and `pack` in by rename. Never call `IndexWriter::open` on
 `store_dir`. A process killed between the two renames of a swap leaves only
 `db.old` or `pack.old`; `acquire_lock` puts it back before anything else
 runs, and a reader without the lock reads it in place. A store that is

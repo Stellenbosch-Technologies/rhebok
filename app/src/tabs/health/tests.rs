@@ -22,7 +22,7 @@ use rhebok::update::Status;
 use rhebok::bench::BenchTier;
 use rhebok::dashboard::core::config::ConfigView;
 use rhebok::dashboard::core::ignore::IgnorePreview;
-use rhebok::skip::{Skip, SkipKind};
+use rhebok::shared::domain::skip::{Skip, SkipKind};
 
 use rhebok::index::IndexPhase;
 

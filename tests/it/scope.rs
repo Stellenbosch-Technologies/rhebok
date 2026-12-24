@@ -194,9 +194,9 @@ fn explain_names_the_rule_that_decided() {
 
 #[test]
 fn a_large_scope_is_searched_by_the_filtered_index_and_still_stays_inside() {
-    use rhebok::pack::records::Record;
-    use rhebok::pack::scope::RowSet;
-    use rhebok::pack::{Pack, EXACT_SCOPE_ROWS};
+    use rhebok::shared::infrastructure::pack::records::Record;
+    use rhebok::shared::infrastructure::pack::scope::RowSet;
+    use rhebok::shared::infrastructure::pack::{Pack, EXACT_SCOPE_ROWS};
     let t = tempfile::tempdir().unwrap();
     let dims = 8;
     let rows = EXACT_SCOPE_ROWS * 2 + 1000;

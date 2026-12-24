@@ -713,7 +713,10 @@ fn the_ignore_list_reaches_session_transcripts_and_an_empty_one_is_typed() {
         .iter()
         .find(|s| s.path.ends_with("journal.jsonl"))
         .unwrap_or_else(|| panic!("the empty journal must be reported: {:?}", found.skipped));
-    assert_eq!(journal_skip.kind, rhebok::skip::SkipKind::Empty);
+    assert_eq!(
+        journal_skip.kind,
+        rhebok::shared::domain::skip::SkipKind::Empty
+    );
 
     let ignoring = Config {
         ignore: vec!["workflows/*/journal.jsonl".to_string()],

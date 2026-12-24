@@ -1,6 +1,6 @@
 use crate::config::Config;
 use crate::loaders::transcript::SessionRoots;
-use crate::model::Document;
+use crate::shared::domain::model::Document;
 use crate::shared::domain::session_agent::SessionAgent;
 use anyhow::Result;
 use std::collections::HashMap;

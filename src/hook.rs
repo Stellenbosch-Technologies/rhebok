@@ -2,6 +2,7 @@ use crate::config::Config;
 use crate::embed::local::EMBED_START_WINDOW;
 use crate::embed::openai::spawn_remote_load;
 use crate::embed::openai::REMOTE_LOAD_WINDOW;
+use crate::shared::infrastructure::index_paths::IndexPaths;
 use crate::shared::infrastructure::log_file::open_log_for_append;
 use std::io::{IsTerminal, Read, Write};
 use std::time::Duration;
@@ -412,7 +413,7 @@ fn lessons_for(cfg: &Config, cwd: Option<&std::path::Path>) -> anyhow::Result<Op
 
 fn run_session_start(cfg: &Config) {
     let paths = crate::shared::infrastructure::install_paths::Paths::from_env();
-    let log_path = paths.db.with_extension("log");
+    let log_path = IndexPaths::of(&paths.db).log();
 
     // Warm the embedding model: Spike 2 measured 2000ms cold vs 24ms warm, and a
     // cold model would otherwise stall the first prompt of the session.
@@ -492,7 +493,7 @@ fn run_session_start(cfg: &Config) {
     // the only place skipped files, prune counts and model mismatches are
     // reported; sending it to /dev/null made every one of those failures
     // invisible. Appending to one file keeps startup silent without losing it.
-    let log = db.with_extension("log");
+    let log = IndexPaths::of(&db).log();
 
     // Deciding, rather than always indexing, is the fix for the restart loop —
     // see `REINDEX_INTERVAL`. The decision is recorded either way: a run that

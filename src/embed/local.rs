@@ -2,6 +2,7 @@ use crate::config::{Config, EmbedConfig};
 use crate::contexts::embedding::spawn_detached;
 use crate::embed::Embedder;
 use crate::local::protocol::{Kind, Request, Response, PROTOCOL_VERSION};
+use crate::shared::infrastructure::index_paths::{IndexPaths, EMBED_LOAD_MARKER};
 use anyhow::{anyhow, bail, Context, Result};
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::os::fd::AsRawFd;
@@ -134,7 +135,7 @@ pub(crate) fn start_server(log: &Path) -> Result<Option<u32>> {
 fn failure_of_the_current_start(log: &Path) -> Option<String> {
     let failure = crate::local::socket::load_failure_path();
     let failed_at = std::fs::metadata(&failure).ok()?.modified().ok()?;
-    let started_at = std::fs::metadata(log.with_extension("eload"))
+    let started_at = std::fs::metadata(IndexPaths::beside(log).embed_load_marker())
         .ok()?
         .modified()
         .ok()?;
@@ -157,9 +158,7 @@ pub fn unresolved_load_failure() -> Option<String> {
 }
 
 fn eload_path() -> PathBuf {
-    Config::db_path()
-        .with_extension("log")
-        .with_extension("eload")
+    IndexPaths::of(Config::db_path()).embed_load_marker()
 }
 
 fn failure_not_older_than(started_at: Option<std::time::SystemTime>) -> Option<String> {
@@ -267,7 +266,7 @@ pub struct LocalEmbedder {
 
 impl LocalEmbedder {
     pub fn new(cfg: &EmbedConfig) -> LocalEmbedder {
-        let log = Config::db_path().with_extension("log");
+        let log = IndexPaths::of(Config::db_path()).log();
         let spawn = Box::new(move || start_server(&log));
         LocalEmbedder::with_parts(cfg, crate::local::socket::socket_path(), spawn)
     }
@@ -481,7 +480,7 @@ impl Embedder for LocalEmbedder {
 pub(crate) const EMBED_START_WINDOW: Duration = Duration::from_secs(30);
 
 pub(crate) fn spawn_embed_server(log: &std::path::Path) -> std::io::Result<Option<u32>> {
-    spawn_detached(log, "eload", &["embed-serve"], EMBED_START_WINDOW)
+    spawn_detached(log, EMBED_LOAD_MARKER, &["embed-serve"], EMBED_START_WINDOW)
 }
 
 fn idle_text(secs: u64) -> String {

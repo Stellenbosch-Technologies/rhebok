@@ -2,8 +2,8 @@ use rhebok::config::Config;
 use rhebok::embed::Embedder;
 use rhebok::index::Indexer;
 use rhebok::loaders::markdown::MarkdownLoader;
-use rhebok::pack::status::Lifecycle;
-use rhebok::store::Store;
+use rhebok::shared::domain::lifecycle::Lifecycle;
+use rhebok::shared::infrastructure::store::IndexWriter;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -39,7 +39,7 @@ fn an_edit_to_frontmatter_alone_reaches_the_store_without_re_embedding() {
     let dir = tempfile::tempdir().unwrap();
     let embedded = Arc::new(AtomicUsize::new(0));
     let idx = Indexer::new(
-        Store::open(&dir.path().join("db"), 4).unwrap(),
+        IndexWriter::open(&dir.path().join("db"), 4).unwrap(),
         Box::new(TextCounter(embedded.clone())),
         Config::default(),
     )
@@ -90,7 +90,7 @@ fn each_frontmatter_field_alone_is_an_edit() {
     ] {
         let dir = tempfile::tempdir().unwrap();
         let idx = Indexer::new(
-            Store::open(&dir.path().join("db"), 4).unwrap(),
+            IndexWriter::open(&dir.path().join("db"), 4).unwrap(),
             Box::new(TextCounter(Arc::new(AtomicUsize::new(0)))),
             Config::default(),
         )

@@ -51,7 +51,7 @@ pub fn write(dir: &Path, rows: usize, entities: &[Entity]) -> Result<()> {
     }
     offsets.push(u32::try_from(blob.len()).context("pack.entities exceeds 4 GiB")?);
     let p = dir.join(ENTITIES_FILE);
-    crate::pack::write_buffered(&p, |out| {
+    crate::shared::infrastructure::pack::write_buffered(&p, |out| {
         use std::io::Write;
         out.write_all(MAGIC)?;
         for n in [rows, entities.len(), blob.len()] {

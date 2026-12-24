@@ -1,9 +1,9 @@
 use crate::common;
 use rhebok::bench::footprint::{in_pack, Scanner, WHOLE_SESSION_QUOTES};
 use rhebok::config::Profile;
-use rhebok::pack::records::Record;
-use rhebok::pack::Pack;
 use rhebok::retrieve::Retriever;
+use rhebok::shared::infrastructure::pack::records::Record;
+use rhebok::shared::infrastructure::pack::Pack;
 use std::collections::BTreeSet;
 
 const QUERY: &str = "how do I tie a bowline knot";

@@ -1,8 +1,8 @@
 use crate::common;
 
 use assert_cmd::Command;
-use rhebok::model::{Document, SourceType};
-use rhebok::pack::records::Successor;
+use rhebok::shared::domain::hit::Successor;
+use rhebok::shared::domain::model::{Document, SourceType};
 
 struct Vault {
     _dir: tempfile::TempDir,

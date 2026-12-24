@@ -5,8 +5,8 @@ use rhebok::config::{Config, EmbedConfig};
 use rhebok::embed::Embedder;
 use rhebok::enrich::Enricher;
 use rhebok::index::Indexer;
-use rhebok::model::{Chunk, Document, SourceType};
-use rhebok::store::Store;
+use rhebok::shared::domain::model::{Chunk, Document, SourceType};
+use rhebok::shared::infrastructure::store::IndexWriter;
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -372,7 +372,7 @@ fn indexer_with(dir: &std::path::Path, embed: EmbedConfig) -> (Indexer, Arc<Mute
         ..Default::default()
     };
     let idx = Indexer::new(
-        Store::open(&dir.join("db"), 4).unwrap(),
+        IndexWriter::open(&dir.join("db"), 4).unwrap(),
         Box::new(Recording(embedded.clone())),
         cfg,
     )

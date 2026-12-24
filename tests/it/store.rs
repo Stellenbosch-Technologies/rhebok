@@ -1,7 +1,7 @@
 use crate::common;
 
-use rhebok::model::{Chunk, Document, SourceType};
-use rhebok::store::Store;
+use rhebok::shared::domain::model::{Chunk, Document, SourceType};
+use rhebok::shared::infrastructure::store::{IndexReader, IndexWriter};
 
 fn tmpdb() -> tempfile::TempDir {
     tempfile::tempdir().unwrap()
@@ -10,7 +10,7 @@ fn tmpdb() -> tempfile::TempDir {
 #[test]
 fn schema_initializes_and_roundtrips_a_document() {
     let dir = tmpdb();
-    let store = Store::open(dir.path(), 4).unwrap();
+    let store = IndexWriter::open(dir.path(), 4).unwrap();
 
     let doc = Document::new(SourceType::Markdown, "file:///a.md", "A", "hello");
     store.upsert_document(&doc).unwrap();
@@ -24,7 +24,7 @@ fn schema_initializes_and_roundtrips_a_document() {
 #[test]
 fn upsert_replaces_rather_than_duplicates() {
     let dir = tmpdb();
-    let store = Store::open(dir.path(), 4).unwrap();
+    let store = IndexWriter::open(dir.path(), 4).unwrap();
 
     let v1 = Document::new(SourceType::Markdown, "file:///a.md", "A", "one");
     let v2 = Document::new(SourceType::Markdown, "file:///a.md", "A", "two");
@@ -41,7 +41,7 @@ fn upsert_replaces_rather_than_duplicates() {
 #[test]
 fn chunks_are_linked_to_document_and_to_each_other() {
     let dir = tmpdb();
-    let store = Store::open(dir.path(), 4).unwrap();
+    let store = IndexWriter::open(dir.path(), 4).unwrap();
 
     let doc = Document::new(SourceType::Markdown, "file:///a.md", "A", "hello");
     store.upsert_document(&doc).unwrap();
@@ -73,7 +73,7 @@ fn chunks_are_linked_to_document_and_to_each_other() {
 #[test]
 fn deleting_a_document_prunes_its_chunks() {
     let dir = tmpdb();
-    let store = Store::open(dir.path(), 4).unwrap();
+    let store = IndexWriter::open(dir.path(), 4).unwrap();
 
     let doc = Document::new(SourceType::Markdown, "file:///a.md", "A", "hello");
     store.upsert_document(&doc).unwrap();
@@ -103,7 +103,7 @@ fn deleting_a_document_prunes_its_chunks() {
 #[test]
 fn meta_roundtrips_for_model_stamping() {
     let dir = tmpdb();
-    let store = Store::open(dir.path(), 4).unwrap();
+    let store = IndexWriter::open(dir.path(), 4).unwrap();
     store
         .set_meta("embed_model", "qwen3-embedding:0.6b")
         .unwrap();
@@ -117,7 +117,7 @@ fn meta_roundtrips_for_model_stamping() {
 #[test]
 fn all_doc_uris_returns_every_documents_id_and_uri() {
     let dir = tmpdb();
-    let store = Store::open(dir.path(), 4).unwrap();
+    let store = IndexWriter::open(dir.path(), 4).unwrap();
 
     let a = Document::new(SourceType::Markdown, "file:///a.md", "A", "hello");
     let b = Document::new(SourceType::Markdown, "file:///b.md", "B", "world");
@@ -134,7 +134,7 @@ fn all_doc_uris_returns_every_documents_id_and_uri() {
 #[test]
 fn values_containing_cypher_syntax_are_stored_literally_not_executed() {
     let dir = tmpdb();
-    let store = Store::open(dir.path(), 4).unwrap();
+    let store = IndexWriter::open(dir.path(), 4).unwrap();
 
     let nasty = "it\'s a note'}) DETACH DELETE d MATCH (x:Document) CREATE (y:Document {id:'pwned";
     let doc = Document::new(SourceType::Markdown, "file:///a.md", nasty, "body");
@@ -154,7 +154,7 @@ fn values_containing_cypher_syntax_are_stored_literally_not_executed() {
 #[test]
 fn graph_snapshot_reports_nodes_edges_and_counts() {
     let dir = tempfile::tempdir().unwrap();
-    let store = rhebok::store::Store::open(dir.path(), 4).unwrap();
+    let store = rhebok::shared::infrastructure::store::IndexWriter::open(dir.path(), 4).unwrap();
     let idx = rhebok::index::Indexer::new(
         store,
         Box::new(common::FakeEmbedder {
@@ -163,8 +163,8 @@ fn graph_snapshot_reports_nodes_edges_and_counts() {
         }),
         rhebok::config::Config::default(),
     );
-    let mut a = rhebok::model::Document::new(
-        rhebok::model::SourceType::Markdown,
+    let mut a = rhebok::shared::domain::model::Document::new(
+        rhebok::shared::domain::model::SourceType::Markdown,
         "file:///n/a.md",
         "Alpha",
         "# Alpha\n\nSee [[Beta]] for more.",
@@ -174,8 +174,8 @@ fn graph_snapshot_reports_nodes_edges_and_counts() {
     // the Document directly, as every wikilink test in this crate does, means
     // `.links` must be set by hand for `resolve_links` to have anything to walk.
     a.links = vec!["Beta".into()];
-    let b = rhebok::model::Document::new(
-        rhebok::model::SourceType::Markdown,
+    let b = rhebok::shared::domain::model::Document::new(
+        rhebok::shared::domain::model::SourceType::Markdown,
         "file:///n/b.md",
         "Beta",
         "# Beta\n\nStands alone.",
@@ -208,20 +208,20 @@ fn graph_snapshot_reports_nodes_edges_and_counts() {
     assert_eq!(by_source.get("markdown"), Some(&2));
 }
 
-/// A reader must not create anything. `Store::open` runs `create_dir_all`
+/// A reader must not create anything. `IndexWriter::open` runs `create_dir_all`
 /// plus 12 `CREATE ... IF NOT EXISTS` DDL statements; a reader that does the
 /// same inside the shadow-swap rename window once left an empty database AS
-/// the live index. `open_existing` therefore refuses a path with no database
+/// the live index. `IndexReader::open` therefore refuses a path with no database
 /// rather than bringing one into being.
 #[test]
-fn open_existing_creates_nothing_when_there_is_no_index() {
+fn opening_a_reader_creates_nothing_when_there_is_no_index() {
     let dir = tmpdb();
     let missing = dir.path().join("not-an-index");
 
-    // `Store` does not implement `Debug` (it wraps raw lbug FFI handles), so
+    // `IndexReader` does not implement `Debug` (it wraps raw lbug FFI handles), so
     // `Result::expect_err` cannot be used here — go through `Result::err`
     // (`Option<anyhow::Error>`) instead, which only needs `E: Debug`.
-    let err = rhebok::store::Store::open_existing(&missing, 4)
+    let err = rhebok::shared::infrastructure::store::IndexReader::open(&missing, 4)
         .err()
         .expect("opening a non-existent index must fail, not create one");
     assert!(
@@ -230,23 +230,24 @@ fn open_existing_creates_nothing_when_there_is_no_index() {
     );
     assert!(
         !missing.exists(),
-        "open_existing must not have created the directory"
+        "opening a reader must not have created the directory"
     );
 }
 
 /// A reader opens an index that a writer built, and can query it — without
 /// re-running the schema DDL that only the writer needs.
 #[test]
-fn open_existing_can_read_an_index_without_rebuilding_its_schema() {
+fn a_reader_can_read_an_index_without_rebuilding_its_schema() {
     let dir = tmpdb();
     {
-        let store = rhebok::store::Store::open(dir.path(), 4).unwrap();
+        let store =
+            rhebok::shared::infrastructure::store::IndexWriter::open(dir.path(), 4).unwrap();
         let doc = Document::new(SourceType::Markdown, "file:///a.md", "A", "hello");
         store.upsert_document(&doc).unwrap();
     }
 
-    let reader = rhebok::store::Store::open_existing(dir.path(), 4).unwrap();
-    let doc_id = rhebok::model::Document::new_id("file:///a.md");
+    let reader = rhebok::shared::infrastructure::store::IndexReader::open(dir.path(), 4).unwrap();
+    let doc_id = rhebok::shared::domain::model::Document::new_id("file:///a.md");
     assert!(
         reader.doc_hash(&doc_id).unwrap().is_some(),
         "a reader must see what the writer wrote"
@@ -277,7 +278,7 @@ fn directory_state(dir: &std::path::Path) -> Vec<(String, u64, std::time::System
 fn a_reader_leaves_the_database_directory_untouched() {
     let dir = tmpdb();
     {
-        let store = Store::open(dir.path(), 4).unwrap();
+        let store = IndexWriter::open(dir.path(), 4).unwrap();
         let doc = Document::new(SourceType::Markdown, "file:///a.md", "A", "hello");
         store.upsert_document(&doc).unwrap();
     }
@@ -285,7 +286,7 @@ fn a_reader_leaves_the_database_directory_untouched() {
     let before = directory_state(dir.path());
 
     {
-        let reader = Store::open_existing(dir.path(), 4).unwrap();
+        let reader = IndexReader::open(dir.path(), 4).unwrap();
         assert_eq!(reader.count_documents().unwrap(), 1);
     }
 
@@ -308,7 +309,7 @@ fn a_reader_leaves_the_database_directory_untouched() {
 /// present) and passes only once the column itself has been renamed.
 #[test]
 fn the_chunk_table_stores_a_hash_not_the_embedded_text() {
-    let ddl = rhebok::store::schema::ddl(4);
+    let ddl = rhebok::shared::infrastructure::store::schema::ddl(4);
     let chunk_ddl = ddl
         .iter()
         .find(|s| s.contains("Chunk("))
@@ -323,7 +324,7 @@ fn the_chunk_table_stores_a_hash_not_the_embedded_text() {
     );
 
     let dir = tmpdb();
-    let store = Store::open(dir.path(), 4).unwrap();
+    let store = IndexWriter::open(dir.path(), 4).unwrap();
     let doc = Document::new(SourceType::Markdown, "file:///a.md", "A", "x");
     store.upsert_document(&doc).unwrap();
 
@@ -349,7 +350,7 @@ fn the_chunk_table_stores_a_hash_not_the_embedded_text() {
     assert!(!h.contains("distinctive"), "the text must not be the hash");
     assert_eq!(
         h,
-        &rhebok::model::Document::content_hash(&c.embed_text),
+        &rhebok::shared::domain::model::Document::content_hash(&c.embed_text),
         "chunk_hashes must return exactly the hash of the stored embed_text input"
     );
 }
@@ -363,7 +364,7 @@ fn the_chunk_table_stores_a_hash_not_the_embedded_text() {
 /// returning nothing.
 #[test]
 fn the_chunk_table_no_longer_stores_fts_body() {
-    let ddl = rhebok::store::schema::ddl(4);
+    let ddl = rhebok::shared::infrastructure::store::schema::ddl(4);
     let chunk_ddl = ddl
         .iter()
         .find(|s| s.contains("Chunk("))
@@ -375,7 +376,7 @@ fn the_chunk_table_no_longer_stores_fts_body() {
 }
 
 /// `rhebok index --compact`'s rebuild-from-store path is
-/// `Store::all_chunk_rows` feeding `Store::create_chunk_row` — this pins
+/// `IndexReader::all_chunk_rows` feeding `IndexWriter::create_chunk_row` — this pins
 /// that round trip at the level compaction actually operates on, rather than
 /// through the CLI.
 ///
@@ -390,7 +391,7 @@ fn the_chunk_table_no_longer_stores_fts_body() {
 #[test]
 fn compaction_carries_the_exact_stored_embedding_and_hash_across() {
     let src_dir = tmpdb();
-    let src = Store::open(src_dir.path(), 4).unwrap();
+    let src = IndexWriter::open(src_dir.path(), 4).unwrap();
     let doc = Document::new(SourceType::Markdown, "file:///a.md", "A", "hello world");
     src.upsert_document(&doc).unwrap();
     let chunk = Chunk {
@@ -412,7 +413,7 @@ fn compaction_carries_the_exact_stored_embedding_and_hash_across() {
     // Exactly what `compact_swap` does: copy every document row, then every
     // chunk row, into a fresh store.
     let dst_dir = tmpdb();
-    let dst = Store::open(dst_dir.path(), 4).unwrap();
+    let dst = IndexWriter::open(dst_dir.path(), 4).unwrap();
     for d in src.all_document_rows().unwrap() {
         dst.create_document_row(&d).unwrap();
     }
@@ -442,7 +443,7 @@ fn compaction_carries_the_exact_stored_embedding_and_hash_across() {
 /// `--backfill` can still find it — rather than as the zero-length
 /// `FLOAT[4]` that `float_array(&[])` produced before.
 ///
-/// Reached directly rather than through `Store::all_chunk_rows`, because that
+/// Reached directly rather than through `IndexReader::all_chunk_rows`, because that
 /// read side refuses a NULL-embedding row outright (`compaction: chunk row
 /// missing a required field`) — so `rhebok index --compact` on a
 /// half-backfilled index REFUSES today rather than corrupting anything. That
@@ -450,7 +451,7 @@ fn compaction_carries_the_exact_stored_embedding_and_hash_across() {
 /// invariant does not depend on it staying that way.
 ///
 /// Mutation evidence (run): restoring the single unconditional `CREATE ...
-/// embedding: $emb` branch in `Store::create_chunk_row` makes this test fail
+/// embedding: $emb` branch in `IndexWriter::create_chunk_row` makes this test fail
 /// at the second `create_chunk_row` with lbug's `Binder exception: Cannot
 /// change parameter expression data type from FLOAT[0] to FLOAT[4]` — the
 /// row could not be copied at all.
@@ -458,13 +459,13 @@ fn compaction_carries_the_exact_stored_embedding_and_hash_across() {
 fn create_chunk_row_writes_a_missing_embedding_as_null_not_an_empty_array() {
     let dir = tmpdb();
     let doc = Document::new(SourceType::Markdown, "file:///a.md", "A", "hello");
-    let store = Store::open(dir.path(), 4).unwrap();
+    let store = IndexWriter::open(dir.path(), 4).unwrap();
     store.create_document_row(&doc_row(&doc)).unwrap();
 
     // One embedded row, indexed, exactly as a compaction shadow would be
     // partway through copying a half-backfilled store.
     store
-        .create_chunk_row(&rhebok::store::query::ChunkRow {
+        .create_chunk_row(&rhebok::shared::infrastructure::store::query::ChunkRow {
             id: Chunk::id(&doc.id, 0),
             doc_id: doc.id.clone(),
             ord: 0,
@@ -477,7 +478,7 @@ fn create_chunk_row_writes_a_missing_embedding_as_null_not_an_empty_array() {
         .unwrap();
 
     store
-        .create_chunk_row(&rhebok::store::query::ChunkRow {
+        .create_chunk_row(&rhebok::shared::infrastructure::store::query::ChunkRow {
             id: Chunk::id(&doc.id, 1),
             doc_id: doc.id.clone(),
             ord: 1,
@@ -498,8 +499,8 @@ fn create_chunk_row_writes_a_missing_embedding_as_null_not_an_empty_array() {
 }
 
 /// Minimal `DocumentRow` for the `create_chunk_row` test above.
-fn doc_row(doc: &Document) -> rhebok::store::query::DocumentRow {
-    rhebok::store::query::DocumentRow {
+fn doc_row(doc: &Document) -> rhebok::shared::infrastructure::store::query::DocumentRow {
+    rhebok::shared::infrastructure::store::query::DocumentRow {
         id: doc.id.clone(),
         uri: doc.uri.clone(),
         title: doc.title.clone(),
@@ -511,7 +512,7 @@ fn doc_row(doc: &Document) -> rhebok::store::query::DocumentRow {
     }
 }
 
-/// The design's ladder (`src/pack/status.rs`'s module docs) says a document
+/// The design's ladder (`src/shared/domain/lifecycle.rs`) says a document
 /// with NO `status:` key lands on `Proposed` — the same rung as `proposed`,
 /// `draft`, `shaping`, and anything unrecognised — and is lifted to
 /// `Investigating` by decision 8's "used once" rule if something links to it.
@@ -524,10 +525,10 @@ fn doc_row(doc: &Document) -> rhebok::store::query::DocumentRow {
 /// `Proposed` both ship at multiplier 1.0.
 #[test]
 fn a_document_with_no_status_key_lands_on_proposed_not_current() {
-    use rhebok::pack::status::Lifecycle;
+    use rhebok::shared::domain::lifecycle::Lifecycle;
 
     let dir = tmpdb();
-    let store = Store::open(dir.path(), 4).unwrap();
+    let store = IndexWriter::open(dir.path(), 4).unwrap();
 
     // No `status` key at all — `meta` stays the literal `null` most documents
     // ship with.
@@ -577,21 +578,21 @@ fn store_open_drops_a_legacy_chunk_vec_index_or_refuses_to_write_beside_it() {
     )
     .unwrap();
     assert!(
-        Store::open_existing(dir.path(), 1024)
+        IndexReader::open(dir.path(), 1024)
             .unwrap()
             .has_legacy_vector_index()
             .unwrap(),
         "the fixture must carry the legacy chunk_vec index"
     );
 
-    match Store::open(dir.path(), 1024) {
+    match IndexWriter::open(dir.path(), 1024) {
         Ok(store) => assert!(
             !store.has_legacy_vector_index().unwrap(),
             "a store opened for writing beside chunk_vec risks a SIGSEGV on the next chunk \
              written with no embedding"
         ),
         Err(e) => assert!(
-            e.downcast_ref::<rhebok::store::LegacyVectorIndex>()
+            e.downcast_ref::<rhebok::shared::infrastructure::store::LegacyVectorIndex>()
                 .is_some(),
             "{e:#}"
         ),
@@ -601,9 +602,9 @@ fn store_open_drops_a_legacy_chunk_vec_index_or_refuses_to_write_beside_it() {
 #[test]
 fn one_process_can_hold_more_stores_open_than_lbugs_default_reservation_allows() {
     let dirs: Vec<tempfile::TempDir> = (0..32).map(|_| tempfile::tempdir().unwrap()).collect();
-    let open: Vec<Store> = dirs
+    let open: Vec<IndexWriter> = dirs
         .iter()
-        .map(|d| Store::open(d.path(), 4).unwrap())
+        .map(|d| IndexWriter::open(d.path(), 4).unwrap())
         .collect();
     assert_eq!(open.len(), 32);
 }
@@ -626,7 +627,7 @@ fn three_chunks_of(doc: &Document) -> (Vec<Chunk>, Vec<Vec<f32>>) {
 #[test]
 fn a_failed_transaction_writes_nothing_and_leaves_the_store_writable() {
     let dir = tmpdb();
-    let store = Store::open(dir.path(), 4).unwrap();
+    let store = IndexWriter::open(dir.path(), 4).unwrap();
     let doc = Document::new(SourceType::Markdown, "file:///a.md", "A", "hello");
     let (chunks, vecs) = three_chunks_of(&doc);
 
@@ -655,7 +656,7 @@ fn a_committed_transaction_survives_reopening_the_store() {
     let doc = Document::new(SourceType::Markdown, "file:///a.md", "A", "hello");
     let (chunks, vecs) = three_chunks_of(&doc);
     {
-        let store = Store::open(dir.path(), 4).unwrap();
+        let store = IndexWriter::open(dir.path(), 4).unwrap();
         store
             .in_transaction(|s| {
                 s.upsert_document(&doc)?;
@@ -663,7 +664,7 @@ fn a_committed_transaction_survives_reopening_the_store() {
             })
             .unwrap();
     }
-    let store = Store::open_existing(dir.path(), 4).unwrap();
+    let store = IndexReader::open(dir.path(), 4).unwrap();
     assert_eq!(store.count_documents().unwrap(), 1);
     assert_eq!(store.count_chunks().unwrap(), 3);
     assert_eq!(
@@ -675,7 +676,7 @@ fn a_committed_transaction_survives_reopening_the_store() {
 #[test]
 fn an_inner_transaction_joins_the_outer_one_and_rolls_back_with_it() {
     let dir = tmpdb();
-    let store = Store::open(dir.path(), 4).unwrap();
+    let store = IndexWriter::open(dir.path(), 4).unwrap();
     let doc = Document::new(SourceType::Markdown, "file:///a.md", "A", "hello");
     let (chunks, vecs) = three_chunks_of(&doc);
 
@@ -705,7 +706,7 @@ fn an_inner_transaction_joins_the_outer_one_and_rolls_back_with_it() {
 #[test]
 fn deleting_a_document_commits_no_write_on_its_own() {
     let dir = tmpdb();
-    let store = Store::open(dir.path(), 4).unwrap();
+    let store = IndexWriter::open(dir.path(), 4).unwrap();
     let doc = Document::new(SourceType::Markdown, "file:///a.md", "A", "hello");
     let (chunks, vecs) = three_chunks_of(&doc);
     store.upsert_document(&doc).unwrap();
@@ -721,7 +722,7 @@ fn deleting_a_document_commits_no_write_on_its_own() {
 #[test]
 fn setting_a_batch_of_embeddings_commits_no_write_on_its_own() {
     let dir = tmpdb();
-    let store = Store::open(dir.path(), 4).unwrap();
+    let store = IndexWriter::open(dir.path(), 4).unwrap();
     let doc = Document::new(SourceType::Markdown, "file:///a.md", "A", "hello");
     let (chunks, _) = three_chunks_of(&doc);
     store.upsert_document(&doc).unwrap();
@@ -745,7 +746,7 @@ fn copying_a_snapshot_commits_no_write_on_its_own_and_copies_everything() {
     let src_dir = tmpdb();
     let cfg = rhebok::config::Config::default();
     {
-        let store = Store::open(src_dir.path(), 4).unwrap();
+        let store = IndexWriter::open(src_dir.path(), 4).unwrap();
         let idx = rhebok::index::Indexer::new(
             store,
             Box::new(crate::common::FakeEmbedder::default()),
@@ -771,14 +772,14 @@ fn copying_a_snapshot_commits_no_write_on_its_own_and_copies_everything() {
     assert!(snap.chunks.len() > 2 && !snap.next_chunk.is_empty() && !snap.links_to.is_empty());
 
     let dst_dir = tmpdb();
-    let dst = Store::open(dst_dir.path(), 4).unwrap();
+    let dst = IndexWriter::open(dst_dir.path(), 4).unwrap();
     let before = dst.autocommitted_writes();
     rhebok::index::copy_snapshot(&dst, &snap).unwrap();
     assert_eq!(dst.autocommitted_writes(), before);
     assert_eq!(dst.count_documents().unwrap(), snap.docs.len() as i64);
     assert_eq!(dst.count_chunks().unwrap(), snap.chunks.len() as i64);
     assert_eq!(dst.inbound_link_counts().unwrap(), {
-        let src = Store::open_existing(src_dir.path(), 4).unwrap();
+        let src = IndexReader::open(src_dir.path(), 4).unwrap();
         src.inbound_link_counts().unwrap()
     });
 }
@@ -786,7 +787,7 @@ fn copying_a_snapshot_commits_no_write_on_its_own_and_copies_everything() {
 #[test]
 fn pack_rows_come_back_sorted_by_chunk_id_with_their_own_documents_fields() {
     let dir = tmpdb();
-    let store = Store::open(dir.path(), 4).unwrap();
+    let store = IndexWriter::open(dir.path(), 4).unwrap();
     let mut inserted = Vec::new();
     for name in ["zeta", "alpha", "mid"] {
         let doc = Document::new(

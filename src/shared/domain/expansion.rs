@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 
-use crate::model::Chunk;
+use crate::shared::domain::model::Chunk;
 
 pub const FOLLOWED_LINK_KINDS: [&str; 3] = ["wikilink", "link", "superseded-by"];
 

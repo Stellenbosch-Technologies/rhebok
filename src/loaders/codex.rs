@@ -1,5 +1,5 @@
 use super::transcript::{mentioned_files, result_line, tool_line, TOOL_TARGET_KEYS};
-use crate::model::{Document, SourceType};
+use crate::shared::domain::model::{Document, SourceType};
 use crate::shared::domain::session_agent::SessionAgent;
 use anyhow::Result;
 use serde_json::Value;
@@ -57,7 +57,7 @@ impl CodexSessionLoader {
         }
         let md = session.markdown();
         if md.trim().is_empty() {
-            return Err(crate::skip::EmptyTranscript.into());
+            return Err(crate::shared::domain::skip::EmptyTranscript.into());
         }
 
         let id = if session.id.is_empty() {

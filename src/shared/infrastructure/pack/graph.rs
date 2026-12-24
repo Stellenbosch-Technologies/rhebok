@@ -3,9 +3,9 @@ use memmap2::Mmap;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
-use crate::expansion::{interleave, FOLLOWED_LINK_KINDS};
-use crate::pack::entities::{self, Entity, KeysDigest, DIGEST_BYTES};
 use crate::shared::domain::entity_names::normalize;
+use crate::shared::domain::expansion::{interleave, FOLLOWED_LINK_KINDS};
+use crate::shared::infrastructure::pack::entities::{self, Entity, KeysDigest, DIGEST_BYTES};
 
 pub const GRAPH_FILE: &str = "pack.graph";
 pub const LINK_MAX_PERCENT: usize = 5;
@@ -118,7 +118,7 @@ pub fn write(dir: &Path, row_chunk_ids: &[String], source: &Source) -> Result<()
     push_lists(&mut words, &entity_rows)?;
 
     let p = dir.join(GRAPH_FILE);
-    crate::pack::write_buffered(&p, |out| {
+    crate::shared::infrastructure::pack::write_buffered(&p, |out| {
         use std::io::Write;
         out.write_all(MAGIC)?;
         for n in [

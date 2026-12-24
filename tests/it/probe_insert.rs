@@ -1,11 +1,11 @@
-use rhebok::model::{Chunk, Document, SourceType};
-use rhebok::store::Store;
+use rhebok::shared::domain::model::{Chunk, Document, SourceType};
+use rhebok::shared::infrastructure::store::IndexWriter;
 
 #[ignore = "manual timing probe"]
 #[test]
 fn probe_insert_scaling() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(dir.path(), 4).unwrap();
+    let store = IndexWriter::open(dir.path(), 4).unwrap();
     let text = "retrieval pipeline vector ".repeat(80);
     for round in 0..6 {
         let doc = Document::new(

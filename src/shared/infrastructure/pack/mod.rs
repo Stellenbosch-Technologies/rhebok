@@ -2,7 +2,7 @@
 //! instead of opening the database.
 //!
 //! `usearch` is quarantined here exactly as `lbug` is quarantined in
-//! `src/store/`, and for the same reason: its behaviour is established by
+//! `src/shared/infrastructure/store/`, and for the same reason: its behaviour is established by
 //! a standalone spike, not by its documentation.
 
 pub mod analyze;
@@ -17,6 +17,7 @@ pub mod status;
 pub mod used;
 pub mod vectors;
 
+use crate::shared::domain::lifecycle::Lifecycle;
 use anyhow::{Context, Result};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -59,7 +60,7 @@ impl Pack {
     /// about to be renamed into place, so a partially written pack is never
     /// visible to a reader.
     ///
-    /// `inbound` is `Store::inbound_link_counts` — inbound `LINKS_TO` count
+    /// `inbound` is `IndexReader::inbound_link_counts` — inbound `LINKS_TO` count
     /// keyed by document id, holding only the documents that have at least
     /// one. It is flattened here into one count PER ROW (`pack.links`) so the
     /// read path joins it by the row ordinal like everything else; see
@@ -68,7 +69,7 @@ impl Pack {
     /// equals the number `Retriever::with_weights` used to compute from the
     /// store even when a linked document has no chunks.
     ///
-    /// `lifecycles` is `Store::all_lifecycles` — `doc_id -> Lifecycle` for the
+    /// `lifecycles` is `IndexReader::all_lifecycles` — `doc_id -> Lifecycle` for the
     /// documents that declare a `status:` and are not `Current`. Flattened
     /// here into one byte PER ROW (`pack.status`), joined by the row ordinal
     /// exactly as `inbound` is, and written as a versioned SIDE-FILE rather
@@ -79,7 +80,7 @@ impl Pack {
         dims: usize,
         rows: Vec<(Record, Vec<f32>)>,
         inbound: &HashMap<String, u32>,
-        lifecycles: &HashMap<String, status::Lifecycle>,
+        lifecycles: &HashMap<String, Lifecycle>,
     ) -> Result<()> {
         Self::build_with_usage(
             dir,
@@ -98,13 +99,13 @@ impl Pack {
         dims: usize,
         rows: Vec<(Record, Vec<f32>)>,
         inbound: &HashMap<String, u32>,
-        lifecycles: &HashMap<String, status::Lifecycle>,
+        lifecycles: &HashMap<String, Lifecycle>,
         usage: &crate::shared::domain::usage::Map,
     ) -> Result<()> {
         let (recs, vecs): (Vec<Record>, Vec<Vec<f32>>) = rows.into_iter().unzip();
         // `records::Reader::find_by_chunk_id` binary-searches these rows, which
         // is only correct if they are sorted by `chunk_id` ascending. They are
-        // supposed to be: `Store::all_rows_for_pack` ends `ORDER BY c.id`
+        // supposed to be: `IndexReader::all_rows_for_pack` ends `ORDER BY c.id`
         // precisely so the pack can rely on this order. A silent violation
         // here would make the binary search return wrong-or-missing rows on
         // the read path with nothing to say why, so it is checked once, at
@@ -114,12 +115,12 @@ impl Pack {
                 w[0].chunk_id <= w[1].chunk_id,
                 "pack records are not sorted by chunk_id ({:?} appears before {:?}) — \
                  Pack::cosine_for's binary search requires the ORDER BY c.id that \
-                 Store::all_rows_for_pack promises",
+                 IndexReader::all_rows_for_pack promises",
                 w[0].chunk_id,
                 w[1].chunk_id
             );
         }
-        // `Store::all_rows_for_pack` includes a chunk with no embedding as an
+        // `IndexReader::all_rows_for_pack` includes a chunk with no embedding as an
         // EMPTY vector rather than skipping it (it must still be searchable
         // by BM25), so `dims`-length is what actually distinguishes "has a
         // vector" from "does not" here.
@@ -168,7 +169,7 @@ impl Pack {
         postings.write(dir)?;
         // One count per row, in row-ordinal order, from the document each row
         // belongs to. A document absent from the map has no inbound links —
-        // `Store::inbound_link_counts` only returns the ones that do — and 0
+        // `IndexReader::inbound_link_counts` only returns the ones that do — and 0
         // is what `authority_lift` already treats as "not linked", so the
         // absence needs no special case.
         let link_counts: Vec<u32> = recs
@@ -181,7 +182,7 @@ impl Pack {
             inbound.values().copied().max().unwrap_or(0),
         )?;
         // Same row-ordinal join as `link_counts` above.
-        let statuses: Vec<status::Lifecycle> = recs
+        let statuses: Vec<Lifecycle> = recs
             .iter()
             .map(|r| lifecycles.get(&r.doc_id).copied().unwrap_or_default())
             .collect();
@@ -672,7 +673,7 @@ impl Pack {
     }
 
     /// Cosine similarity between `query` and each named chunk's stored
-    /// embedding — the pack's replacement for `Store::cosine_for`, which is
+    /// embedding — the pack's replacement for `IndexReader::cosine_for`, which is
     /// the LAST store call left on the tier-1 path (see module docs on why
     /// this task exists).
     ///
@@ -680,12 +681,12 @@ impl Pack {
     /// binary search over rows ordered by `chunk_id` (see `Pack::build`'s
     /// sortedness guard) — ~log2(rows) decodes per id instead of scanning the
     /// whole pack. A linear scan measured at 65.9ms for a 20-id request
-    /// against the live 31k-row corpus, against 13.1ms for `Store::cosine_for`
+    /// against the live 31k-row corpus, against 13.1ms for `IndexReader::cosine_for`
     /// — 5x slower than the call this stage exists to replace; the binary
     /// search is what makes this stage a net win again.
     ///
     /// Uses the SAME `(1 + s) / 2` scale as `vectors::Reader::search` and
-    /// `Store::cosine_for` — see `pack_vector_search_and_pack_measure_agree_on_the_same_chunk`
+    /// `IndexReader::cosine_for` — see `pack_vector_search_and_pack_measure_agree_on_the_same_chunk`
     /// in `tests/it/retrieve_primitives.rs` for what happens when the two
     /// writers of `relevance` disagree. An id this pack does not hold is
     /// left ABSENT from the map, never inserted at 0.0: `relevance` gates
@@ -801,7 +802,10 @@ pub fn open_pack_beside(db: &Path, model_id: &str, dims: usize) -> Result<Option
         return Ok(None);
     }
     Pack::open(db, model_id, dims).map(Some).map_err(|e| {
-        crate::pack::PackRefused(e.context("the pack beside this index is unusable")).into()
+        crate::shared::infrastructure::pack::PackRefused(
+            e.context("the pack beside this index is unusable"),
+        )
+        .into()
     })
 }
 

@@ -56,14 +56,6 @@ const HOMES: &[(&str, &str)] = &[
     ("bench/", "evaluation"),
     ("golden.rs", "evaluation"),
     ("audit.rs", "evaluation"),
-    ("store/", "shared/infrastructure"),
-    ("pack/", "shared/infrastructure"),
-    ("sha256.rs", "shared/infrastructure"),
-    ("own_binary.rs", "shared/infrastructure"),
-    ("model.rs", "shared/domain"),
-    ("skip.rs", "shared/domain"),
-    ("expansion.rs", "shared/domain"),
-    ("ignore_list.rs", "shared/domain"),
     ("composition.rs", "composition"),
     ("contexts/mod.rs", "composition"),
     ("shared/mod.rs", "composition"),
@@ -307,6 +299,7 @@ struct Scan {
     std_paths: Vec<Vec<String>>,
     names: BTreeSet<String>,
     structs: BTreeSet<String>,
+    extensions: BTreeSet<String>,
     imports: BTreeMap<String, Vec<String>>,
 }
 
@@ -383,6 +376,11 @@ impl Scan {
             }
             if let TokenTree::Ident(name) = &tokens[i] {
                 self.names.insert(name.to_string());
+                if let (true, Some(TokenTree::Group(call))) =
+                    (name == "with_extension", tokens.get(i + 1))
+                {
+                    self.extensions.extend(first_text(call.stream()));
+                }
             }
             if let TokenTree::Group(group) = &tokens[i] {
                 self.walk(group.stream(), module);
@@ -390,6 +388,29 @@ impl Scan {
             i += 1;
         }
     }
+}
+
+fn first_text(tokens: TokenStream) -> Option<String> {
+    tokens.into_iter().find_map(|token| match token {
+        TokenTree::Literal(text) => {
+            Some(without_argument_names(text.to_string().trim_matches('"')))
+        }
+        TokenTree::Group(group) => first_text(group.stream()),
+        _ => None,
+    })
+}
+
+fn without_argument_names(format: &str) -> String {
+    let mut out = String::new();
+    let mut inside = false;
+    for c in format.chars() {
+        inside = inside && c != '}';
+        if !inside {
+            out.push(c);
+        }
+        inside = inside || c == '{';
+    }
+    out
 }
 
 struct FoundPath {
@@ -513,6 +534,62 @@ fn expand(
     }
 }
 
+const NAME_OWNERS: &[&str] = &[
+    "shared/infrastructure/index_paths.rs",
+    "shared/infrastructure/files.rs",
+];
+
+const NAMED_ELSEWHERE: &[&str] = &[
+    "embed/autostart.rs: ostart.tmp",
+    "embed/bulk.rs: ibackend.{}",
+    "index.rs: lock",
+    "index.rs: lock.{}.{}",
+    "index.rs: progress.staged",
+    "loaders/links.rs: md",
+    "project.rs: json.tmp",
+    "setup/install.rs: lock",
+    "shared/infrastructure/log_file.rs: log.1",
+    "update/mod.rs: lock",
+];
+
+fn file_names_built_outside_index_paths(tree: &Tree) -> Vec<String> {
+    tree.files()
+        .into_iter()
+        .filter(|file| !NAME_OWNERS.contains(&file.as_str()))
+        .flat_map(|file| {
+            let names = tree.scan(&file).extensions;
+            names.into_iter().map(move |name| format!("{file}: {name}"))
+        })
+        .collect()
+}
+
+fn written_cypher(tokens: TokenStream) -> Vec<String> {
+    let tokens: Vec<TokenTree> = tokens.into_iter().collect();
+    let mut found = Vec::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        if is_punct(tokens.get(i), '#') {
+            i += 2;
+            continue;
+        }
+        match &tokens[i] {
+            TokenTree::Group(group) => found.extend(written_cypher(group.stream())),
+            TokenTree::Literal(text) => {
+                let text = text.to_string();
+                let writes = text
+                    .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                    .any(|word| WRITE_WORDS.contains(&word));
+                found.extend((writes && text.contains('(')).then_some(text));
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    found
+}
+
+const WRITE_WORDS: &[&str] = &["CREATE", "MERGE", "SET", "DELETE", "DROP", "COPY"];
+
 const ITEM_KEYWORDS: &[&str] = &[
     "async", "const", "enum", "extern", "fn", "impl", "let", "mod", "static", "struct", "trait",
     "type", "union", "unsafe", "use",
@@ -520,8 +597,11 @@ const ITEM_KEYWORDS: &[&str] = &[
 const LAYERS: &[&str] = &["domain", "application", "infrastructure"];
 const IO_CRATES: &[&str] = &["lbug", "usearch", "reqwest", "tokio"];
 const IO_MODULES: &[&str] = &["std::fs", "std::net", "std::process"];
-const IO_PATHS: &[&str] = &["store", "shared::infrastructure::files"];
-const WRITERS: &[&str] = &["Store", "Indexer", "IndexLock"];
+const IO_PATHS: &[&str] = &[
+    "shared::infrastructure::store",
+    "shared::infrastructure::files",
+];
+const WRITERS: &[&str] = &["Indexer", "IndexLock"];
 const WRITER_ENDINGS: &[&str] = &["Writer", "Repository", "_repository"];
 
 fn broken_layers(tree: &Tree) -> Vec<String> {
@@ -933,7 +1013,10 @@ fn application_io_is_reported() {
             "std::process::Command::new",
         ),
         ("fn a() { reqwest::blocking::Client::builder() }", "reqwest"),
-        ("use crate::store::Store;", "store::Store"),
+        (
+            "use crate::shared::infrastructure::store::IndexReader;",
+            "shared::infrastructure::store::IndexReader",
+        ),
         (
             "use crate::shared::infrastructure::files::publish_shadow;",
             "shared::infrastructure::files::publish_shadow",
@@ -1058,7 +1141,6 @@ fn infrastructure_up_is_reported() {
 #[test]
 fn query_writes_is_reported() {
     for writer in [
-        "Store",
         "Indexer",
         "IndexLock",
         "IndexWriter",
@@ -1186,4 +1268,78 @@ fn well_shaped_with(extra: &[(&str, &str)]) -> Fixture {
     files.retain(|(file, _)| extra.iter().all(|(replacing, _)| replacing != file));
     files.extend_from_slice(extra);
     Fixture::new(&files)
+}
+
+#[test]
+fn only_index_paths_names_a_file_beside_the_index() {
+    let by_hand: Vec<String> = ["src", "app/src"]
+        .iter()
+        .flat_map(|folder| file_names_built_outside_index_paths(&Tree::of(folder)))
+        .collect();
+    assert_eq!(
+        by_hand, NAMED_ELSEWHERE,
+        "give the name a method on IndexPaths in src/shared/infrastructure/index_paths.rs; \
+         NAMED_ELSEWHERE lists the names that are staged copies or not beside the index"
+    );
+}
+
+#[test]
+fn a_file_name_built_by_hand_is_found_even_when_no_one_owns_it_yet() {
+    let fixture = Fixture::new(&[
+        ("lib.rs", ""),
+        (
+            "shared/infrastructure/index_paths.rs",
+            r#"fn a(p: &Path) { p.with_extension("log"); }"#,
+        ),
+        (
+            "shared/infrastructure/files.rs",
+            r#"fn b(p: &Path) { p.with_extension("old"); }"#,
+        ),
+        (
+            "hook.rs",
+            r#"fn c(db: &Path) {
+                db.with_extension("log");
+                db.with_extension(format!("usage.{}", std::process::id()));
+                db.with_extension(format!("mod.{session}"));
+                db.with_extension("brand-new");
+            }
+            #[cfg(test)]
+            mod tests { fn t(db: &Path) { db.with_extension("log"); } }"#,
+        ),
+    ]);
+    assert_eq!(
+        file_names_built_outside_index_paths(&fixture.tree()),
+        [
+            "hook.rs: brand-new",
+            "hook.rs: log",
+            "hook.rs: mod.{}",
+            "hook.rs: usage.{}"
+        ]
+    );
+}
+
+#[test]
+fn the_index_reader_holds_no_statement_that_writes() {
+    for file in ["index_reader.rs", "query.rs"] {
+        let path = Tree::of("src/shared/infrastructure/store").root.join(file);
+        let text = std::fs::read_to_string(path).unwrap();
+        let written = written_cypher(text.parse().unwrap());
+        assert!(
+            written.is_empty(),
+            "{file} is the reading half of the store; put this in index_writer.rs: {written:#?}"
+        );
+    }
+}
+
+#[test]
+fn a_statement_that_writes_is_told_from_one_that_reads() {
+    let source = r#"
+        /// CREATE in a comment
+        fn a() { exec("MATCH (d) RETURN d.offset"); exec("MATCH (d) SET d.x = 1"); }
+        fn b() { exec("MERGE (d)"); ["CREATE NODE TABLE"]; }
+    "#;
+    assert_eq!(
+        written_cypher(source.parse().unwrap()),
+        ["\"MATCH (d) SET d.x = 1\"", "\"MERGE (d)\""]
+    );
 }

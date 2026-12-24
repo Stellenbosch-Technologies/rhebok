@@ -2,8 +2,8 @@ use crate::chunk::Chunker;
 use crate::config::Config;
 use crate::embed::Embedder;
 use crate::index::ensure_model_matches;
-use crate::model::{Chunk, Document};
-use crate::store::Store;
+use crate::shared::domain::model::{Chunk, Document};
+use crate::shared::infrastructure::store::IndexWriter;
 use anyhow::Result;
 use std::collections::HashMap;
 
@@ -64,7 +64,7 @@ impl EmbeddedMemory {
         Self { document, ..self }
     }
 
-    pub fn put(&self, store: &Store) -> Result<()> {
+    pub fn put(&self, store: &IndexWriter) -> Result<()> {
         if let Some(model_id) = &self.model_id {
             ensure_model_matches(store, model_id)?;
         }

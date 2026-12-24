@@ -132,7 +132,7 @@ impl Chunk {
     ///
     /// This is exactly the formula `Chunker::chunk` uses before
     /// `Enricher::enrich` optionally prepends a contextual blurb on top —
-    /// and it is also the ONLY form `Store::chunks_without_vectors` can
+    /// and it is also the ONLY form `IndexReader::chunks_without_vectors` can
     /// reconstruct later for phase 2's backfill, because `embed_text` itself
     /// is not stored on the `Chunk` row as of schema version 3 (only its
     /// hash is — see `schema.rs`). A chunk published by `rhebok index

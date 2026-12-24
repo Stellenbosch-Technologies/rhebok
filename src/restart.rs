@@ -1,4 +1,5 @@
 use crate::index::{pid_is_alive, IndexLock};
+use crate::shared::infrastructure::index_paths::IndexPaths;
 use anyhow::{bail, Context, Result};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -25,12 +26,8 @@ pub enum LockHolder {
     Other { pid: u32, args: Vec<String> },
 }
 
-fn record_prefix(db: &Path) -> Option<String> {
-    Some(format!("{}.dashboard.", db.file_name()?.to_str()?))
-}
-
 fn record_path(db: &Path, pid: u32) -> PathBuf {
-    db.with_extension(format!("dashboard.{pid}"))
+    IndexPaths::of(db).dashboard_record(pid)
 }
 
 pub fn announce_dashboard(db: &Path, port: u16) -> Result<()> {
@@ -44,7 +41,8 @@ pub fn announce_dashboard(db: &Path, port: u16) -> Result<()> {
 }
 
 pub fn running_dashboards(db: &Path) -> Vec<RunningDashboard> {
-    let (Some(dir), Some(prefix)) = (db.parent(), record_prefix(db)) else {
+    let (Some(dir), Some(prefix)) = (db.parent(), IndexPaths::of(db).dashboard_record_prefix())
+    else {
         return Vec::new();
     };
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -181,7 +179,7 @@ pub fn restart(
         return Ok(());
     }
     let bin = binary(paths)?;
-    let log = db.with_extension("log");
+    let log = IndexPaths::of(db).log();
 
     for d in &dashboards {
         stop(d.pid).with_context(|| format!("could not stop the dashboard (pid {})", d.pid))?;
@@ -252,7 +250,7 @@ pub fn restart(
 }
 
 fn recover_interrupted_swap(db: &Path) -> Result<()> {
-    let old = db.with_extension("old");
+    let old = IndexPaths::of(db).set_aside();
     if !db.exists() && old.is_dir() {
         std::fs::rename(&old, db).with_context(|| {
             format!(

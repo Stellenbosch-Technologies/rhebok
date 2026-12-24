@@ -14,38 +14,33 @@ pub mod doctor;
 pub mod embed;
 pub mod enrich;
 pub mod entities;
-pub mod expansion;
 pub mod golden;
 pub mod hook;
-pub mod ignore_list;
 pub mod index;
 pub mod loaders;
 pub mod local;
 pub mod mcp;
 pub mod memory;
-pub mod model;
 pub mod onnx;
-pub mod own_binary;
-pub mod pack;
 pub mod prehook;
 pub mod project;
 pub mod restart;
 pub mod retrieve;
 pub mod setup;
-pub mod sha256;
 pub mod shared;
-pub mod skip;
 pub mod status;
-pub mod store;
 pub mod update;
 pub mod usage;
 
 use anyhow::Result;
 
-pub fn related_for(cfg: &config::Config, uri: &str) -> Result<Vec<store::Hit>> {
-    let store = store::Store::open_existing(&config::Config::db_path(), cfg.embed.dimensions)?;
-    let doc_id = model::Document::new_id(uri);
-    store.expand(&[model::Chunk::id(&doc_id, 0)], 2, 10)
+pub fn related_for(cfg: &config::Config, uri: &str) -> Result<Vec<shared::domain::hit::Hit>> {
+    let store = shared::infrastructure::store::IndexReader::open(
+        &config::Config::db_path(),
+        cfg.embed.dimensions,
+    )?;
+    let doc_id = shared::domain::model::Document::new_id(uri);
+    store.expand(&[shared::domain::model::Chunk::id(&doc_id, 0)], 2, 10)
 }
 
 /// Re-index everything. This is what the MCP `rhebok_update_index` tool calls.

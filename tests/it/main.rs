@@ -51,6 +51,7 @@ mod hook_contract;
 mod imports;
 mod incremental_index;
 mod index_graph;
+mod index_paths;
 mod install_local;
 mod install_sh;
 mod links;

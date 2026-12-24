@@ -3,7 +3,8 @@ use crate::config::{Config, EmbedBackend, Profile, Surface};
 use crate::embed::openai::spawn_remote_load;
 use crate::embed::openai::REMOTE_LOAD_WINDOW;
 use crate::retrieve::Retriever;
-use crate::store::Hit;
+use crate::shared::domain::hit::Hit;
+use crate::shared::infrastructure::index_paths::IndexPaths;
 use anyhow::Result;
 use std::path::Path;
 use std::time::Instant;
@@ -184,7 +185,10 @@ pub fn mounts_for(
     cfg: &Config,
     project: Option<&crate::project::Project>,
     notes: &mut Vec<String>,
-) -> Vec<(String, std::sync::Arc<crate::pack::Pack>)> {
+) -> Vec<(
+    String,
+    std::sync::Arc<crate::shared::infrastructure::pack::Pack>,
+)> {
     let Some(project) = project else {
         return Vec::new();
     };
@@ -253,7 +257,7 @@ fn gather(
             }
             // Distinct from the budget line above: this profile had time to
             // run BM25, asked for it, and there was no pack to serve it — the
-            // store-fallback path, where `Store::fts_search` always errors
+            // store-fallback path, where `IndexReader::fts_search` always errors
             // now that lbug's FTS index is gone. The query still answers
             // vector-only rather than failing outright, so stderr is the only
             // place this loss is visible.
@@ -330,7 +334,7 @@ fn gather(
             };
         }
         Err(e) if cfg.embed.remote.is_some() && crate::embed::timed_out(&e) => {
-            let log = Config::db_path().with_extension("log");
+            let log = IndexPaths::of(Config::db_path()).log();
             notes.push(match spawn_remote_load(&log) {
                 Ok(Some(pid)) => format!(
                     "rhebok: retrieval unavailable — the embedding endpoint did not answer in \

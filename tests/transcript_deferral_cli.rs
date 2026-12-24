@@ -136,7 +136,8 @@ impl World {
     /// Read off the store rather than parsed out of `rhebok status`, because
     /// what these tests need is WHICH documents survived, not how many.
     fn indexed_transcripts(&self) -> Vec<String> {
-        let store = rhebok::store::Store::open_existing(&self.db, 512).unwrap();
+        let store =
+            rhebok::shared::infrastructure::store::IndexReader::open(&self.db, 512).unwrap();
         let mut v: Vec<String> = store
             .all_doc_uris()
             .unwrap()
@@ -154,7 +155,8 @@ impl World {
     /// document was actually re-read": a deferral leaves the previous hash
     /// untouched, a rebuild that read the file changes it.
     fn hash_of(&self, uri: &str) -> String {
-        let store = rhebok::store::Store::open_existing(&self.db, 512).unwrap();
+        let store =
+            rhebok::shared::infrastructure::store::IndexReader::open(&self.db, 512).unwrap();
         let (id, _) = store
             .all_doc_uris()
             .unwrap()

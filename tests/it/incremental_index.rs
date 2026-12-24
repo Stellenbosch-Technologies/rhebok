@@ -1,8 +1,8 @@
 use rhebok::config::Config;
 use rhebok::embed::Embedder;
 use rhebok::index::Indexer;
-use rhebok::model::Document;
-use rhebok::store::Store;
+use rhebok::shared::domain::model::Document;
+use rhebok::shared::infrastructure::store::IndexWriter;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -57,7 +57,7 @@ fn appending_to_a_document_only_embeds_the_new_text() {
     // existing vectors took it to 9.
     let dir = tempfile::tempdir().unwrap();
     let texts = Arc::new(AtomicUsize::new(0));
-    let store = Store::open(dir.path(), 4).unwrap();
+    let store = IndexWriter::open(dir.path(), 4).unwrap();
     let idx = Indexer::new(
         store,
         Box::new(CountingEmbedder {
@@ -67,7 +67,7 @@ fn appending_to_a_document_only_embeds_the_new_text() {
     );
 
     let first = Document::new(
-        rhebok::model::SourceType::Markdown,
+        rhebok::shared::domain::model::SourceType::Markdown,
         "file:///grow.md",
         "Grow",
         &body(8),
@@ -83,7 +83,7 @@ fn appending_to_a_document_only_embeds_the_new_text() {
 
     // Same text, plus more at the end — exactly what an append looks like.
     let grown = Document::new(
-        rhebok::model::SourceType::Markdown,
+        rhebok::shared::domain::model::SourceType::Markdown,
         "file:///grow.md",
         "Grow",
         &body(10),
@@ -113,19 +113,19 @@ fn appending_to_a_document_only_embeds_the_new_text() {
 #[test]
 fn reindexing_a_grown_document_rewrites_only_what_changed() {
     let dir = tempfile::tempdir().unwrap();
-    let store = rhebok::store::Store::open(dir.path(), 4).unwrap();
-    let doc = rhebok::model::Document::new(
-        rhebok::model::SourceType::Markdown,
+    let store = rhebok::shared::infrastructure::store::IndexWriter::open(dir.path(), 4).unwrap();
+    let doc = rhebok::shared::domain::model::Document::new(
+        rhebok::shared::domain::model::SourceType::Markdown,
         "file:///a.md",
         "A",
         "x",
     );
     store.upsert_document(&doc).unwrap();
 
-    let mk = |n: usize| -> (Vec<rhebok::model::Chunk>, Vec<Vec<f32>>) {
+    let mk = |n: usize| -> (Vec<rhebok::shared::domain::model::Chunk>, Vec<Vec<f32>>) {
         let cs: Vec<_> = (0..n)
-            .map(|i| rhebok::model::Chunk {
-                id: rhebok::model::Chunk::id(&doc.id, i as i64),
+            .map(|i| rhebok::shared::domain::model::Chunk {
+                id: rhebok::shared::domain::model::Chunk::id(&doc.id, i as i64),
                 doc_id: doc.id.clone(),
                 ord: i as i64,
                 text: format!("paragraph {i} about connection pooling"),
@@ -160,22 +160,22 @@ fn reindexing_a_grown_document_rewrites_only_what_changed() {
 #[test]
 fn only_the_edited_chunk_is_rewritten() {
     let dir = tempfile::tempdir().unwrap();
-    let store = rhebok::store::Store::open(dir.path(), 4).unwrap();
-    let doc = rhebok::model::Document::new(
-        rhebok::model::SourceType::Markdown,
+    let store = rhebok::shared::infrastructure::store::IndexWriter::open(dir.path(), 4).unwrap();
+    let doc = rhebok::shared::domain::model::Document::new(
+        rhebok::shared::domain::model::SourceType::Markdown,
         "file:///a.md",
         "A",
         "x",
     );
     store.upsert_document(&doc).unwrap();
 
-    let mk = |third: &str| -> (Vec<rhebok::model::Chunk>, Vec<Vec<f32>>) {
+    let mk = |third: &str| -> (Vec<rhebok::shared::domain::model::Chunk>, Vec<Vec<f32>>) {
         let bodies = ["one", "two", third];
         let cs: Vec<_> = bodies
             .iter()
             .enumerate()
-            .map(|(i, b)| rhebok::model::Chunk {
-                id: rhebok::model::Chunk::id(&doc.id, i as i64),
+            .map(|(i, b)| rhebok::shared::domain::model::Chunk {
+                id: rhebok::shared::domain::model::Chunk::id(&doc.id, i as i64),
                 doc_id: doc.id.clone(),
                 ord: i as i64,
                 text: b.to_string(),
@@ -203,19 +203,19 @@ fn only_the_edited_chunk_is_rewritten() {
 #[test]
 fn chunks_removed_from_a_document_are_deleted() {
     let dir = tempfile::tempdir().unwrap();
-    let store = rhebok::store::Store::open(dir.path(), 4).unwrap();
-    let doc = rhebok::model::Document::new(
-        rhebok::model::SourceType::Markdown,
+    let store = rhebok::shared::infrastructure::store::IndexWriter::open(dir.path(), 4).unwrap();
+    let doc = rhebok::shared::domain::model::Document::new(
+        rhebok::shared::domain::model::SourceType::Markdown,
         "file:///a.md",
         "A",
         "x",
     );
     store.upsert_document(&doc).unwrap();
 
-    let mk = |n: usize| -> (Vec<rhebok::model::Chunk>, Vec<Vec<f32>>) {
+    let mk = |n: usize| -> (Vec<rhebok::shared::domain::model::Chunk>, Vec<Vec<f32>>) {
         let cs: Vec<_> = (0..n)
-            .map(|i| rhebok::model::Chunk {
-                id: rhebok::model::Chunk::id(&doc.id, i as i64),
+            .map(|i| rhebok::shared::domain::model::Chunk {
+                id: rhebok::shared::domain::model::Chunk::id(&doc.id, i as i64),
                 doc_id: doc.id.clone(),
                 ord: i as i64,
                 text: format!("para {i}"),
@@ -344,9 +344,9 @@ mod query_priority {
 #[test]
 fn chunks_kept_by_the_diff_are_still_reachable_from_their_document() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(dir.path(), 4).unwrap();
+    let store = IndexWriter::open(dir.path(), 4).unwrap();
     let doc = Document::new(
-        rhebok::model::SourceType::Markdown,
+        rhebok::shared::domain::model::SourceType::Markdown,
         "file:///a.md",
         "Pooling",
         "x",
@@ -354,7 +354,7 @@ fn chunks_kept_by_the_diff_are_still_reachable_from_their_document() {
 
     // Three chunks; the third differs between the two writes so the first two
     // are KEPT and the third is rewritten.
-    let build = |third: &str| -> (Vec<rhebok::model::Chunk>, Vec<Vec<f32>>) {
+    let build = |third: &str| -> (Vec<rhebok::shared::domain::model::Chunk>, Vec<Vec<f32>>) {
         let bodies = [
             "connection pooling with pgbouncer",
             "transaction mode",
@@ -363,8 +363,8 @@ fn chunks_kept_by_the_diff_are_still_reachable_from_their_document() {
         let cs: Vec<_> = bodies
             .iter()
             .enumerate()
-            .map(|(i, b)| rhebok::model::Chunk {
-                id: rhebok::model::Chunk::id(&doc.id, i as i64),
+            .map(|(i, b)| rhebok::shared::domain::model::Chunk {
+                id: rhebok::shared::domain::model::Chunk::id(&doc.id, i as i64),
                 doc_id: doc.id.clone(),
                 ord: i as i64,
                 text: (*b).to_string(),
@@ -389,7 +389,7 @@ fn chunks_kept_by_the_diff_are_still_reachable_from_their_document() {
     // The kept chunks must still be retrievable. `hydrate` joins through
     // exactly the `HAS_CHUNK` edge `upsert_document` severs, so a chunk
     // orphaned from its document comes back empty rather than erroring.
-    let kept_id = rhebok::model::Chunk::id(&doc.id, 0);
+    let kept_id = rhebok::shared::domain::model::Chunk::id(&doc.id, 0);
     let hits = store.hydrate(std::slice::from_ref(&kept_id)).unwrap();
     assert_eq!(
         hits.len(),
@@ -414,7 +414,7 @@ fn long_note(name: &str) -> Document {
         })
         .collect();
     Document::new(
-        rhebok::model::SourceType::Markdown,
+        rhebok::shared::domain::model::SourceType::Markdown,
         &format!("file:///{name}.md"),
         name,
         &body,
@@ -434,7 +434,7 @@ fn the_write_loop_commits_no_write_outside_a_transaction() {
         );
 
         let empty = Document::new(
-            rhebok::model::SourceType::Markdown,
+            rhebok::shared::domain::model::SourceType::Markdown,
             "file:///empty.md",
             "empty",
             "",
@@ -460,9 +460,14 @@ fn resolving_links_and_pruning_commit_no_write_on_their_own() {
     let (root, uri_a) = crate::common::rooted(&roots, "a.md");
     let (_, uri_b) = crate::common::rooted(&roots, "b.md");
     let (_dir, idx, _calls) = crate::common::setup_with_sources(vec![root]);
-    let a = Document::new(rhebok::model::SourceType::Markdown, &uri_a, "A", "alpha");
+    let a = Document::new(
+        rhebok::shared::domain::model::SourceType::Markdown,
+        &uri_a,
+        "A",
+        "alpha",
+    );
     let mut b = Document::new(
-        rhebok::model::SourceType::Markdown,
+        rhebok::shared::domain::model::SourceType::Markdown,
         &uri_b,
         "B",
         "beta, see A",
@@ -484,7 +489,7 @@ fn indexing_more_documents_prepares_no_new_statements() {
     let (_dir, idx, _calls) = crate::common::setup();
     let empty = |name: &str| {
         Document::new(
-            rhebok::model::SourceType::Markdown,
+            rhebok::shared::domain::model::SourceType::Markdown,
             &format!("file:///{name}.md"),
             name,
             "",

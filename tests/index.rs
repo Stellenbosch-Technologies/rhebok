@@ -2,7 +2,7 @@ mod common;
 
 use common::{rooted, setup, setup_with_sources};
 use rhebok::config::Config;
-use rhebok::model::{Document, SourceType};
+use rhebok::shared::domain::model::{Document, SourceType};
 use std::sync::atomic::Ordering;
 
 #[test]
@@ -450,7 +450,7 @@ fn discover_stat_first_counts_the_files_it_ignored() {
     );
 }
 
-/// `reindex_swap_with` reads `Store::all_lifecycles` and passes it to
+/// `reindex_swap_with` reads `IndexReader::all_lifecycles` and passes it to
 /// `Pack::build` at two call sites (the normal path, around :1570, and
 /// `compact_swap`, around :1822). Both take the map by reference, and both
 /// sites read identically as `&lifecycles` and `&Default::default()` to the
@@ -518,9 +518,13 @@ fn a_documents_frontmatter_status_reaches_the_published_pack_as_its_lifecycle() 
     let embed_cfg = rhebok::config::Config::default();
     let model_id =
         rhebok::embed::Embedder::model_id(&rhebok::embed::OllamaEmbedder::new(&embed_cfg.embed));
-    let pack = rhebok::pack::open_pack_beside(&db, &model_id, embed_cfg.embed.dimensions)
-        .unwrap()
-        .expect("`rhebok index` must publish a pack");
+    let pack = rhebok::shared::infrastructure::pack::open_pack_beside(
+        &db,
+        &model_id,
+        embed_cfg.embed.dimensions,
+    )
+    .unwrap()
+    .expect("`rhebok index` must publish a pack");
 
     let superseded = pack
         .bm25("walrus pooling", 5)
@@ -530,7 +534,7 @@ fn a_documents_frontmatter_status_reaches_the_published_pack_as_its_lifecycle() 
         .expect("the superseded note must be found by its own marker word");
     assert_eq!(
         superseded.0.lifecycle,
-        rhebok::pack::status::Lifecycle::Superseded,
+        rhebok::shared::domain::lifecycle::Lifecycle::Superseded,
         "a document with `status: superseded` in its frontmatter must hydrate \
          as Superseded — MUTATION-CONFIRM: fails if either `Pack::build` call \
          site in src/index.rs is passed `&Default::default()` instead of \
@@ -545,9 +549,9 @@ fn a_documents_frontmatter_status_reaches_the_published_pack_as_its_lifecycle() 
         .expect("the status-less note must be found by its own marker word");
     assert_eq!(
         current.0.lifecycle,
-        rhebok::pack::status::Lifecycle::Proposed,
+        rhebok::shared::domain::lifecycle::Lifecycle::Proposed,
         "a document with no status key at all must hydrate as Proposed, per \
-         the ladder in src/pack/status.rs — not Current, which is the value a \
+         the ladder in src/shared/domain/lifecycle.rs — not Current, which is the value a \
          dropped `all_lifecycles` entry would produce"
     );
 }
@@ -555,7 +559,7 @@ fn a_documents_frontmatter_status_reaches_the_published_pack_as_its_lifecycle() 
 /// The sibling of the test above, for the OTHER `Pack::build` call site.
 ///
 /// `reindex_swap_with` (around :1570) and `compact_swap` (around :1822) are
-/// two separate calls to `Store::all_lifecycles`/`Pack::build`, reached by two
+/// two separate calls to `IndexReader::all_lifecycles`/`Pack::build`, reached by two
 /// separate commands (`rhebok index` and `rhebok index --compact`), and nothing
 /// ties their correctness together — a regression in one call site could ship
 /// with the other still green. This test drives `--compact` specifically, so
@@ -601,7 +605,7 @@ fn compacting_an_index_republishes_the_lifecycle_it_already_carried() {
         .success();
 
     // Compact: rebuilds the shadow database FROM the live store's rows, then
-    // calls `Store::all_lifecycles`/`Pack::build` at its own call site
+    // calls `IndexReader::all_lifecycles`/`Pack::build` at its own call site
     // (`compact_swap`), separate from the one the plain `index` run above
     // already exercised.
     assert_cmd::Command::cargo_bin("rhebok")
@@ -615,9 +619,13 @@ fn compacting_an_index_republishes_the_lifecycle_it_already_carried() {
     let embed_cfg = rhebok::config::Config::default();
     let model_id =
         rhebok::embed::Embedder::model_id(&rhebok::embed::OllamaEmbedder::new(&embed_cfg.embed));
-    let pack = rhebok::pack::open_pack_beside(&db, &model_id, embed_cfg.embed.dimensions)
-        .unwrap()
-        .expect("`rhebok index --compact` must publish a pack");
+    let pack = rhebok::shared::infrastructure::pack::open_pack_beside(
+        &db,
+        &model_id,
+        embed_cfg.embed.dimensions,
+    )
+    .unwrap()
+    .expect("`rhebok index --compact` must publish a pack");
 
     let superseded = pack
         .bm25("walrus pooling", 5)
@@ -627,7 +635,7 @@ fn compacting_an_index_republishes_the_lifecycle_it_already_carried() {
         .expect("the superseded note must be found by its own marker word");
     assert_eq!(
         superseded.0.lifecycle,
-        rhebok::pack::status::Lifecycle::Superseded,
+        rhebok::shared::domain::lifecycle::Lifecycle::Superseded,
         "a document with `status: superseded` in its frontmatter must still \
          hydrate as Superseded after `rhebok index --compact` — \
          MUTATION-CONFIRM: fails if `compact_swap`'s `Pack::build` call in \
@@ -643,7 +651,7 @@ fn compacting_an_index_republishes_the_lifecycle_it_already_carried() {
         .expect("the status-less note must be found by its own marker word");
     assert_eq!(
         current.0.lifecycle,
-        rhebok::pack::status::Lifecycle::Proposed,
+        rhebok::shared::domain::lifecycle::Lifecycle::Proposed,
         "a document with no status key at all must still hydrate as Proposed \
          after `rhebok index --compact`, not Current"
     );

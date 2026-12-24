@@ -5,7 +5,7 @@ use std::sync::{Mutex, OnceLock};
 /// Guards the process-global `RHEBOK_DB` env var for the duration of any
 /// request that depends on it resolving to a particular database.
 ///
-/// `Config::db_path()` (and so `Store::open_existing`) reads `RHEBOK_DB`
+/// `Config::db_path()` (and so `IndexReader::open`) reads `RHEBOK_DB`
 /// fresh on every request, from whichever server thread happens to be
 /// handling it — see the doc comment on `server_over_temp_corpus`. That is
 /// fine as long as the value never changes. The store-unopenable test below
@@ -64,14 +64,16 @@ fn server_over_temp_corpus() -> std::net::SocketAddr {
         unsafe { std::env::set_var("RHEBOK_DB", &db) };
         let cfg = rhebok::config::Config::load();
         {
-            let store = rhebok::store::Store::open(&db, cfg.embed.dimensions).unwrap();
+            let store =
+                rhebok::shared::infrastructure::store::IndexWriter::open(&db, cfg.embed.dimensions)
+                    .unwrap();
             let idx = rhebok::index::Indexer::new(
                 store,
                 Box::new(rhebok::embed::OllamaEmbedder::new(&cfg.embed)),
                 cfg.clone(),
             );
-            let doc = rhebok::model::Document::new(
-                rhebok::model::SourceType::Markdown,
+            let doc = rhebok::shared::domain::model::Document::new(
+                rhebok::shared::domain::model::SourceType::Markdown,
                 "file:///n/a.md",
                 "Alpha",
                 "# Alpha\n\n## Pooling\n\nPgBouncer runs in transaction mode.",
@@ -82,9 +84,11 @@ fn server_over_temp_corpus() -> std::net::SocketAddr {
         {
             let model_id =
                 rhebok::embed::Embedder::model_id(&rhebok::embed::OllamaEmbedder::new(&cfg.embed));
-            let store = rhebok::store::Store::open_existing(&db, cfg.embed.dimensions).unwrap();
+            let store =
+                rhebok::shared::infrastructure::store::IndexReader::open(&db, cfg.embed.dimensions)
+                    .unwrap();
             let rows = store.all_rows_for_pack().unwrap();
-            rhebok::pack::Pack::build(
+            rhebok::shared::infrastructure::pack::Pack::build(
                 &db,
                 &model_id,
                 cfg.embed.dimensions,
@@ -181,7 +185,7 @@ fn stats_list_the_pdfs_waiting_for_the_ocr_pass_apart_from_skipped_files() {
     let cfg = rhebok::config::Config::load();
     let db = rhebok::config::Config::db_path();
     let set = |v: &str| {
-        rhebok::store::Store::open(&db, cfg.embed.dimensions)
+        rhebok::shared::infrastructure::store::IndexWriter::open(&db, cfg.embed.dimensions)
             .unwrap()
             .set_meta("ocr_pending", v)
             .unwrap()
@@ -207,7 +211,7 @@ fn skipped_files_carry_their_kind_and_the_ignore_preview_counts_them() {
           "io": { "kind": "PermissionDenied", "os_error": 13 } },
     ]);
     let set = |v: &str| {
-        rhebok::store::Store::open(&db, cfg.embed.dimensions)
+        rhebok::shared::infrastructure::store::IndexWriter::open(&db, cfg.embed.dimensions)
             .unwrap()
             .set_meta("skipped", v)
             .unwrap()
@@ -369,7 +373,7 @@ fn a_fresh_empty_index_is_an_empty_answer_not_an_outage() {
     let model_id =
         rhebok::embed::Embedder::model_id(&rhebok::embed::OllamaEmbedder::new(&cfg.embed));
     let empty_db = tempfile::tempdir().unwrap();
-    rhebok::pack::Pack::build(
+    rhebok::shared::infrastructure::pack::Pack::build(
         empty_db.path(),
         &model_id,
         cfg.embed.dimensions,
@@ -403,7 +407,7 @@ fn a_fresh_empty_index_is_an_empty_answer_not_an_outage() {
 fn search_endpoint_returns_503_when_the_store_itself_is_unopenable() {
     // Proves the split Task 5's review fixed in `search()`: a store that
     // will not open (here: no index at the path `RHEBOK_DB` names — the same
-    // failure `Store::open_existing` returns during the shadow-swap rename
+    // failure `IndexReader::open` returns during the shadow-swap rename
     // window) must propagate to `json_result`'s 503 path, not get folded
     // into the 200 "embedding model unavailable" banner that's reserved for
     // embedding/retrieval failure. Before the fix, `search()` chained
@@ -454,11 +458,11 @@ fn search_endpoint_returns_503_when_the_store_itself_is_unopenable() {
 fn the_graph_api_reports_an_edges_real_kind_not_a_hardcoded_label() {
     let t = tempfile::tempdir().unwrap();
     let db = t.path().join("db");
-    let store = rhebok::store::Store::open(&db, 4).unwrap();
+    let store = rhebok::shared::infrastructure::store::IndexWriter::open(&db, 4).unwrap();
 
     for (id, title) in [("old", "Ant"), ("new", "Maven")] {
-        let mut d = rhebok::model::Document::new(
-            rhebok::model::SourceType::Markdown,
+        let mut d = rhebok::shared::domain::model::Document::new(
+            rhebok::shared::domain::model::SourceType::Markdown,
             &format!("file:///{id}.md"),
             title,
             "body",
@@ -538,11 +542,11 @@ fn document_endpoint_serves_one_document_and_names_a_missing_one() {
 fn document_detail_chunk_count_is_scoped_to_its_own_document() {
     let t = tempfile::tempdir().unwrap();
     let db = t.path().join("db");
-    let store = rhebok::store::Store::open(&db, 4).unwrap();
+    let store = rhebok::shared::infrastructure::store::IndexWriter::open(&db, 4).unwrap();
 
     for (id, title, n) in [("solo", "Solo", 1usize), ("busy", "Busy", 3usize)] {
-        let mut d = rhebok::model::Document::new(
-            rhebok::model::SourceType::Markdown,
+        let mut d = rhebok::shared::domain::model::Document::new(
+            rhebok::shared::domain::model::SourceType::Markdown,
             &format!("file:///{id}.md"),
             title,
             "body",
@@ -550,8 +554,8 @@ fn document_detail_chunk_count_is_scoped_to_its_own_document() {
         d.id = id.to_string();
         store.upsert_document(&d).unwrap();
         let chunks: Vec<_> = (0..n)
-            .map(|ord| rhebok::model::Chunk {
-                id: rhebok::model::Chunk::id(&d.id, ord as i64),
+            .map(|ord| rhebok::shared::domain::model::Chunk {
+                id: rhebok::shared::domain::model::Chunk::id(&d.id, ord as i64),
                 doc_id: d.id.clone(),
                 ord: ord as i64,
                 text: format!("chunk {ord}"),
@@ -882,7 +886,8 @@ fn the_graph_carries_memory_nodes_and_their_real_edges() {
     );
 
     let edges = v["edges"].as_array().unwrap();
-    let want_session = rhebok::model::Document::new_id("claude-session:///tmp/sess-alpha.jsonl");
+    let want_session =
+        rhebok::shared::domain::model::Document::new_id("claude-session:///tmp/sess-alpha.jsonl");
     assert!(
         edges
             .iter()
@@ -3129,12 +3134,12 @@ fn an_index_records_its_own_outcome_when_nobody_reaps_it() {
 
 struct EntityGraphFixture {
     _dir: tempfile::TempDir,
-    snap: rhebok::store::query::GraphSnapshot,
+    snap: rhebok::shared::infrastructure::store::query::GraphSnapshot,
     docs: Vec<String>,
 }
 
 fn entity_graph_fixture(mentions: &[(usize, &str, &str)]) -> EntityGraphFixture {
-    use rhebok::model::{Document, SourceType};
+    use rhebok::shared::domain::model::{Document, SourceType};
     let (dir, idx, _calls) = common::setup();
     let docs: Vec<Document> = (0..4)
         .map(|i| {
@@ -3278,29 +3283,33 @@ fn the_graph_caps_its_entities_keeps_the_most_linked_and_reports_the_total() {
     let other = snap.nodes[1].id.clone();
     for i in 0..(MAX_GRAPH_ENTITIES + 5) {
         let id = format!("name:filler {i:04}");
-        snap.entities.push(rhebok::store::query::GraphEntity {
-            id: id.clone(),
-            name: format!("filler {i:04}"),
-            kind: "name".into(),
-        });
-        for d in [&doc, &other] {
-            snap.edges.push(rhebok::store::query::GraphEdge {
-                from: d.clone(),
-                to: id.clone(),
-                kind: "mentions".into(),
+        snap.entities
+            .push(rhebok::shared::infrastructure::store::query::GraphEntity {
+                id: id.clone(),
+                name: format!("filler {i:04}"),
+                kind: "name".into(),
             });
+        for d in [&doc, &other] {
+            snap.edges
+                .push(rhebok::shared::infrastructure::store::query::GraphEdge {
+                    from: d.clone(),
+                    to: id.clone(),
+                    kind: "mentions".into(),
+                });
         }
     }
-    snap.entities.push(rhebok::store::query::GraphEntity {
-        id: "project:orphan".into(),
-        name: "orphan".into(),
-        kind: "project".into(),
-    });
-    snap.edges.push(rhebok::store::query::GraphEdge {
-        from: doc.clone(),
-        to: "project:orphan".into(),
-        kind: "mentions".into(),
-    });
+    snap.entities
+        .push(rhebok::shared::infrastructure::store::query::GraphEntity {
+            id: "project:orphan".into(),
+            name: "orphan".into(),
+            kind: "project".into(),
+        });
+    snap.edges
+        .push(rhebok::shared::infrastructure::store::query::GraphEdge {
+            from: doc.clone(),
+            to: "project:orphan".into(),
+            kind: "mentions".into(),
+        });
     let g = from_snapshot(snap, 2);
     assert_eq!(g.entities.len(), MAX_GRAPH_ENTITIES + 2);
     assert_eq!(g.entities_shown as usize, MAX_GRAPH_ENTITIES);

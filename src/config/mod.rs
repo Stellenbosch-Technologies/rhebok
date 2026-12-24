@@ -3,6 +3,7 @@ pub mod edit;
 pub mod schema;
 pub mod view;
 
+use crate::shared::infrastructure::index_paths::IndexPaths;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -30,7 +31,7 @@ pub struct Profile {
     pub name: &'static str,
     pub candidates_k: usize,
     /// HNSW search effort, passed to `usearch`'s `change_expansion_search`
-    /// by the pack's own vector search (`src/pack/vectors.rs`).
+    /// by the pack's own vector search (`src/shared/infrastructure/pack/vectors.rs`).
     ///
     /// Left unset, lbug's `QUERY_VECTOR_INDEX` (since deleted) defaulted to
     /// 200. Measured on the live index (27k chunks): the call's cost was
@@ -1004,8 +1005,8 @@ impl Weights {
     /// Multiplier for a document's lifecycle position. Exactly 1.0 for
     /// `Current`, so a pack with no status file — every row `Current` — is
     /// bit-identical in ranking to one that never had the feature.
-    pub fn lifecycle_weight(&self, lc: crate::pack::status::Lifecycle) -> f32 {
-        use crate::pack::status::Lifecycle;
+    pub fn lifecycle_weight(&self, lc: crate::shared::domain::lifecycle::Lifecycle) -> f32 {
+        use crate::shared::domain::lifecycle::Lifecycle;
         match lc {
             Lifecycle::Current => self.current,
             Lifecycle::Investigating => self.investigating,
@@ -1251,7 +1252,7 @@ impl Config {
     }
 
     pub fn backup_log_path() -> PathBuf {
-        Self::db_path().with_extension("backup.log")
+        IndexPaths::of(Self::db_path()).backup_log()
     }
 
     /// Never fails: a missing or malformed config yields defaults, because the
@@ -1706,7 +1707,7 @@ mod tests {
     /// crushed to zero relevance rather than left alone — with the whole suite green.
     #[test]
     fn a_partial_weights_table_still_ships_every_lifecycle_multiplier_inert() {
-        use crate::pack::status::Lifecycle;
+        use crate::shared::domain::lifecycle::Lifecycle;
 
         // A `[weights]` table that names ONE key. This is the path the literal
         // never covers.

@@ -1,6 +1,7 @@
 use super::DashboardError;
 use crate::config::Config;
-use crate::store::query::DocumentDetail;
+use crate::shared::infrastructure::store::query::DocumentDetail;
+use crate::shared::infrastructure::store::IndexReader;
 
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(untagged)]
@@ -16,7 +17,7 @@ pub fn document(cfg: &Config, id: &str) -> Result<Document, DashboardError> {
         });
     }
     let detail = {
-        let store = crate::store::Store::open_existing(&Config::db_path(), cfg.embed.dimensions)?;
+        let store = IndexReader::open(&Config::db_path(), cfg.embed.dimensions)?;
         store.document_detail(id)?
     };
     Ok(match detail {

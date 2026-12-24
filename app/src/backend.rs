@@ -33,6 +33,7 @@ use rhebok::dashboard::core::update::UpdateStarted;
 use rhebok::dashboard::core::version::Version;
 use rhebok::dashboard::core::{self as core, DashboardError};
 use rhebok::setup::agents::AgentEnv;
+use rhebok::shared::infrastructure::index_paths::IndexPaths;
 use rhebok::shared::infrastructure::install_paths::Paths;
 
 pub type Answer<T> = Result<T, DashboardError>;
@@ -190,7 +191,7 @@ impl Backend for CoreBackend {
             .map_err(|e| DashboardError::Conflict(format!("{e:#}")))?;
         let app = crate::relaunch::installed_app(&paths, std::env::current_exe().ok());
         let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
-        let pid = crate::relaunch::relaunch(&app, &args, &paths.db.with_extension("log"))
+        let pid = crate::relaunch::relaunch(&app, &args, &IndexPaths::of(&paths.db).log())
             .map_err(DashboardError::Internal)?;
         Ok(AppRestarted {
             pid,

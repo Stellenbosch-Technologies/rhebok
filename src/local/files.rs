@@ -76,7 +76,7 @@ impl fmt::Display for FilesProblem {
 impl std::error::Error for FilesProblem {}
 
 fn hash_file(path: &Path) -> std::io::Result<String> {
-    crate::sha256::hex_of_file(path)
+    crate::shared::infrastructure::sha256::hex_of_file(path)
 }
 
 fn stamp_line(dir: &Path, file: &FileSpec) -> Option<String> {

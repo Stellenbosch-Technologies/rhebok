@@ -13,9 +13,9 @@
 use rhebok::config::{Config, Surface};
 use rhebok::embed::Embedder;
 use rhebok::index::Indexer;
-use rhebok::model::{Document, SourceType};
 use rhebok::retrieve::Retriever;
-use rhebok::store::Store;
+use rhebok::shared::domain::model::{Document, SourceType};
+use rhebok::shared::infrastructure::store::IndexWriter;
 
 const TRANSCRIPT_URI: &str = "file:///sessions/rust-decision.jsonl";
 const NOTE_URI: &str = "file:///notes/rust-adr.md";
@@ -52,11 +52,11 @@ impl Embedder for FixedAngleEmbedder {
 /// One transcript and one note, equally similar to the query. The note is the
 /// control: it shares the transcript's cosine exactly, so anything that happens
 /// to only one of them is the weighting and nothing else.
-fn corpus() -> (tempfile::TempDir, Store) {
+fn corpus() -> (tempfile::TempDir, IndexWriter) {
     let dir = tempfile::tempdir().unwrap();
     {
         let idx = Indexer::new(
-            Store::open(dir.path(), 4).unwrap(),
+            IndexWriter::open(dir.path(), 4).unwrap(),
             Box::new(FixedAngleEmbedder),
             Config::default(),
         );
@@ -76,11 +76,15 @@ fn corpus() -> (tempfile::TempDir, Store) {
         ])
         .unwrap();
     }
-    let store = Store::open(dir.path(), 4).unwrap();
+    let store = IndexWriter::open(dir.path(), 4).unwrap();
     (dir, store)
 }
 
-fn search(cfg: &Config, store: Store, surface: Surface) -> Vec<rhebok::store::Hit> {
+fn search(
+    cfg: &Config,
+    store: IndexWriter,
+    surface: Surface,
+) -> Vec<rhebok::shared::domain::hit::Hit> {
     // `Retriever::new` with no `.with_pack(..)` now refuses the query
     // outright (see `tests/it/retrieve_profile.rs`'s
     // `tier_1_without_a_pack_refuses_rather_than_falling_back_to_the_store`),
@@ -89,7 +93,7 @@ fn search(cfg: &Config, store: Store, surface: Surface) -> Vec<rhebok::store::Hi
     // weighting.
     let rows = store.all_rows_for_pack().unwrap();
     let pack_dir = tempfile::tempdir().unwrap();
-    rhebok::pack::Pack::build(
+    rhebok::shared::infrastructure::pack::Pack::build(
         pack_dir.path(),
         "fixed-angle@4",
         4,
@@ -98,7 +102,9 @@ fn search(cfg: &Config, store: Store, surface: Surface) -> Vec<rhebok::store::Hi
         &Default::default(),
     )
     .unwrap();
-    let pack = rhebok::pack::Pack::open(pack_dir.path(), "fixed-angle@4", 4).unwrap();
+    let pack =
+        rhebok::shared::infrastructure::pack::Pack::open(pack_dir.path(), "fixed-angle@4", 4)
+            .unwrap();
 
     Retriever::new(store, Box::new(FixedAngleEmbedder), String::new())
         .with_pack(Some(pack))
@@ -111,7 +117,7 @@ fn search(cfg: &Config, store: Store, surface: Surface) -> Vec<rhebok::store::Hi
         .unwrap()
 }
 
-fn relevance_of(hits: &[rhebok::store::Hit], uri: &str) -> Option<f32> {
+fn relevance_of(hits: &[rhebok::shared::domain::hit::Hit], uri: &str) -> Option<f32> {
     hits.iter().find(|h| h.uri == uri).map(|h| h.relevance)
 }
 

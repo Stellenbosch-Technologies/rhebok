@@ -1,5 +1,6 @@
 use super::DashboardError;
 use crate::config::Config;
+use crate::shared::infrastructure::index_paths::IndexPaths;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -45,7 +46,7 @@ struct Record {
 }
 
 fn record_path(db: &Path) -> PathBuf {
-    db.with_extension("indexrun")
+    IndexPaths::of(db).index_run()
 }
 
 fn read_record(db: &Path) -> Option<Record> {
@@ -126,7 +127,7 @@ pub fn start(db: &Path, cli: &Path, reindex: bool) -> Result<IndexStarted, Dashb
         ));
     }
     super::update::require_cli(cli)?;
-    let log = db.with_extension("log");
+    let log = IndexPaths::of(db).log();
     let sink = || {
         crate::shared::infrastructure::log_file::open_log_for_append(&log)
             .map(std::process::Stdio::from)
@@ -206,7 +207,7 @@ impl Progress {
 }
 
 pub fn progress() -> Result<Progress, DashboardError> {
-    Ok(progress_at(&Config::db_path().with_extension("progress")))
+    Ok(progress_at(&IndexPaths::of(Config::db_path()).progress()))
 }
 
 pub(crate) fn progress_at(path: &std::path::Path) -> Progress {

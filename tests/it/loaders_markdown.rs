@@ -1,5 +1,5 @@
 use rhebok::loaders::markdown::{extract_wikilinks, MarkdownLoader};
-use rhebok::model::SourceType;
+use rhebok::shared::domain::model::SourceType;
 
 #[test]
 fn loads_every_markdown_file_under_root() {
@@ -191,7 +191,7 @@ fn the_vault_decision_template_still_parses_and_keeps_its_tags() {
 use std::path::Path;
 
 fn is_ignored(path: &Path, ignore: &[String]) -> bool {
-    rhebok::ignore_list::IgnoreList::new(ignore).matches(path)
+    rhebok::shared::domain::ignore_list::IgnoreList::new(ignore).matches(path)
 }
 
 /// Decision 5. Matched against EVERY path component, not just the parent, so a

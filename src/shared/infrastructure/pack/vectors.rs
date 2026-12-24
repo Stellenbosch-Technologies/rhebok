@@ -137,7 +137,7 @@ impl Reader {
     /// This deliberately does NOT return the raw cosine (`1.0 - dist`), even
     /// though that would be the mathematically natural conversion. It uses
     /// the same `1.0 - dist / 2.0` formula lbug's own vector search used
-    /// before this pack existed (`src/store/query.rs`'s retired
+    /// before this pack existed (`src/shared/infrastructure/store/query.rs`'s retired
     /// `vector_search`), which maps cosine `[-1,1]` onto `[0,1]` so an
     /// orthogonal pair scores 0.5 rather than 0.0. Every downstream number is
     /// calibrated against THAT scale: the hook's 0.70 injection gate, the

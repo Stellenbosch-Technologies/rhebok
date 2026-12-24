@@ -5,7 +5,7 @@
 //! rows x u32 inbound count, in row-ordinal order
 //! ```
 //!
-//! This is the pack's copy of `Store::inbound_link_counts`, which is the ONLY
+//! This is the pack's copy of `IndexReader::inbound_link_counts`, which is the ONLY
 //! reason authority weighting used to force a `Database::new` on the prompt
 //! path — measured at 0.22-0.27s per tier-1 query with `authority = 0.3`
 //! against 0.10-0.12s with it off, on the same binary and the same index.
@@ -25,7 +25,7 @@
 //! back but the bytes.
 //!
 //! `max_inbound` is in the header rather than recomputed from the array
-//! because the two are not the same number: `Store::inbound_link_counts`
+//! because the two are not the same number: `IndexReader::inbound_link_counts`
 //! returns a map over DOCUMENTS, and its maximum is taken over that map. A
 //! document with inbound links but no chunks contributes to that maximum and
 //! to no row here. Recomputing from rows would quietly change

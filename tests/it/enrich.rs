@@ -1,6 +1,6 @@
 use rhebok::config::EmbedConfig;
 use rhebok::enrich::{request_body, Enricher, GenerateOpts};
-use rhebok::model::{Chunk, Document, SourceType};
+use rhebok::shared::domain::model::{Chunk, Document, SourceType};
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::thread;

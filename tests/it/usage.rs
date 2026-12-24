@@ -174,13 +174,17 @@ impl Fixture {
         String::from_utf8_lossy(&out.stdout).into_owned()
     }
 
-    fn pack(&self) -> rhebok::pack::Pack {
+    fn pack(&self) -> rhebok::shared::infrastructure::pack::Pack {
         let cfg = rhebok::config::Config::default();
         let model_id =
             rhebok::embed::Embedder::model_id(&rhebok::embed::OllamaEmbedder::new(&cfg.embed));
-        rhebok::pack::open_pack_beside(&self.db, &model_id, cfg.embed.dimensions)
-            .unwrap()
-            .expect("the index publishes a pack")
+        rhebok::shared::infrastructure::pack::open_pack_beside(
+            &self.db,
+            &model_id,
+            cfg.embed.dimensions,
+        )
+        .unwrap()
+        .expect("the index publishes a pack")
     }
 }
 

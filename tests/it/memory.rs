@@ -6,7 +6,7 @@ use rhebok::memory::{
     remember_at, render_lessons, summary_title, uri_for, Filter, Memory, MemoryAmbiguous,
     MemoryFacts, MemoryKind, MemoryNotFound, Origin, Outcome, Remember, MAX_TEXT_CHARS,
 };
-use rhebok::model::SourceType;
+use rhebok::shared::domain::model::SourceType;
 use std::sync::atomic::AtomicUsize;
 use std::sync::Arc;
 
@@ -119,11 +119,11 @@ fn facts_round_trip_through_json_with_lowercase_kinds() {
 #[test]
 fn all_rows_for_pack_carries_memory_facts_only_for_memory_documents() {
     use rhebok::index::Indexer;
-    use rhebok::model::Document;
-    use rhebok::store::Store;
+    use rhebok::shared::domain::model::Document;
+    use rhebok::shared::infrastructure::store::IndexWriter;
     let dir = tempfile::tempdir().unwrap();
     {
-        let store = Store::open(dir.path(), 4).unwrap();
+        let store = IndexWriter::open(dir.path(), 4).unwrap();
         let idx = Indexer::new(
             store,
             Box::new(common::FakeEmbedder::default()),
@@ -147,7 +147,7 @@ fn all_rows_for_pack_carries_memory_facts_only_for_memory_documents() {
         );
         idx.index_documents(&[m, n]).unwrap();
     }
-    let store = Store::open(dir.path(), 4).unwrap();
+    let store = IndexWriter::open(dir.path(), 4).unwrap();
     let rows = store.all_rows_for_pack().unwrap();
     let mem = rows
         .iter()
@@ -308,7 +308,11 @@ fn a_near_duplicate_lesson_replaces_its_predecessor() {
     )
     .unwrap_err();
     assert!(err.to_string().contains("ollama down"), "{err:#}");
-    let store = rhebok::store::Store::open(&rhebok::memory::store_dir(&root), 4).unwrap();
+    let store = rhebok::shared::infrastructure::store::IndexWriter::open(
+        &rhebok::memory::store_dir(&root),
+        4,
+    )
+    .unwrap();
     assert_eq!(store.count_documents().unwrap(), 1);
     let all = list_at(&root, &Filter::default()).unwrap();
     assert_eq!(all.len(), 1);
@@ -1482,7 +1486,11 @@ fn an_embedder_failure_during_an_edit_leaves_the_original_intact() {
     )
     .unwrap_err();
     assert!(format!("{err:#}").contains("ollama down"), "{err:#}");
-    let store = rhebok::store::Store::open(&rhebok::memory::store_dir(&root), 4).unwrap();
+    let store = rhebok::shared::infrastructure::store::IndexWriter::open(
+        &rhebok::memory::store_dir(&root),
+        4,
+    )
+    .unwrap();
     assert_eq!(
         store.count_documents().unwrap(),
         1,
@@ -1516,12 +1524,16 @@ fn an_outdated_memory_pack_is_republished_from_the_store_without_embedding() {
     let model_id = written["model_id"].as_str().unwrap().to_string();
     written["analyzer"] = serde_json::json!("porter+simple+default-stop/2");
     std::fs::write(&manifest, written.to_string()).unwrap();
-    assert!(rhebok::pack::open_pack_beside(&pack, &model_id, dims).is_err());
+    assert!(
+        rhebok::shared::infrastructure::pack::open_pack_beside(&pack, &model_id, dims).is_err()
+    );
 
     assert!(rhebok::memory::republish_an_outdated_pack_at(&root, dims).unwrap());
-    assert!(rhebok::pack::open_pack_beside(&pack, &model_id, dims)
-        .unwrap()
-        .is_some());
+    assert!(
+        rhebok::shared::infrastructure::pack::open_pack_beside(&pack, &model_id, dims)
+            .unwrap()
+            .is_some()
+    );
     let all = list_at(&root, &Filter::default()).unwrap();
     assert_eq!(all.len(), 1);
     assert!(all[0].text.contains("unless asked"));
@@ -1543,7 +1555,11 @@ fn a_memory_write_with_entities_on_leaves_the_memory_store_without_mentions_or_a
     )
     .unwrap();
 
-    let store = rhebok::store::Store::open_existing(&rhebok::memory::store_dir(&root), 4).unwrap();
+    let store = rhebok::shared::infrastructure::store::IndexReader::open(
+        &rhebok::memory::store_dir(&root),
+        4,
+    )
+    .unwrap();
     assert_eq!(store.get_meta("entities_extractor").unwrap(), None);
     assert_eq!(store.all_mentions_edges().unwrap(), vec![]);
 }
@@ -1741,8 +1757,8 @@ fn an_edit_embeds_again_when_the_stored_vectors_belong_to_other_text() {
         panic!("the first save must be new")
     };
     let saved = only(&root);
-    let document = rhebok::model::Document::new(
-        rhebok::model::SourceType::Memory,
+    let document = rhebok::shared::domain::model::Document::new(
+        rhebok::shared::domain::model::SourceType::Memory,
         &saved.uri,
         &saved.title,
         &saved.text,
@@ -1750,7 +1766,11 @@ fn an_edit_embeds_again_when_the_stored_vectors_belong_to_other_text() {
     let mut chunks = rhebok::chunk::Chunker::new(512, 256).chunk(&document);
     chunks[0].embed_text = "text an older version embedded".into();
     let vectors = vec![common::hash_vec("older"); chunks.len()];
-    let store = rhebok::store::Store::open(&rhebok::memory::store_dir(&root), 4).unwrap();
+    let store = rhebok::shared::infrastructure::store::IndexWriter::open(
+        &rhebok::memory::store_dir(&root),
+        4,
+    )
+    .unwrap();
     store
         .replace_chunks(&saved.doc_id, &chunks, &vectors)
         .unwrap();
@@ -1773,6 +1793,6 @@ fn a_store_from_another_model_refuses_a_save_even_when_its_pack_is_gone() {
     let refused = remember_at(&root, &cfg4(), Box::new(AnotherModel), other).unwrap_err();
     assert!(refused.to_string().contains("fake@4"), "{refused:#}");
     let store = rhebok::memory::store_dir(&root);
-    let store = rhebok::store::Store::open_existing(&store, 4).unwrap();
+    let store = rhebok::shared::infrastructure::store::IndexReader::open(&store, 4).unwrap();
     assert_eq!(store.count_documents().unwrap(), 1);
 }

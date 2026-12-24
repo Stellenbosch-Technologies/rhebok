@@ -1,8 +1,8 @@
 use crate::common;
 use rhebok::config::{Config, Profile, Surface};
-use rhebok::model::{Chunk, Document, SourceType};
-use rhebok::pack::{graph, Pack};
-use rhebok::store::Store;
+use rhebok::shared::domain::model::{Chunk, Document, SourceType};
+use rhebok::shared::infrastructure::pack::{graph, Pack};
+use rhebok::shared::infrastructure::store::IndexWriter;
 use std::path::Path;
 use std::sync::atomic::AtomicUsize;
 use std::sync::Arc;
@@ -81,7 +81,7 @@ fn corpus() -> Corpus {
     }
 }
 
-fn publish(store: &Store, dir: &Path) -> Vec<String> {
+fn publish(store: &IndexWriter, dir: &Path) -> Vec<String> {
     let rows = store.all_rows_for_pack().unwrap();
     let ids: Vec<String> = rows.iter().map(|(r, _)| r.chunk_id.clone()).collect();
     std::fs::create_dir_all(dir).unwrap();
@@ -106,7 +106,7 @@ fn ids_from_pack(pack: &Pack, seeds: &[String], hops: u8, max: usize) -> Vec<Str
         .collect()
 }
 
-fn ids_from_store(store: &Store, seeds: &[String], hops: u8, max: usize) -> Vec<String> {
+fn ids_from_store(store: &IndexWriter, seeds: &[String], hops: u8, max: usize) -> Vec<String> {
     store
         .expand(seeds, hops, max)
         .unwrap()

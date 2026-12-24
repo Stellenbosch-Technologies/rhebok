@@ -1,8 +1,9 @@
 use crate::config::{Config, EmbedConfig, KeepAlive};
 use crate::embed::ollama::probe;
 use crate::embed::ollama::OllamaState;
-use crate::model::Chunk;
-use crate::pack::{records, vectors};
+use crate::shared::domain::model::Chunk;
+use crate::shared::infrastructure::pack::{records, vectors};
+use crate::shared::infrastructure::store::IndexReader;
 use anyhow::Result;
 
 const PROMPT_EMBED_BUDGET: std::time::Duration = std::time::Duration::from_secs(4);
@@ -407,23 +408,25 @@ fn embed_checks(cfg: &Config) -> Result<bool> {
                 "no readable pack with vectors beside the database",
             ));
     };
-    let summarized: std::collections::HashSet<String> =
-        match crate::store::Store::open_existing(&db, cfg.embed.dimensions)
-            .and_then(|store| store.summary_flags())
-        {
-            Ok(flags) => flags
-                .into_iter()
-                .filter(|(_, flag)| flag.summarized)
-                .map(|(id, _)| id)
-                .collect(),
-            Err(e) => {
-                skipped(
-                    "agreement",
-                    &format!("not checked — the index could not be read ({e:#})"),
-                );
-                return Ok(all);
-            }
-        };
+    let summarized: std::collections::HashSet<String> = match IndexReader::open(
+        &db,
+        cfg.embed.dimensions,
+    )
+    .and_then(|store| store.summary_flags())
+    {
+        Ok(flags) => flags
+            .into_iter()
+            .filter(|(_, flag)| flag.summarized)
+            .map(|(id, _)| id)
+            .collect(),
+        Err(e) => {
+            skipped(
+                "agreement",
+                &format!("not checked — the index could not be read ({e:#})"),
+            );
+            return Ok(all);
+        }
+    };
     let mut passed_over_a_summary = false;
     let found = (0..recs.len()).find_map(|r| {
         let rec = recs.get(r).ok()?;

@@ -53,7 +53,7 @@ fn retrieve_for_opens_a_store_only_when_the_profile_needs_one() {
     // if the wiring under test regressed to always opening a store, the
     // `authority = 0.0` case below would fail to open anything, not just
     // return the wrong `Option`.
-    rhebok::pack::Pack::build(
+    rhebok::shared::infrastructure::pack::Pack::build(
         &db,
         &model_id,
         cfg.embed.dimensions,
@@ -106,7 +106,7 @@ fn retrieve_for_opens_a_store_only_when_the_profile_needs_one() {
     // NOT PINNED, deliberately, and stated so rather than faked: the
     // `&& pack.is_none()` half of the condition makes NO observable difference.
     // With no pack, `needs_store == false` falls into the `None` arm, which
-    // calls `Store::open_existing` itself (`src/contexts/retrieval/infrastructure/open_retriever.rs`), and `needs_store ==
+    // calls `IndexReader::open` itself (`src/contexts/retrieval/infrastructure/open_retriever.rs`), and `needs_store ==
     // true` calls the same thing in the else arm — both open a store, so no
     // assertion here can tell the two apart.
     //
@@ -130,14 +130,16 @@ fn an_index_with_no_pack_refuses_loudly_instead_of_searching_the_store() {
         rhebok::embed::Embedder::model_id(&rhebok::embed::OllamaEmbedder::new(&cfg.embed));
 
     {
-        let store = rhebok::store::Store::open(&db, cfg.embed.dimensions).unwrap();
+        let store =
+            rhebok::shared::infrastructure::store::IndexWriter::open(&db, cfg.embed.dimensions)
+                .unwrap();
         let idx = rhebok::index::Indexer::new(
             store,
             Box::new(rhebok::embed::OllamaEmbedder::new(&cfg.embed)),
             cfg.clone(),
         );
-        idx.index_documents(&[rhebok::model::Document::new(
-            rhebok::model::SourceType::Markdown,
+        idx.index_documents(&[rhebok::shared::domain::model::Document::new(
+            rhebok::shared::domain::model::SourceType::Markdown,
             "file:///review.md",
             "Review",
             "# Review\n\nHow do we review code before merging.",
@@ -145,9 +147,11 @@ fn an_index_with_no_pack_refuses_loudly_instead_of_searching_the_store() {
         .unwrap();
     }
     {
-        let store = rhebok::store::Store::open_existing(&db, cfg.embed.dimensions).unwrap();
+        let store =
+            rhebok::shared::infrastructure::store::IndexReader::open(&db, cfg.embed.dimensions)
+                .unwrap();
         let rows = store.all_rows_for_pack().unwrap();
-        rhebok::pack::Pack::build(
+        rhebok::shared::infrastructure::pack::Pack::build(
             &db,
             &model_id,
             cfg.embed.dimensions,
@@ -157,7 +161,8 @@ fn an_index_with_no_pack_refuses_loudly_instead_of_searching_the_store() {
         )
         .unwrap();
     }
-    std::fs::remove_file(db.join(rhebok::pack::manifest::MANIFEST_FILE)).unwrap();
+    std::fs::remove_file(db.join(rhebok::shared::infrastructure::pack::manifest::MANIFEST_FILE))
+        .unwrap();
 
     let prev = std::env::var("RHEBOK_DB").ok();
     unsafe { std::env::set_var("RHEBOK_DB", &db) };
@@ -181,7 +186,8 @@ fn an_index_with_no_pack_refuses_loudly_instead_of_searching_the_store() {
         )
         .expect_err("a packless index must refuse, not fall back to a store vector search");
     assert!(
-        err.downcast_ref::<rhebok::pack::PackRefused>().is_some(),
+        err.downcast_ref::<rhebok::shared::infrastructure::pack::PackRefused>()
+            .is_some(),
         "the refusal must be tagged PackRefused, not a plain error, or the dashboard \
          routes it down the transient 503 path instead of showing the repair; got: {err}"
     );

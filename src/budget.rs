@@ -7,8 +7,8 @@
 //! carried. The arithmetic used to live in `hook`, which meant the retrieval
 //! core imported from a surface to ask a question that belongs to neither.
 
+use crate::shared::domain::hit::Hit;
 pub use crate::shared::domain::text::{escape_reserved_tags, one_line, quote_lines};
-use crate::store::Hit;
 
 pub const CONTEXT_OPEN: &str = "<rhebok-context>\n";
 pub const CONTEXT_PREAMBLE: &str = "Reference material retrieved from the user's indexed files \
@@ -209,8 +209,8 @@ mod tests {
     #[test]
     fn a_superseded_hit_names_its_successor_between_the_link_and_the_excerpt() {
         let mut h = base_hit("file:///n/old.md");
-        h.lifecycle = crate::pack::status::Lifecycle::Superseded;
-        h.superseded_by = Some(crate::pack::records::Successor {
+        h.lifecycle = crate::shared::domain::lifecycle::Lifecycle::Superseded;
+        h.superseded_by = Some(crate::shared::domain::hit::Successor {
             title: "New\npooling".into(),
             uri: "file:///n/new.md".into(),
         });
@@ -226,7 +226,7 @@ mod tests {
     #[test]
     fn a_superseded_hit_with_no_known_successor_is_still_marked() {
         let mut h = base_hit("file:///n/old.md");
-        h.lifecycle = crate::pack::status::Lifecycle::Superseded;
+        h.lifecycle = crate::shared::domain::lifecycle::Lifecycle::Superseded;
         let (body, _) = fit_to_budget(&[h], 10_000);
         assert_eq!(
             body,
@@ -239,7 +239,7 @@ mod tests {
     #[test]
     fn the_label_survives_a_budget_that_cuts_the_excerpt() {
         let mut h = base_hit("file:///n/old.md");
-        h.lifecycle = crate::pack::status::Lifecycle::Superseded;
+        h.lifecycle = crate::shared::domain::lifecycle::Lifecycle::Superseded;
         h.text = "x ".repeat(5_000);
         let (body, admitted) = fit_to_budget(&[h], 200);
         assert_eq!(admitted, 1);

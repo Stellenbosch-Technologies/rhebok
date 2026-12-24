@@ -1,4 +1,5 @@
 use crate::config::{EmbedBackend, EmbedConfig};
+use crate::shared::infrastructure::index_paths::IndexPaths;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -129,7 +130,7 @@ pub fn start_ollama(cfg: &EmbedConfig, db: &Path) -> Outcome {
 }
 
 pub fn start_with(binary: &Path, host: &str, db: &Path, now: u64) -> Outcome {
-    let state = db.with_extension("ostart");
+    let state = IndexPaths::of(db).ollama_starts();
     let log = log_path(db);
     let starts = read_starts(&state);
     match decide(starts, now) {
@@ -147,7 +148,7 @@ pub fn start_with(binary: &Path, host: &str, db: &Path, now: u64) -> Outcome {
 }
 
 pub fn log_path(db: &Path) -> PathBuf {
-    db.with_extension("ollama.log")
+    IndexPaths::of(db).ollama_log()
 }
 
 pub fn listen_address(url: &str) -> Option<String> {

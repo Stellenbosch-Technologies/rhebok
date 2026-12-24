@@ -165,7 +165,7 @@ fn a_mounted_document_never_gets_a_usage_record() {
             logged.push_str(&std::fs::read_to_string(entry.path()).unwrap_or_default());
         }
     }
-    let exported = rhebok::model::Document::new_id(&format!(
+    let exported = rhebok::shared::domain::model::Document::new_id(&format!(
         "file://{}",
         a.root.join("notes/adr-pool.md").display()
     ));

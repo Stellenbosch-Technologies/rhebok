@@ -5,7 +5,7 @@ use crate::contexts::memory::domain::duplicate::over_cap;
 use crate::contexts::memory::domain::memory::{ExportRow, Filter};
 use crate::contexts::memory::infrastructure::memory_repository::{Batch, MemoryRepository};
 use crate::embed::Embedder;
-use crate::model::Document;
+use crate::shared::domain::model::Document;
 use anyhow::Result;
 use std::path::PathBuf;
 

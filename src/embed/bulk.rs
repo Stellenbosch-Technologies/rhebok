@@ -3,9 +3,10 @@ use crate::embed::ollama::OllamaState;
 use crate::embed::ollama::PrefixScheme;
 use crate::embed::{Embedder, OllamaEmbedder};
 use crate::local::model::LocalModel;
+use crate::shared::infrastructure::index_paths::IndexPaths;
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Mutex;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -177,10 +178,6 @@ struct Recorded {
     at: u64,
 }
 
-fn record_path(db: &Path) -> PathBuf {
-    db.with_extension("ibackend")
-}
-
 pub struct AnnouncedOnFirstEmbed {
     inner: Box<dyn Embedder>,
     announcement: Announcement,
@@ -233,7 +230,7 @@ pub fn record(db: &Path, chosen: ChosenBackend, reason: &str) {
     let Ok(json) = serde_json::to_string(&recorded) else {
         return;
     };
-    let path = record_path(db);
+    let path = IndexPaths::of(db).indexing_backend();
     let staged = path.with_extension(format!("ibackend.{}", std::process::id()));
     let written = std::fs::write(&staged, json).and_then(|()| std::fs::rename(&staged, &path));
     if let Err(e) = written {
@@ -243,7 +240,7 @@ pub fn record(db: &Path, chosen: ChosenBackend, reason: &str) {
 }
 
 pub fn last_choice(db: &Path) -> Option<(ChosenBackend, String)> {
-    let text = std::fs::read_to_string(record_path(db)).ok()?;
+    let text = std::fs::read_to_string(IndexPaths::of(db).indexing_backend()).ok()?;
     let recorded: Recorded = serde_json::from_str(&text).ok()?;
     Some((recorded.chosen, recorded.reason))
 }

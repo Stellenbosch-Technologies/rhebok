@@ -1,3 +1,4 @@
+use crate::shared::infrastructure::pack;
 mod extractor;
 mod patterns;
 
@@ -19,19 +20,19 @@ pub trait NameIndex {
     fn has_key_starting_with(&self, prefix: &str) -> bool;
 }
 
-impl NameIndex for crate::pack::entities::Reader {
+impl NameIndex for pack::entities::Reader {
     fn lookup(&self, key: &str) -> Option<u32> {
-        crate::pack::entities::Reader::lookup(self, key)
+        pack::entities::Reader::lookup(self, key)
     }
 
     fn has_key_starting_with(&self, prefix: &str) -> bool {
-        crate::pack::entities::Reader::has_key_starting_with(self, prefix)
+        pack::entities::Reader::has_key_starting_with(self, prefix)
     }
 }
 
 pub const MAX_QUERY_ENTITIES: usize = 4;
 
-pub fn match_entities(pack: &crate::pack::Pack, query: &str) -> Vec<u32> {
+pub fn match_entities(pack: &pack::Pack, query: &str) -> Vec<u32> {
     match pack.entities() {
         Some(names) => rarest_of(match_names(query, names), |entity| {
             pack.entity_row_count(entity).ok()

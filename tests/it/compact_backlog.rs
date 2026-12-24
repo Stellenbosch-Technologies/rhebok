@@ -1,4 +1,4 @@
-use rhebok::store::Store;
+use rhebok::shared::infrastructure::store::{IndexReader, IndexWriter};
 use std::path::{Path, PathBuf};
 
 struct Sandbox {
@@ -84,14 +84,14 @@ impl Sandbox {
     }
 
     fn pending(&self) -> i64 {
-        Store::open_existing(&self.db(), 512)
+        IndexReader::open(&self.db(), 512)
             .unwrap()
             .count_chunks_without_vectors()
             .unwrap()
     }
 
     fn embed_one_chunk(&self) {
-        let store = Store::open(&self.db(), 512).unwrap();
+        let store = IndexWriter::open(&self.db(), 512).unwrap();
         let (id, _) = store
             .chunks_without_vectors(1)
             .unwrap()
@@ -214,7 +214,7 @@ fn backfill_lets_an_index_run_while_it_embeds_and_never_stores_a_vector_for_chan
     assert_eq!(seen.len(), 1, "{seen:?}");
     assert!(seen[0].starts_with("reindex: true"), "{seen:?}");
     assert_eq!(sandbox.pending(), 0);
-    let rows = Store::open_existing(&sandbox.db(), 512)
+    let rows = IndexReader::open(&sandbox.db(), 512)
         .unwrap()
         .all_rows_for_pack()
         .unwrap();

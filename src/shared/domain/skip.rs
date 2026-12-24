@@ -128,7 +128,7 @@ pub fn decode(json: &str) -> Vec<Skip> {
 }
 
 pub fn split_ignored(skips: Vec<Skip>, ignore: &[String]) -> (Vec<Skip>, usize) {
-    let list = crate::ignore_list::IgnoreList::new(ignore);
+    let list = crate::shared::domain::ignore_list::IgnoreList::new(ignore);
     if list.is_empty() {
         return (skips, 0);
     }

@@ -102,7 +102,11 @@ impl Manifest {
     /// Refuse rather than degrade. Every branch here is a condition under which
     /// reading the pack would produce confident, wrong results.
     pub fn validate(&self, model_id: &str, dims: usize) -> Result<()> {
-        self.validate_given(model_id, dims, crate::own_binary::was_replaced())
+        self.validate_given(
+            model_id,
+            dims,
+            crate::shared::infrastructure::own_binary::was_replaced(),
+        )
     }
 
     pub fn validate_given(
