@@ -1571,6 +1571,23 @@ fn a_query_marker_is_seen_within_its_window_and_not_after() {
 }
 
 #[test]
+fn dropping_a_lock_leaves_another_holders_lock_file_in_place() {
+    use rhebok::index::IndexLock;
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("db");
+    let lock_path = db.with_extension("lock");
+    let held = IndexLock::acquire(&db).expect("lock must be free");
+    std::fs::rename(&lock_path, dir.path().join("moved-aside")).unwrap();
+    std::fs::write(&lock_path, std::process::id().to_string()).unwrap();
+    drop(held);
+    assert!(
+        lock_path.exists(),
+        "dropping an IndexLock removed a lock file it did not create"
+    );
+}
+
+#[test]
 fn threads_racing_for_the_index_lock_never_both_hold_it() {
     use rhebok::index::IndexLock;
     use std::sync::{Arc, Barrier};

@@ -2421,7 +2421,9 @@ pub fn discover(cfg: &Config) -> Result<Vec<Document>> {
 /// A lock whose owning pid is gone is stale and gets reclaimed. A crashed run
 /// must not wedge indexing forever and leave the user's notes silently
 /// unsearchable with no explanation.
-pub struct IndexLock(std::path::PathBuf);
+pub struct IndexLock(std::path::PathBuf, Option<FileId>);
+
+type FileId = (u64, u64);
 
 impl IndexLock {
     pub fn acquire(db: &std::path::Path) -> Option<IndexLock> {
@@ -2430,20 +2432,59 @@ impl IndexLock {
             let _ = std::fs::create_dir_all(parent);
         }
         let staged = StagedPidfile::write(&path)?;
-        for _ in 0..2 {
+        let id = file_id(&staged.0);
+        for _ in 0..3 {
             match std::fs::hard_link(&staged.0, &path) {
-                Ok(()) => return Some(IndexLock(path)),
+                Ok(()) => return Some(IndexLock(path, id)),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                     if IndexLock::is_held(db) {
                         return None;
                     }
-                    let _ = std::fs::remove_file(&path);
+                    reclaim_stale(&path);
                 }
                 Err(_) => return None,
             }
         }
         None
     }
+}
+
+/// Moves the stale lock at `path` aside with a rename, which only one process
+/// can win, then re-checks the pid of the file it actually moved. A dead pid is
+/// removed; a live one means another process linked a fresh lock in between,
+/// so it is linked back under `path`.
+fn reclaim_stale(path: &std::path::Path) {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let moved = path.with_extension(format!("lock.reclaim.{}.{n}", std::process::id()));
+    if std::fs::rename(path, &moved).is_err() {
+        return;
+    }
+    if pidfile_holder(&moved).is_none() {
+        let _ = std::fs::remove_file(&moved);
+        return;
+    }
+    if std::fs::hard_link(&moved, path).is_ok() {
+        let _ = std::fs::remove_file(&moved);
+    }
+}
+
+#[cfg(unix)]
+fn file_id(path: &std::path::Path) -> Option<FileId> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).ok().map(|m| (m.dev(), m.ino()))
+}
+
+#[cfg(not(unix))]
+fn file_id(_path: &std::path::Path) -> Option<FileId> {
+    None
+}
+
+fn pidfile_holder(file: &std::path::Path) -> Option<u32> {
+    std::fs::read_to_string(file)
+        .ok()
+        .and_then(|s| s.trim().parse::<u32>().ok())
+        .filter(|pid| pid_alive(*pid))
 }
 
 struct StagedPidfile(std::path::PathBuf);
@@ -2472,10 +2513,7 @@ impl IndexLock {
     }
 
     pub fn holder(db: &std::path::Path) -> Option<u32> {
-        std::fs::read_to_string(db.with_extension("lock"))
-            .ok()
-            .and_then(|s| s.trim().parse::<u32>().ok())
-            .filter(|pid| pid_alive(*pid))
+        pidfile_holder(&db.with_extension("lock"))
     }
 }
 
@@ -2517,7 +2555,9 @@ pub fn pid_is_alive(pid: u32) -> bool {
 
 impl Drop for IndexLock {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        if file_id(&self.0) == self.1 {
+            let _ = std::fs::remove_file(&self.0);
+        }
     }
 }
 
