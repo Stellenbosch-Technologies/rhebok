@@ -88,7 +88,10 @@ impl WritePaths {
     fn named(&self) -> Vec<(&'static str, PathBuf)> {
         let mut out = vec![
             ("RHEBOK_CONFIG", self.config.clone()),
-            ("the env file", rhebok::env_file::env_path(&self.config)),
+            (
+                "the env file",
+                rhebok::shared::infrastructure::env_file::env_path(&self.config),
+            ),
             ("RHEBOK_DB", self.db.clone()),
             ("the memory store", rhebok::memory::root(&self.db)),
             ("the app state", app_state::path_beside(&self.db)),
@@ -242,9 +245,9 @@ impl Backend for Staged {
     fn stats(&self) -> Answer<rhebok::dashboard::core::stats::Stats> {
         self.core.stats()
     }
-    fn progress(&self) -> Answer<rhebok::dashboard::core::stats::Progress> {
+    fn progress(&self) -> Answer<rhebok::dashboard::core::index::Progress> {
         if self.held_index {
-            Ok(rhebok::dashboard::core::stats::Progress::Idle { idle: true })
+            Ok(rhebok::dashboard::core::index::Progress::Idle { idle: true })
         } else {
             self.core.progress()
         }
@@ -273,7 +276,7 @@ impl Backend for Staged {
     fn memories(&self) -> rhebok::dashboard::core::memories::Memories {
         self.core.memories()
     }
-    fn memory_reach(&self, id: String) -> Answer<rhebok::dashboard::core::memories::MemoryReach> {
+    fn memory_reach(&self, id: String) -> Answer<rhebok::dashboard::core::search::MemoryReach> {
         self.core.memory_reach(id)
     }
     fn memory_save(

@@ -2,7 +2,8 @@ use super::{
     Agent, AgentEnv, AgentError, AgentId, AgentMetadata, Capabilities, Change, ConnectOptions,
     Detected, Status,
 };
-use crate::setup::install::{self, PLUGIN_ID};
+use crate::setup::install;
+use crate::setup::plugin::PLUGIN_ID;
 use anyhow::{Context, Result};
 
 pub struct ClaudeCode;

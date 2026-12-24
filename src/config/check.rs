@@ -1,61 +1,24 @@
 use super::schema::{config_schema, Node};
 use super::{Config, EmbedBackend, SurfaceConfig, WeightOverrides, Weights};
-use serde::Serialize;
+use crate::embed::LOCAL_GEMMA_ONLY;
+use crate::embed::LOCAL_PREFIX_SCHEME;
+use crate::embed::LOCAL_REMOTE_CONFLICT;
+use crate::embed::NO_LOCAL_EMBED_BUILD;
+use crate::shared::domain::field_error::FieldError;
+use crate::shared::domain::project_rules::validate_rules;
+use crate::shared::domain::project_rules::PROJECT_KEYS;
+use crate::shared::domain::project_rules::SLICE_KEYS;
 use std::collections::BTreeMap;
 use toml_edit::{Document, Item, TableLike};
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct FieldError {
-    pub path: String,
-    pub message: String,
-    pub line: Option<usize>,
-}
-
-impl FieldError {
-    pub fn new(path: impl Into<String>, message: impl Into<String>) -> FieldError {
-        FieldError {
-            path: path.into(),
-            message: message.into(),
-            line: None,
-        }
-    }
-
-    fn at_line(mut self, line: Option<usize>) -> FieldError {
-        self.line = line;
-        self
-    }
-
-    pub fn same_problem(&self, other: &FieldError) -> bool {
-        self.path == other.path && self.message == other.message
-    }
-}
-
-impl std::fmt::Display for FieldError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if let Some(line) = self.line {
-            write!(f, "line {line}: ")?;
-        }
-        if self.path.is_empty() {
-            f.write_str(&self.message)
-        } else {
-            write!(f, "{}: {}", self.path, self.message)
-        }
-    }
-}
 
 const MAX_TYPE_ERRORS: usize = 64;
 
 const LOCAL_DIMENSIONS: usize = 768;
 
-pub const LOCAL_GEMMA_ONLY: &str = "\"local\" runs EmbeddingGemma-2 only; set model = \"embeddinggemma-2:270m-bf16-text\" and re-index";
-pub const LOCAL_REMOTE_CONFLICT: &str =
-    "\"local\" and RHEBOK_EMBED_URL both choose the embedder; remove one";
 pub const LOCAL_DIMENSIONS_MESSAGE: &str = "EmbeddingGemma-2 has 768 dimensions";
 pub const LOCAL_KEEP_ALIVE: &str = "with backend = \"local\" the embed process must exit when idle; use a duration such as \"30m\"";
 pub const LOCAL_KEEP_ALIVE_ZERO: &str = "with backend = \"local\" a keep_alive of 0 would make the embed process exit after every prompt; use a duration such as \"30m\"";
 pub const LOCAL_KEEP_ALIVE_SHORT: &str = "with backend = \"local\" keep_alive must be at least 60s, the shortest idle time the embed process accepts; use a duration such as \"30m\"";
-pub const NO_LOCAL_EMBED_BUILD: &str = "this build of rhebok has no local embedding";
-pub const LOCAL_PREFIX_SCHEME: &str = "\"local\" embeds with EmbeddingGemma-2's own prefixes; remove prefix_scheme or set it to \"gemma\"";
 
 pub fn entity_switch_conflicts(cfg: &Config) -> Vec<FieldError> {
     let entities = &cfg.entities;
@@ -129,7 +92,6 @@ fn unknown_project_keys(
 }
 
 fn project_errors(doc: &Document<String>, cfg: &Config) -> Vec<FieldError> {
-    use crate::project::{validate_rules, PROJECT_KEYS, SLICE_KEYS};
     let mut errors = Vec::new();
     if let Some(projects) = doc.as_table().get("projects").and_then(Item::as_table_like) {
         for (name, item) in projects.iter() {
@@ -196,7 +158,10 @@ fn project_errors(doc: &Document<String>, cfg: &Config) -> Vec<FieldError> {
     }
     for (name, mount) in &cfg.mounts {
         let dir = Config::expand_tilde_path(&mount.path);
-        if !dir.join(crate::project::SLICE_FILE).is_file() {
+        if !dir
+            .join(crate::shared::domain::project_rules::SLICE_FILE)
+            .is_file()
+        {
             errors.push(FieldError::new(
                 format!("mounts.{name}.path"),
                 format!("{} is not an exported rhebok slice", dir.display()),
@@ -843,7 +808,7 @@ mod tests {
     #[test]
     fn local_backend_refuses_a_remote_and_too_many_dimensions() {
         let mut cfg = local_config();
-        cfg.embed.remote = Some(crate::env_file::RemoteEmbed {
+        cfg.embed.remote = Some(crate::shared::infrastructure::env_file::RemoteEmbed {
             url: "http://example.test".into(),
             model: "m".into(),
             token: None,

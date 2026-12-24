@@ -4,7 +4,10 @@ use std::time::{Duration, Instant};
 
 pub const SETTLE: Duration = Duration::from_millis(750);
 
-pub fn installed_app(paths: &rhebok::setup::Paths, running: Option<PathBuf>) -> PathBuf {
+pub fn installed_app(
+    paths: &rhebok::shared::infrastructure::install_paths::Paths,
+    running: Option<PathBuf>,
+) -> PathBuf {
     let installed = paths.root.join("bin/rhebok-app");
     let beside_cli = paths.bin.with_file_name("rhebok-app");
     [installed.clone(), beside_cli]
@@ -65,7 +68,11 @@ mod tests {
     #[test]
     fn the_installed_app_wins_then_the_one_beside_the_cli_then_the_running_one() {
         let dir = tempfile::tempdir().unwrap();
-        let mut paths = rhebok::setup::Paths::at(dir.path(), Vec::new(), dir.path().join("cache"));
+        let mut paths = rhebok::shared::infrastructure::install_paths::Paths::at(
+            dir.path(),
+            Vec::new(),
+            dir.path().join("cache"),
+        );
         paths.bin = dir.path().join("brew/bin/rhebok");
         let running = dir.path().join("dev/rhebok-app");
         assert_eq!(installed_app(&paths, Some(running.clone())), running);

@@ -1,6 +1,8 @@
 use anyhow::{Context, Result};
 use std::path::Path;
 
+pub const PLUGIN_ID: &str = "rhebok@rhebok";
+
 #[derive(rust_embed::RustEmbed)]
 #[folder = "plugin/"]
 struct Templates;

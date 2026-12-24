@@ -11,8 +11,9 @@ use gpui_kit::{
 };
 use rhebok::dashboard::core::embed::EmbedTest;
 use rhebok::dashboard::core::index::{IndexRun, IndexRunView, IndexStarted};
+use rhebok::dashboard::core::index::{Progress, RunningProgress};
 use rhebok::dashboard::core::install::{EmbedView, InstallCheckView, InstallConfig, InstallView};
-use rhebok::dashboard::core::stats::{Progress, RunningProgress, Stats, Tiers};
+use rhebok::dashboard::core::stats::{Stats, Tiers};
 use rhebok::dashboard::core::version::Version;
 use rhebok::dashboard::core::DashboardError;
 use rhebok::setup::install::Fix;

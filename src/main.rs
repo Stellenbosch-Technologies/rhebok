@@ -4,6 +4,14 @@ use rhebok::budget::{
     escape_reserved_tags, one_line, quote_lines, superseded_label, CONTEXT_PREAMBLE,
 };
 use rhebok::config::{Config, Profile, Surface};
+use rhebok::contexts::memory::{
+    runs_automatically, shared_bulk_embedder, ymd, DistillPending, DistillPendingHandler,
+    DistillReport, DistillSession, DistillSessionHandler, ExportMemoriesHandler, ExportRow, Filter,
+    ForgetMemory, ForgetMemoryHandler, ImportMemories, ImportMemoriesHandler, ListMemoriesHandler,
+    MemoryKind, MemoryReader, MemoryRepository, Origin, Outcome, PromoteMemory,
+    PromoteMemoryHandler, RebuildMemoriesHandler, RepublishMemoryPackHandler, SaveMemory,
+    SaveMemoryHandler,
+};
 use rhebok::index::{discover, reindex_swap_with, Indexer, RebuildMode};
 use rhebok::retrieve::Retriever;
 use rhebok::setup::agents::AgentId;
@@ -512,7 +520,7 @@ struct ChosenEndpoint {
 
 fn connect_endpoint(url: &str, interactive: bool) -> Result<ChosenEndpoint> {
     use rhebok::embed::probe;
-    use rhebok::env_file::{MODEL_VAR, TOKEN_VAR};
+    use rhebok::shared::infrastructure::env_file::{MODEL_VAR, TOKEN_VAR};
     let from_env = |key: &str| std::env::var(key).ok().filter(|v| !v.trim().is_empty());
     let token = if interactive {
         read_secret_on_stdin(&format!(
@@ -807,7 +815,7 @@ pub fn build_retriever(cfg: &Config, profile: &Profile) -> Result<Retriever> {
         Retriever::new(store, embedder, cfg.embed.ollama_url.clone()).with_pack(pack)
     };
 
-    let memory = rhebok::memory::open_pack(cfg, &model_id);
+    let memory = rhebok::contexts::memory::open_pack(cfg, &model_id);
     Ok(retriever
         .with_memory(memory, cfg.memory.clone())
         .with_weights(cfg.weights.clone())
@@ -918,7 +926,7 @@ fn main() -> Result<()> {
             // is answering "why didn't the hook inject X". Silently returning
             // vector-only results here would hide the answer from the one
             // place a user would look for it.
-            let hits = match rhebok::embed::ready_for_cli(&cfg)
+            let hits = match rhebok::contexts::retrieval::ready_for_cli(&cfg)
                 .and_then(|()| build_retriever(&cfg, &profile))
                 .and_then(|r| r.search_with_report(&q, &profile))
             {
@@ -1031,7 +1039,7 @@ fn main() -> Result<()> {
                     &prompt,
                     cwd.as_deref(),
                     session.as_deref(),
-                    |profile| rhebok::retrieve_for_prompt_hook(&cfg, profile),
+                    |profile| rhebok::contexts::retrieval::retrieve_for_prompt_hook(&cfg, profile),
                 )
             } else {
                 rhebok::context::build(&cfg, &prompt, cwd.as_deref())
@@ -1232,7 +1240,7 @@ fn main() -> Result<()> {
                 rhebok::project::open_mount(&cfg, &dir)?;
                 let name = name.unwrap_or(slice.name);
                 let path = Config::config_path();
-                let patch = rhebok::config::edit::Patch {
+                let patch = rhebok::shared::domain::config_patch::Patch {
                     set: vec![(
                         format!("mounts.{name}.path"),
                         toml_edit::value(dir.display().to_string()),
@@ -1248,7 +1256,7 @@ fn main() -> Result<()> {
             }
             ProjectCmd::Unmount { name } => {
                 let path = Config::config_path();
-                let patch = rhebok::config::edit::Patch {
+                let patch = rhebok::shared::domain::config_patch::Patch {
                     set: Vec::new(),
                     unset: vec![format!("mounts.{name}")],
                 };
@@ -1289,30 +1297,23 @@ fn main() -> Result<()> {
                 title,
                 text,
             } => {
-                let kind = rhebok::memory::MemoryKind::parse(&kind)
+                let kind = MemoryKind::parse(&kind)
                     .ok_or_else(|| anyhow::anyhow!("--kind must be lesson, fact or episode"))?;
                 let project = match (global, project) {
                     (true, _) => None,
                     (false, Some(p)) => Some(p),
                     (false, None) => Some(std::env::current_dir()?),
                 };
-                let outcome = rhebok::memory::remember(
-                    &cfg,
-                    rhebok::memory::Remember {
-                        kind,
-                        text: text.join(" "),
-                        title,
-                        project,
-                        confidence: 100,
-                        origin: rhebok::memory::Origin::User,
-                        session: None,
-                        source_hash: None,
-                        source_stamp: None,
-                        created: None,
-                    },
-                )?;
+                let save = SaveMemory::builder(kind, text.join(" "), Origin::User)
+                    .title(title)
+                    .project(project)
+                    .build();
+                let embedder = rhebok::embed::for_config(&cfg.embed)?;
+                let repository = MemoryRepository::at_default_root();
+                let outcome =
+                    SaveMemoryHandler::new(&repository, embedder.as_ref(), &cfg).handle(save)?;
                 println!("{}", outcome.describe(kind));
-                if matches!(outcome, rhebok::memory::Outcome::Rejected(_)) {
+                if matches!(outcome, Outcome::Rejected(_)) {
                     std::process::exit(1);
                 }
             }
@@ -1322,12 +1323,17 @@ fn main() -> Result<()> {
                 json,
             } => {
                 let kind = match kind {
-                    Some(k) => Some(rhebok::memory::MemoryKind::parse(&k).ok_or_else(|| {
+                    Some(k) => Some(MemoryKind::parse(&k).ok_or_else(|| {
                         anyhow::anyhow!("--kind must be lesson, fact or episode")
                     })?),
                     None => None,
                 };
-                let all = rhebok::memory::list(&cfg, &rhebok::memory::Filter { kind, project })?;
+                let all = if cfg.memory.enabled {
+                    let reader = MemoryReader::at_default_root();
+                    ListMemoriesHandler::new(&reader).handle(&Filter { kind, project })?
+                } else {
+                    Vec::new()
+                };
                 if json {
                     println!("{}", serde_json::to_string_pretty(&all)?);
                 } else if all.is_empty() {
@@ -1339,7 +1345,7 @@ fn main() -> Result<()> {
                             "{}  {:<7} {}  {}  {}",
                             m.id,
                             m.facts.kind.as_str(),
-                            rhebok::memory::ymd(m.facts.created),
+                            ymd(m.facts.created),
                             scope,
                             m.text.lines().next().unwrap_or("")
                         );
@@ -1347,7 +1353,9 @@ fn main() -> Result<()> {
                 }
             }
             MemoryCmd::Forget { id } => {
-                let gone = rhebok::memory::forget(&cfg, &id)?;
+                let repository = MemoryRepository::at_default_root();
+                let gone =
+                    ForgetMemoryHandler::new(&repository, &cfg).handle(ForgetMemory { id })?;
                 println!(
                     "forgot {} {}: {}",
                     gone.facts.kind.as_str(),
@@ -1356,19 +1364,31 @@ fn main() -> Result<()> {
                 );
             }
             MemoryCmd::Promote { id } => {
-                let out = rhebok::memory::promote(&cfg, &id)?;
+                let embedder = rhebok::embed::for_config(&cfg.embed)?;
+                let repository = MemoryRepository::at_default_root();
+                let out = PromoteMemoryHandler::new(&repository, embedder.as_ref(), &cfg)
+                    .handle(PromoteMemory { id: id.clone() })?;
                 match out {
-                    rhebok::memory::Outcome::Rejected(reason) => println!("{reason}"),
+                    Outcome::Rejected(reason) => println!("{reason}"),
                     _ => println!("promoted {id}: it now applies in every project"),
                 }
             }
             MemoryCmd::Distill { all, session } => {
                 if let Some(path) = session {
-                    let out = rhebok::memory::distill::distill_session(&cfg, &path)?;
-                    println!("{}", out.describe(rhebok::memory::MemoryKind::Episode));
+                    let agent = rhebok::shared::domain::session_agent::SessionAgent::sniff(&path);
+                    let repository = MemoryRepository::at_default_root();
+                    let out = DistillSessionHandler::new(&repository, &cfg)
+                        .handle(DistillSession { agent, path })?;
+                    println!("{}", out.describe(MemoryKind::Episode));
                 } else {
                     let limit = if all { usize::MAX } else { 1 };
-                    let r = rhebok::memory::distill::distill_pending(&cfg, limit, false)?;
+                    let r = distill_pending(
+                        &cfg,
+                        DistillPending {
+                            limit,
+                            require_idle: false,
+                        },
+                    )?;
                     println!(
                         "distilled {} of {} pending session(s){}",
                         r.distilled,
@@ -1381,7 +1401,8 @@ fn main() -> Result<()> {
                 }
             }
             MemoryCmd::Export { out } => {
-                let rows = rhebok::memory::export(&cfg)?;
+                let reader = MemoryReader::at_default_root();
+                let rows = ExportMemoriesHandler::new(&reader, cfg.embed.dimensions).handle()?;
                 let mut text = String::new();
                 for r in &rows {
                     text.push_str(&serde_json::to_string(r)?);
@@ -1397,16 +1418,21 @@ fn main() -> Result<()> {
             }
             MemoryCmd::Import { file } => {
                 let text = std::fs::read_to_string(&file)?;
-                let rows: Vec<rhebok::memory::ExportRow> = text
+                let rows: Vec<ExportRow> = text
                     .lines()
                     .filter(|l| !l.trim().is_empty())
                     .map(serde_json::from_str)
                     .collect::<Result<_, _>>()?;
-                let (saved, skipped) = rhebok::memory::import(&cfg, &rows)?;
+                let embedders = shared_bulk_embedder(&cfg)?;
+                let repository = MemoryRepository::at_default_root();
+                let (saved, skipped) = ImportMemoriesHandler::new(&repository, &embedders, &cfg)
+                    .handle(ImportMemories { rows })?;
                 println!("imported {saved} memories, skipped {skipped} duplicates");
             }
             MemoryCmd::Rebuild => {
-                let n = rhebok::memory::rebuild(&cfg)?;
+                let embedders = shared_bulk_embedder(&cfg)?;
+                let repository = MemoryRepository::at_default_root();
+                let n = RebuildMemoriesHandler::new(&repository, &embedders, &cfg).handle()?;
                 println!("rebuilt {n} memories with {}", cfg.embed.model);
             }
         },
@@ -1495,7 +1521,7 @@ fn main() -> Result<()> {
         ),
         Cmd::App { args } => {
             use std::os::unix::process::CommandExt;
-            let paths = rhebok::setup::Paths::from_env();
+            let paths = rhebok::shared::infrastructure::install_paths::Paths::from_env();
             let beside_cli = std::env::current_exe()
                 .ok()
                 .map(|exe| exe.with_file_name("rhebok-app"));
@@ -1529,7 +1555,7 @@ fn main() -> Result<()> {
             std::process::exit(rhebok::setup::lmstudio_plugin::run(command)?);
         }
         Cmd::Restart => {
-            let paths = rhebok::setup::Paths::from_env();
+            let paths = rhebok::shared::infrastructure::install_paths::Paths::from_env();
             rhebok::restart::restart(&paths, &mut std::io::stdout())?;
         }
         Cmd::Install {
@@ -1552,7 +1578,7 @@ fn main() -> Result<()> {
                     || rhebok::setup::local::runtime_ready(cfg.pdf.ort_dylib_path.as_deref()),
                 )?;
             }
-            let mut paths = rhebok::setup::Paths::from_env();
+            let mut paths = rhebok::shared::infrastructure::install_paths::Paths::from_env();
             if no_modify_path {
                 paths.shell = None;
             }
@@ -1744,7 +1770,7 @@ fn main() -> Result<()> {
             rhebok::setup::agents::refuse_uninstall_while_blocked(
                 &rhebok::setup::agents::AgentEnv::from_env(),
             )?;
-            let paths = rhebok::setup::Paths::from_env();
+            let paths = rhebok::shared::infrastructure::install_paths::Paths::from_env();
             let opts = rhebok::setup::install::UninstallOpts {
                 purge,
                 yes,
@@ -1775,7 +1801,7 @@ fn main() -> Result<()> {
             quiet,
         } => {
             let opts = rhebok::update::UpdateOpts {
-                paths: rhebok::setup::Paths::from_env(),
+                paths: rhebok::shared::infrastructure::install_paths::Paths::from_env(),
                 installed: env!("CARGO_PKG_VERSION").to_string(),
                 api: rhebok::update::release::api_base(),
                 token: rhebok::update::release::token(),
@@ -1934,6 +1960,20 @@ fn print_backfill(stats: &rhebok::index::BackfillStats) {
     );
 }
 
+fn distill_pending(cfg: &Config, pending: DistillPending) -> Result<DistillReport> {
+    let repository = MemoryRepository::at_default_root();
+    let transcripts = rhebok::loaders::transcript::SessionRoots::from_env();
+    DistillPendingHandler::new(&repository, cfg, &transcripts, &Config::db_path()).handle(pending)
+}
+
+fn republish_an_outdated_memory_pack(cfg: &Config) -> Result<bool> {
+    if !cfg.memory.enabled {
+        return Ok(false);
+    }
+    let repository = MemoryRepository::at_default_root();
+    RepublishMemoryPackHandler::new(&repository, cfg.embed.dimensions).handle()
+}
+
 fn run_index(
     cfg: &Config,
     reindex: bool,
@@ -1942,7 +1982,7 @@ fn run_index(
     backfill: bool,
 ) -> Result<()> {
     rhebok::index::lower_priority();
-    match rhebok::memory::republish_an_outdated_pack(cfg) {
+    match republish_an_outdated_memory_pack(cfg) {
         Ok(true) => eprintln!("rhebok: rebuilt the memory pack, which an older version wrote"),
         Ok(false) => {}
         Err(e) => eprintln!("rhebok: the memory pack is outdated and was not rebuilt — {e:#}"),
@@ -2014,8 +2054,12 @@ fn run_index(
             after as f64 / 1_048_576.0
         );
     }
-    if rhebok::memory::distill::runs_automatically(cfg) && !no_embed {
-        match rhebok::memory::distill::distill_pending(cfg, 1, true) {
+    if runs_automatically(cfg) && !no_embed {
+        let one_when_idle = DistillPending {
+            limit: 1,
+            require_idle: true,
+        };
+        match distill_pending(cfg, one_when_idle) {
             Ok(r) if r.skipped_idle => eprintln!(
                 "rhebok: distillation skipped — a prompt was seen in the last {}s",
                 cfg.memory.distill_idle_secs
@@ -2081,14 +2125,14 @@ fn run_config(what: ConfigCmd) -> Result<bool> {
             }
         }
         ConfigCmd::Set { key, value } => {
-            let patch = edit::Patch {
+            let patch = rhebok::shared::domain::config_patch::Patch {
                 set: vec![(key.clone(), edit::value_from_cli(&value))],
                 unset: Vec::new(),
             };
             return report_config_update(&path, &key, edit::update(&path, None, &patch)?);
         }
         ConfigCmd::Unset { key } => {
-            let patch = edit::Patch {
+            let patch = rhebok::shared::domain::config_patch::Patch {
                 set: Vec::new(),
                 unset: vec![key.clone()],
             };
@@ -2294,7 +2338,7 @@ fn backup_status(cfg: &Config) -> Result<()> {
 #[cfg(feature = "backup")]
 fn backup_schedule(at: &str, uninstall: bool) -> Result<()> {
     let exe = rhebok::backup::schedule_executable(
-        &rhebok::setup::Paths::from_env().bin,
+        &rhebok::shared::infrastructure::install_paths::Paths::from_env().bin,
         std::env::current_exe()?,
     );
     let explicit = std::env::var_os("RHEBOK_CONFIG").map(std::path::PathBuf::from);

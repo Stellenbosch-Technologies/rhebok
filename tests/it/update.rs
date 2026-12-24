@@ -1,4 +1,4 @@
-use rhebok::setup::Paths;
+use rhebok::shared::infrastructure::install_paths::Paths;
 use rhebok::update::download::{extract_single, verify_sha256};
 use rhebok::update::release::parse_release;
 use rhebok::update::{

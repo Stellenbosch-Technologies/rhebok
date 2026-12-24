@@ -1,6 +1,8 @@
 use crate::common;
 use assert_cmd::Command;
-use rhebok::project::{memory_applies, MemoryScope, Origin, Project, ProjectConfig};
+use rhebok::project::{memory_applies, Origin, Project};
+use rhebok::shared::domain::project_rules::MemoryScope;
+use rhebok::shared::domain::project_rules::ProjectConfig;
 use std::path::{Path, PathBuf};
 
 fn project(name: &str, root: &str, memories: MemoryScope) -> Project {

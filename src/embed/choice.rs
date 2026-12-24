@@ -1,4 +1,4 @@
-use crate::config::edit::Patch;
+use crate::shared::domain::config_patch::Patch;
 use serde::Serialize;
 use toml_edit::value;
 

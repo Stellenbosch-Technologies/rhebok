@@ -60,7 +60,7 @@ pub fn copy_index_under_lock(db: &Path, staging: &Path) -> Result<()> {
             "`rhebok index` is running; a database copied mid-index is torn. Try again once it finishes."
         )
     })?;
-    crate::index::copy_dir(db, staging)
+    crate::shared::infrastructure::files::copy_dir(db, staging)
 }
 
 pub fn archive_index(db: &Path, workdir: &Path) -> Result<Option<Archive>> {
@@ -76,15 +76,15 @@ pub fn archive_index(db: &Path, workdir: &Path) -> Result<Option<Archive>> {
 }
 
 pub fn copy_memory_under_lock(root: &Path, staging: &Path) -> Result<()> {
-    let _lock = crate::memory::acquire_lock(root)
+    let _lock = crate::contexts::memory::acquire_lock(root)
         .context("could not take the memory store's lock to back it up")?;
-    crate::index::copy_dir(
-        &crate::memory::store_dir(root),
+    crate::shared::infrastructure::files::copy_dir(
+        &crate::contexts::memory::store_dir(root),
         &staging.join(MEMORY_STORE_DIR),
     )?;
-    let pack = crate::memory::pack_dir(root);
+    let pack = crate::contexts::memory::pack_dir(root);
     if pack.exists() {
-        crate::index::copy_dir(&pack, &staging.join(MEMORY_PACK_DIR))?;
+        crate::shared::infrastructure::files::copy_dir(&pack, &staging.join(MEMORY_PACK_DIR))?;
     }
     Ok(())
 }
@@ -93,7 +93,7 @@ pub const MEMORY_STORE_DIR: &str = "db";
 pub const MEMORY_PACK_DIR: &str = "pack";
 
 pub fn archive_memory(root: &Path, workdir: &Path) -> Result<Option<Archive>> {
-    if !crate::memory::store_dir(root).exists() {
+    if !crate::contexts::memory::store_dir(root).exists() {
         return Ok(None);
     }
     let staging = workdir.join("memory-snapshot");

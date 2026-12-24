@@ -3,7 +3,7 @@ use rhebok::config::Profile;
 
 /// A token budget no fixture in this file can exhaust, for the tests that are
 /// about the GATE rather than about the injection budget. `search_explained`
-/// reports `injected` as what `hook::build_context` would really fit in the
+/// reports `injected` as what `context::build_context` would really fit in the
 /// prompt, so a small budget would truncate the set these tests reason about;
 /// `injected_stops_at_the_token_budget_like_the_hook_does` covers the other
 /// side deliberately.
@@ -183,8 +183,7 @@ fn tier_1_without_a_pack_refuses_rather_than_falling_back_to_the_store() {
         .search_with_report("pooling", &gating_profile(1))
         .expect_err("a packless index must refuse, not fall back to a store vector search");
     assert!(
-        err.downcast_ref::<rhebok::retrieve::PackRefused>()
-            .is_some(),
+        err.downcast_ref::<rhebok::pack::PackRefused>().is_some(),
         "the refusal must be tagged PackRefused, not a plain error, or the dashboard \
          routes it down the transient 503 path instead of showing the repair; got: {err}"
     );
@@ -237,8 +236,7 @@ fn a_packless_retriever_refuses_before_it_ever_calls_the_embedder() {
         .search_with_report("pooling", &gating_profile(1))
         .expect_err("a packless index must refuse");
     assert!(
-        err.downcast_ref::<rhebok::retrieve::PackRefused>()
-            .is_some(),
+        err.downcast_ref::<rhebok::pack::PackRefused>().is_some(),
         "the packless refusal must win before an embed round trip is ever attempted \
          — an embedder that always fails must still surface PackRefused, not \
          EmbedUnavailable; got: {err}"
@@ -905,7 +903,7 @@ fn injected_stops_at_the_token_budget_like_the_hook_does() {
 
     // The claim in full: the injected set is exactly the chunks whose text
     // the hook's own prompt block contains.
-    let ctx = rhebok::hook::build_context(&gated, max_tokens).unwrap();
+    let ctx = rhebok::context::build_context(&gated, max_tokens).unwrap();
     for h in &ex.fused {
         let injected = ex.injected.contains(&h.chunk_id);
         let in_prompt = ctx.contains(h.excerpt.trim());
@@ -1153,9 +1151,9 @@ fn a_graph_expanded_transcript_chunk_decays_with_its_document() {
     let pack_dir = dir.path().join("pack");
     std::fs::create_dir_all(&pack_dir).unwrap();
     let two_years_ago = rhebok::memory::now_secs() - 730 * 86_400;
-    let usage: rhebok::usage::Map = [(
+    let usage: rhebok::shared::domain::usage::Map = [(
         transcript.id.clone(),
-        rhebok::usage::Usage {
+        rhebok::shared::domain::usage::Usage {
             first_seen: two_years_ago,
             last_used: Some(two_years_ago),
         },

@@ -2,6 +2,7 @@ use super::core::{self, DashboardError};
 use super::ConfigSource;
 use crate::config::Config;
 use crate::setup::agents::AgentEnv;
+use crate::shared::domain::agent_refusal::AgentRefusal;
 use anyhow::Result;
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -14,16 +15,16 @@ fn agent_env(fixed: Option<&AgentEnv>) -> AgentEnv {
     fixed.cloned().unwrap_or_else(AgentEnv::from_env)
 }
 
-fn agent_refusal(kind: core::AgentRefusal, message: &str) -> (&'static str, serde_json::Value) {
+fn agent_refusal(kind: AgentRefusal, message: &str) -> (&'static str, serde_json::Value) {
     let status = match kind {
-        core::AgentRefusal::UnknownAgent => "404 Not Found",
-        core::AgentRefusal::BadOption => "400 Bad Request",
-        core::AgentRefusal::Unavailable | core::AgentRefusal::Unparseable => "409 Conflict",
-        core::AgentRefusal::Failed => "500 Internal Server Error",
+        AgentRefusal::UnknownAgent => "404 Not Found",
+        AgentRefusal::BadOption => "400 Bad Request",
+        AgentRefusal::Unavailable | AgentRefusal::Unparseable => "409 Conflict",
+        AgentRefusal::Failed => "500 Internal Server Error",
     };
     (
         status,
-        serde_json::json!({ "error": message, "unparseable": kind == core::AgentRefusal::Unparseable }),
+        serde_json::json!({ "error": message, "unparseable": kind == AgentRefusal::Unparseable }),
     )
 }
 
@@ -126,12 +127,12 @@ pub(super) fn handle(mut stream: TcpStream, source: &ConfigSource, agents: Optio
         }
         match path {
             "/api/update" => {
-                let paths = crate::setup::Paths::from_env();
+                let paths = crate::shared::infrastructure::install_paths::Paths::from_env();
                 let started = running_cli().and_then(|cli| core::update::start(&paths, &cli));
                 return accepted(&mut stream, started);
             }
             "/api/restart" => {
-                let paths = crate::setup::Paths::from_env();
+                let paths = crate::shared::infrastructure::install_paths::Paths::from_env();
                 return accepted(&mut stream, core::update::restart(&paths));
             }
             "/api/memory/save" => {
@@ -235,7 +236,7 @@ pub(super) fn handle(mut stream: TcpStream, source: &ConfigSource, agents: Optio
     }
     match path {
         "/api/stats" => core_result(&mut stream, core::stats::stats(&source.current())),
-        "/api/progress" => core_result(&mut stream, core::stats::progress()),
+        "/api/progress" => core_result(&mut stream, core::index::progress()),
         "/api/version" => core_result(
             &mut stream,
             core::version::version(query.split('&').any(|p| p == "refresh=1")),
@@ -265,7 +266,7 @@ pub(super) fn handle(mut stream: TcpStream, source: &ConfigSource, agents: Optio
         ),
         "/api/memory/reach" => core_result(
             &mut stream,
-            core::memories::reach(&source.current(), &query_param(query, "id")),
+            core::search::reach(&source.current(), &query_param(query, "id")),
         ),
         "/api/ignore/preview" => core_result(
             &mut stream,
@@ -543,7 +544,6 @@ pub(in crate::dashboard) fn error_response(
 
 #[cfg(test)]
 mod tests {
-    use super::core::AgentRefusal;
     use super::*;
 
     struct InterruptedBeforeEveryChunk {

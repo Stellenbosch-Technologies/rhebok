@@ -8,11 +8,11 @@ use gpui_kit::{
     px, size, AppContext, Bounds, Entity, Point, SharedString, TestAppContext, WindowBounds,
     WindowHandle, WindowOptions,
 };
-use rhebok::config::check::FieldError;
 use rhebok::dashboard::core::config::{ConfigChecked, ConfigView};
 use rhebok::dashboard::core::index::{IndexRun, IndexRunView, IndexStarted};
 use rhebok::dashboard::core::stats::{Stats, Tiers};
 use rhebok::dashboard::core::DashboardError;
+use rhebok::shared::domain::field_error::FieldError;
 use toml::Value;
 
 use super::nav::{field_id, Section};

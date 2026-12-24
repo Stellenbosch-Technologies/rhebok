@@ -1,4 +1,5 @@
-use super::Paths;
+use crate::shared::infrastructure::install_paths::Paths;
+use crate::shared::infrastructure::install_paths::BUNDLE_NAME;
 use anyhow::{anyhow, bail, Context, Result};
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
@@ -6,7 +7,6 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-pub const BUNDLE_NAME: &str = "Rhebok.app";
 pub const BUNDLE_ID: &str = "com.stelltec.rhebok";
 pub const APP_EXECUTABLE: &str = "Contents/MacOS/rhebok-app";
 

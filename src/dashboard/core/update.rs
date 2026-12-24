@@ -1,4 +1,5 @@
 use super::DashboardError;
+use crate::setup::install::{fix_for, Fix, InstallCheck};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -144,21 +145,24 @@ fn resolve(
 }
 
 fn status_with(
-    paths: &crate::setup::Paths,
+    paths: &crate::shared::infrastructure::install_paths::Paths,
     run: Option<UpdateRun>,
 ) -> Option<crate::update::Status> {
     resolve(crate::update::Status::read(&paths.update_status), run)
 }
 
-pub fn start(paths: &crate::setup::Paths, cli: &Path) -> Result<UpdateStarted, DashboardError> {
+pub fn start(
+    paths: &crate::shared::infrastructure::install_paths::Paths,
+    cli: &Path,
+) -> Result<UpdateStarted, DashboardError> {
     let mut runs = update_runs();
     if let Some(why) = refusal(paths, runs.get(&paths.update_status).copied()) {
         return Err(DashboardError::Conflict(why));
     }
-    super::install::require_cli(cli)?;
+    require_cli(cli)?;
     let log = paths.db.with_extension("log");
     let sink = || {
-        crate::hook::open_log_for_append(&log)
+        crate::shared::infrastructure::log_file::open_log_for_append(&log)
             .map(std::process::Stdio::from)
             .unwrap_or_else(|_| std::process::Stdio::null())
     };
@@ -172,12 +176,17 @@ pub fn start(paths: &crate::setup::Paths, cli: &Path) -> Result<UpdateStarted, D
     Ok(UpdateStarted { started: true, pid })
 }
 
-pub fn status_now(paths: &crate::setup::Paths) -> Option<crate::update::Status> {
+pub fn status_now(
+    paths: &crate::shared::infrastructure::install_paths::Paths,
+) -> Option<crate::update::Status> {
     let run_before_the_read = update_runs().get(&paths.update_status).copied();
     status_with(paths, run_before_the_read)
 }
 
-fn running_now(paths: &crate::setup::Paths, run: Option<UpdateRun>) -> Option<String> {
+fn running_now(
+    paths: &crate::shared::infrastructure::install_paths::Paths,
+    run: Option<UpdateRun>,
+) -> Option<String> {
     if let Some(s) =
         status_with(paths, run).filter(|s| !s.done && crate::index::pid_is_alive(s.pid))
     {
@@ -187,7 +196,10 @@ fn running_now(paths: &crate::setup::Paths, run: Option<UpdateRun>) -> Option<St
         .map(|r| format!("pid {} has not exited", r.pid))
 }
 
-fn refusal(paths: &crate::setup::Paths, run: Option<UpdateRun>) -> Option<String> {
+fn refusal(
+    paths: &crate::shared::infrastructure::install_paths::Paths,
+    run: Option<UpdateRun>,
+) -> Option<String> {
     if crate::index::IndexLock::is_held(&paths.db) {
         return Some("an index is running; wait for it to finish".to_string());
     }
@@ -201,7 +213,9 @@ pub struct RestartStarted {
     pub dashboard_pid: u32,
 }
 
-pub fn restart(paths: &crate::setup::Paths) -> Result<RestartStarted, DashboardError> {
+pub fn restart(
+    paths: &crate::shared::infrastructure::install_paths::Paths,
+) -> Result<RestartStarted, DashboardError> {
     let run = update_runs().get(&paths.update_status).copied();
     if let Some(what) = running_now(paths, run) {
         return Err(DashboardError::Conflict(format!(
@@ -210,10 +224,10 @@ pub fn restart(paths: &crate::setup::Paths) -> Result<RestartStarted, DashboardE
     }
     let cli =
         crate::restart::binary(paths).map_err(|e| DashboardError::Internal(format!("{e:#}")))?;
-    super::install::require_cli(&cli)?;
+    require_cli(&cli)?;
     let log = paths.db.with_extension("log");
     let sink = || {
-        crate::hook::open_log_for_append(&log)
+        crate::shared::infrastructure::log_file::open_log_for_append(&log)
             .map(std::process::Stdio::from)
             .unwrap_or_else(|_| std::process::Stdio::null())
     };
@@ -235,6 +249,35 @@ pub fn restart(paths: &crate::setup::Paths) -> Result<RestartStarted, DashboardE
     })
 }
 
+pub fn require_cli(cli: &Path) -> Result<(), DashboardError> {
+    if is_runnable(cli) {
+        return Ok(());
+    }
+    let missing = InstallCheck {
+        name: "binary",
+        ok: false,
+        detail: format!("{} is not an executable file", cli.display()),
+    };
+    let fix = match fix_for(&missing, cli, false) {
+        Some(Fix::Command { command }) => command,
+        Some(Fix::Manual { text }) => text,
+        Some(Fix::Connect { agent }) => agent.to_string(),
+        None => String::new(),
+    };
+    Err(DashboardError::CliMissing { fix })
+}
+
+#[cfg(unix)]
+fn is_runnable(cli: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(cli).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn is_runnable(cli: &Path) -> bool {
+    cli.is_file()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,7 +285,11 @@ mod tests {
     #[test]
     fn status_now_leaves_a_live_update_alone_when_its_pid_was_a_crashed_runs() {
         let dir = tempfile::tempdir().unwrap();
-        let paths = crate::setup::Paths::at(dir.path(), Vec::new(), dir.path().join("claude"));
+        let paths = crate::shared::infrastructure::install_paths::Paths::at(
+            dir.path(),
+            Vec::new(),
+            dir.path().join("claude"),
+        );
         let live = std::process::id();
         std::fs::write(
             &paths.update_status,

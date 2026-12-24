@@ -43,7 +43,7 @@ pub fn is_absolute(candidate: &str) -> bool {
 
 pub fn source_problem(
     candidate: &str,
-    errors: &[rhebok::config::check::FieldError],
+    errors: &[rhebok::shared::domain::field_error::FieldError],
 ) -> Option<String> {
     let tail = tail_of(candidate);
     errors
@@ -172,7 +172,7 @@ pub fn sources_section(
 
 #[cfg(test)]
 mod tests {
-    use rhebok::config::check::FieldError;
+    use rhebok::shared::domain::field_error::FieldError;
 
     use super::{source_problem, tail_of};
 

@@ -1,4 +1,5 @@
 use crate::config::{Config, EmbedConfig};
+use crate::contexts::embedding::spawn_detached;
 use crate::embed::Embedder;
 use crate::local::protocol::{Kind, Request, Response, PROTOCOL_VERSION};
 use anyhow::{anyhow, bail, Context, Result};
@@ -104,7 +105,7 @@ pub fn failed_to_load(e: &anyhow::Error) -> Option<String> {
     };
     in_chain(e.chain()).or_else(|| {
         e.chain()
-            .filter_map(|cause| cause.downcast_ref::<crate::retrieve::EmbedUnavailable>())
+            .filter_map(|cause| cause.downcast_ref::<crate::embed::EmbedUnavailable>())
             .find_map(|wrapped| in_chain(wrapped.0.chain()))
     })
 }
@@ -121,7 +122,7 @@ pub(crate) fn start_server(log: &Path) -> Result<Option<u32>> {
     if !crate::local::files::all_present(&crate::local::files::model_dir()) {
         return Err(ModelFilesMissing.into());
     }
-    match crate::hook::spawn_embed_server(log)? {
+    match crate::embed::local::spawn_embed_server(log)? {
         Some(pid) => Ok(Some(pid)),
         None => match failure_of_the_current_start(log) {
             Some(reason) => Err(EmbedServerFailed { reason }.into()),
@@ -139,7 +140,7 @@ fn failure_of_the_current_start(log: &Path) -> Option<String> {
         .ok()?;
     let fresh = failed_at
         .elapsed()
-        .is_ok_and(|age| age < crate::hook::EMBED_START_WINDOW);
+        .is_ok_and(|age| age < crate::embed::local::EMBED_START_WINDOW);
     if !fresh {
         return None;
     }
@@ -474,6 +475,100 @@ impl Embedder for LocalEmbedder {
 
     fn dimensions(&self) -> usize {
         self.dims
+    }
+}
+
+pub(crate) const EMBED_START_WINDOW: Duration = Duration::from_secs(30);
+
+pub(crate) fn spawn_embed_server(log: &std::path::Path) -> std::io::Result<Option<u32>> {
+    spawn_detached(log, "eload", &["embed-serve"], EMBED_START_WINDOW)
+}
+
+fn idle_text(secs: u64) -> String {
+    match secs {
+        0..=59 => format!("{secs}s"),
+        60..=3599 => format!("{}m", secs / 60),
+        _ => format!("{}h", secs / 3600),
+    }
+}
+
+pub struct LocalSnapshot {
+    pub model_dir: std::path::PathBuf,
+    pub files: Result<(), String>,
+    pub server: Option<crate::local::protocol::Stats>,
+    pub runtime: Option<std::path::PathBuf>,
+    pub load_failure: Option<String>,
+    pub socket_too_long: bool,
+}
+
+impl LocalSnapshot {
+    pub fn read(cfg: &crate::config::Config) -> LocalSnapshot {
+        let model_dir = crate::local::files::model_dir();
+        let files = match crate::local::files::first_problem_by_stat(&model_dir) {
+            None => Ok(()),
+            Some(problem) => Err(problem.to_string()),
+        };
+        let socket = crate::local::socket::socket_path();
+        let socket_too_long = !crate::local::socket::fits(&socket);
+        let server = crate::embed::local::LocalEmbedder::with_parts(
+            &cfg.embed,
+            socket,
+            Box::new(|| Ok(None)),
+        )
+        .running_stats(crate::embed::local::STATS_PEEK_LIMIT);
+        let load_failure = match server {
+            Some(_) => None,
+            None => crate::embed::local::unresolved_load_failure(),
+        };
+        LocalSnapshot {
+            model_dir,
+            files,
+            server,
+            runtime: crate::onnx::locate_runtime(cfg.pdf.ort_dylib_path.as_deref()),
+            load_failure,
+            socket_too_long,
+        }
+    }
+
+    pub fn process_line(&self) -> String {
+        process_line(
+            &self.server,
+            &self.load_failure,
+            &self.files,
+            &self.runtime,
+            self.socket_too_long,
+        )
+    }
+}
+
+pub fn process_line(
+    server: &Option<crate::local::protocol::Stats>,
+    load_failure: &Option<String>,
+    files: &Result<(), String>,
+    runtime: &Option<std::path::PathBuf>,
+    socket_too_long: bool,
+) -> String {
+    match (server, load_failure, files) {
+        (Some(s), _, _) => format!(
+            "process {}, {} MB, idle {}",
+            s.pid,
+            s.rss_bytes / (1024 * 1024),
+            idle_text(s.idle_secs)
+        ),
+        (None, Some(reason), _) => {
+            format!("the embed process failed to load the model \u{2014} {reason}")
+        }
+        (None, None, _) if socket_too_long => format!(
+            "process cannot start \u{2014} {}",
+            crate::local::socket::SOCKET_PATH_TOO_LONG
+        ),
+        (None, None, Err(_)) => "process not running \u{2014} it cannot start until \
+             the model files are in place"
+            .to_string(),
+        (None, None, Ok(())) if runtime.is_none() => crate::onnx::PROCESS_NEEDS_RUNTIME.to_string(),
+        (None, None, Ok(())) => {
+            "process not running \u{2014} it starts with the next prompt".to_string()
+        }
     }
 }
 
@@ -812,7 +907,7 @@ mod tests {
     #[test]
     fn a_typed_cause_is_found_through_the_retrievers_embed_wrapper() {
         let wrapped =
-            |inner: anyhow::Error| anyhow::Error::new(crate::retrieve::EmbedUnavailable(inner));
+            |inner: anyhow::Error| anyhow::Error::new(crate::embed::EmbedUnavailable(inner));
         assert!(starting(&wrapped(EmbedServerStarting { pid: None }.into())));
         assert!(files_missing(&wrapped(ModelFilesMissing.into())));
         assert!(crate::embed::timed_out(&wrapped(
@@ -1020,12 +1115,12 @@ mod tests {
     #[test]
     fn for_config_refuses_local_with_a_remote_endpoint() {
         let mut cfg = config();
-        cfg.remote = Some(crate::env_file::RemoteEmbed {
+        cfg.remote = Some(crate::shared::infrastructure::env_file::RemoteEmbed {
             url: "http://example.test".into(),
             model: "m".into(),
             token: None,
         });
-        assert_eq!(refusal(&cfg), crate::config::check::LOCAL_REMOTE_CONFLICT);
+        assert_eq!(refusal(&cfg), crate::embed::LOCAL_REMOTE_CONFLICT);
     }
 
     #[test]
@@ -1033,7 +1128,7 @@ mod tests {
     fn for_config_refuses_local_with_a_model_other_than_gemma() {
         let mut cfg = config();
         cfg.model = crate::embed::choice::QWEN3.model.to_string();
-        assert_eq!(refusal(&cfg), crate::config::check::LOCAL_GEMMA_ONLY);
+        assert_eq!(refusal(&cfg), crate::embed::LOCAL_GEMMA_ONLY);
     }
 
     #[test]
@@ -1041,19 +1136,19 @@ mod tests {
     fn for_config_refuses_local_with_a_prefix_scheme_other_than_gemmas() {
         let mut cfg = config();
         cfg.prefix_scheme = Some("plain".to_string());
-        assert_eq!(refusal(&cfg), crate::config::check::LOCAL_PREFIX_SCHEME);
+        assert_eq!(refusal(&cfg), crate::embed::LOCAL_PREFIX_SCHEME);
         let mut prompt_hook = config();
         prompt_hook.prefix_scheme = Some("qwen3".to_string());
         match crate::embed::for_prompt_hook(&prompt_hook) {
             Ok(_) => panic!("for_prompt_hook accepted the configuration"),
-            Err(e) => assert_eq!(e.to_string(), crate::config::check::LOCAL_PREFIX_SCHEME),
+            Err(e) => assert_eq!(e.to_string(), crate::embed::LOCAL_PREFIX_SCHEME),
         }
     }
 
     #[test]
     #[cfg(feature = "local-embed")]
     fn the_local_refusals_are_checked_in_order_on_any_platform() {
-        use crate::config::check::{LOCAL_GEMMA_ONLY, LOCAL_PREFIX_SCHEME};
+        use crate::embed::{LOCAL_GEMMA_ONLY, LOCAL_PREFIX_SCHEME};
         let refused = crate::embed::local_refusal;
         assert_eq!(refused(&config()), None);
         let mut gemma_named = config();
@@ -1078,9 +1173,6 @@ mod tests {
     #[test]
     #[cfg(not(feature = "local-embed"))]
     fn for_config_refuses_local_in_a_build_without_it() {
-        assert_eq!(
-            refusal(&config()),
-            crate::config::check::NO_LOCAL_EMBED_BUILD
-        );
+        assert_eq!(refusal(&config()), crate::embed::NO_LOCAL_EMBED_BUILD);
     }
 }

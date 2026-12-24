@@ -1,5 +1,7 @@
 use crate::config::{Config, ModelDownloads, OcrMode, Profile, Surface};
 use crate::dashboard::core::stats::Tiers;
+use crate::embed::local::process_line;
+use crate::embed::local::LocalSnapshot;
 use crate::setup::install::InstallCheck;
 use crate::skip::Skip;
 use std::collections::BTreeMap;
@@ -342,105 +344,15 @@ fn files_state<S: serde::Serializer>(
     }
 }
 
-fn idle_text(secs: u64) -> String {
-    match secs {
-        0..=59 => format!("{secs}s"),
-        60..=3599 => format!("{}m", secs / 60),
-        _ => format!("{}h", secs / 3600),
-    }
-}
-
-pub struct LocalSnapshot {
-    pub model_dir: std::path::PathBuf,
-    pub files: Result<(), String>,
-    pub server: Option<crate::local::protocol::Stats>,
-    pub runtime: Option<std::path::PathBuf>,
-    pub load_failure: Option<String>,
-    pub socket_too_long: bool,
-}
-
-pub const PROCESS_NEEDS_RUNTIME: &str = crate::onnx::PROCESS_NEEDS_RUNTIME;
-
-impl LocalSnapshot {
-    pub fn read(cfg: &Config) -> LocalSnapshot {
-        let model_dir = crate::local::files::model_dir();
-        let files = match crate::local::files::first_problem_by_stat(&model_dir) {
-            None => Ok(()),
-            Some(problem) => Err(problem.to_string()),
-        };
-        let socket = crate::local::socket::socket_path();
-        let socket_too_long = !crate::local::socket::fits(&socket);
-        let server = crate::embed::local::LocalEmbedder::with_parts(
-            &cfg.embed,
-            socket,
-            Box::new(|| Ok(None)),
-        )
-        .running_stats(crate::embed::local::STATS_PEEK_LIMIT);
-        let load_failure = match server {
-            Some(_) => None,
-            None => crate::embed::local::unresolved_load_failure(),
-        };
-        LocalSnapshot {
-            model_dir,
-            files,
-            server,
-            runtime: crate::onnx::locate_runtime(cfg.pdf.ort_dylib_path.as_deref()),
-            load_failure,
-            socket_too_long,
-        }
-    }
-
-    pub fn process_line(&self) -> String {
-        process_line(
-            &self.server,
-            &self.load_failure,
-            &self.files,
-            &self.runtime,
-            self.socket_too_long,
-        )
-    }
-}
-
-pub fn process_line(
-    server: &Option<crate::local::protocol::Stats>,
-    load_failure: &Option<String>,
-    files: &Result<(), String>,
-    runtime: &Option<std::path::PathBuf>,
-    socket_too_long: bool,
-) -> String {
-    match (server, load_failure, files) {
-        (Some(s), _, _) => format!(
-            "process {}, {} MB, idle {}",
-            s.pid,
-            s.rss_bytes / (1024 * 1024),
-            idle_text(s.idle_secs)
-        ),
-        (None, Some(reason), _) => {
-            format!("the embed process failed to load the model \u{2014} {reason}")
-        }
-        (None, None, _) if socket_too_long => format!(
-            "process cannot start \u{2014} {}",
-            crate::local::socket::SOCKET_PATH_TOO_LONG
-        ),
-        (None, None, Err(_)) => "process not running \u{2014} it cannot start until \
-             the model files are in place"
-            .to_string(),
-        (None, None, Ok(())) if runtime.is_none() => PROCESS_NEEDS_RUNTIME.to_string(),
-        (None, None, Ok(())) => {
-            "process not running \u{2014} it starts with the next prompt".to_string()
-        }
-    }
-}
-
 fn local_embed(cfg: &Config, db: &std::path::Path) -> Embed {
     if cfg.embed.remote.is_some() {
         return Embed::Misconfigured {
-            error: crate::config::check::LOCAL_REMOTE_CONFLICT.to_string(),
+            error: crate::embed::LOCAL_REMOTE_CONFLICT.to_string(),
         };
     }
     if !cfg!(feature = "local-embed") {
         return Embed::Misconfigured {
-            error: crate::config::check::NO_LOCAL_EMBED_BUILD.to_string(),
+            error: crate::embed::NO_LOCAL_EMBED_BUILD.to_string(),
         };
     }
     let snapshot = LocalSnapshot::read(cfg);
@@ -529,7 +441,7 @@ pub fn gather(cfg: &Config) -> StatusReport {
             vectors_pending: 0,
         });
     let (skipped, skipped_ignored) = crate::skip::split_ignored(snap.skipped, &cfg.ignore);
-    let paths = crate::setup::Paths::from_env();
+    let paths = crate::shared::infrastructure::install_paths::Paths::from_env();
     let installed = env!("CARGO_PKG_VERSION");
     let version_detail = crate::update::version_line(
         installed,
@@ -551,20 +463,23 @@ pub fn gather(cfg: &Config) -> StatusReport {
         .iter()
         .map(ToString::to_string)
         .collect();
-    let (memories, memories_unavailable) =
-        match crate::memory::counts_at(&crate::memory::default_root()) {
-            Ok(counts) => (
-                counts
-                    .into_iter()
-                    .map(|(kind, n)| (kind.as_str().to_string(), n))
-                    .collect(),
-                None,
-            ),
-            Err(e) => {
-                eprintln!("rhebok: status — the memory store could not be read: {e:#}");
-                (BTreeMap::new(), Some(format!("{e:#}")))
-            }
-        };
+    let (memories, memories_unavailable) = match crate::contexts::memory::CountMemoriesHandler::new(
+        &crate::contexts::memory::MemoryReader::at_default_root(),
+    )
+    .handle()
+    {
+        Ok(counts) => (
+            counts
+                .into_iter()
+                .map(|(kind, n)| (kind.as_str().to_string(), n))
+                .collect(),
+            None,
+        ),
+        Err(e) => {
+            eprintln!("rhebok: status — the memory store could not be read: {e:#}");
+            (BTreeMap::new(), Some(format!("{e:#}")))
+        }
+    };
     let (usage, usage_unavailable) = match crate::usage::load(&db) {
         Ok(map) => (
             Some(Usage {

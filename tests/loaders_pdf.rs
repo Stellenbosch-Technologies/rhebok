@@ -1,5 +1,6 @@
 use rhebok::config::{OcrEngineChoice, OcrMode, PdfConfig};
-use rhebok::loaders::pdf::{PdfError, PdfLoader};
+use rhebok::loaders::pdf::PdfLoader;
+use rhebok::shared::domain::pdf_error::PdfError;
 
 static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 

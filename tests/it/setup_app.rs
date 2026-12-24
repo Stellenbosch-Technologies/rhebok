@@ -1,9 +1,10 @@
 use rhebok::setup::app::{
     archive_name, bundle_identifier, bundle_version, checksum_name, existing, extract_bundle,
     install_app, not_installed_message, place_bundle, uninstall_app, AppOpts, Download, Existing,
-    APP_EXECUTABLE, BUNDLE_ID, BUNDLE_NAME,
+    APP_EXECUTABLE, BUNDLE_ID,
 };
-use rhebok::setup::Paths;
+use rhebok::shared::infrastructure::install_paths::Paths;
+use rhebok::shared::infrastructure::install_paths::BUNDLE_NAME;
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};

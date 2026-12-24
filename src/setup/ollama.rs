@@ -1,11 +1,7 @@
 use crate::config::Config;
+use crate::embed::ollama::probe;
+use crate::embed::ollama::OllamaState;
 use anyhow::{bail, Context, Result};
-
-#[derive(Debug)]
-pub enum OllamaState {
-    Unreachable(String),
-    Reachable { missing: Vec<String> },
-}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OllamaModels {
@@ -43,7 +39,7 @@ pub fn ollama_models(cfg: &Config) -> OllamaModels {
         required.push(cfg.embed.enrich_model.clone());
     }
     let mut optional = Vec::new();
-    if crate::memory::distill::runs_automatically(cfg)
+    if crate::contexts::memory::runs_automatically(cfg)
         && !required.contains(&cfg.memory.distill_model)
     {
         optional.push(cfg.memory.distill_model.clone());
@@ -138,43 +134,6 @@ fn with_sizes(models: &[String]) -> String {
         })
         .collect::<Vec<_>>()
         .join(", ")
-}
-
-pub fn probe(url: &str, models: &[String]) -> OllamaState {
-    let client = match reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(3))
-        .build()
-    {
-        Ok(c) => c,
-        Err(e) => return OllamaState::Unreachable(e.to_string()),
-    };
-    let tags = format!("{}/api/tags", url.trim_end_matches('/'));
-    let v: serde_json::Value = match client.get(&tags).send().and_then(|r| r.error_for_status()) {
-        Ok(r) => match r.json() {
-            Ok(v) => v,
-            Err(e) => return OllamaState::Unreachable(format!("{tags}: {e}")),
-        },
-        Err(e) => return OllamaState::Unreachable(e.to_string()),
-    };
-    let present: Vec<String> = v["models"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|m| m["name"].as_str().or_else(|| m["model"].as_str()))
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
-    let missing = models
-        .iter()
-        .filter(|m| {
-            !present
-                .iter()
-                .any(|p| p == *m || p.trim_end_matches(":latest") == m.trim_end_matches(":latest"))
-        })
-        .cloned()
-        .collect();
-    OllamaState::Reachable { missing }
 }
 
 pub fn pull(url: &str, model: &str) -> Result<()> {

@@ -2,7 +2,8 @@ use super::agents::{
     self, codex, files, json_config, AgentEnv, AgentId, ConnectOptions, LEGACY_SERVER_NAME,
 };
 use super::claude::ClaudeCli;
-use super::Paths;
+use crate::setup::agents::files::adopt_legacy_backup;
+use crate::shared::infrastructure::install_paths::Paths;
 use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
 
@@ -218,7 +219,8 @@ fn rewrite_moved_config(config_path: &Path, r: &mut MigrationReport) {
     let mode = std::fs::metadata(config_path)
         .map(|m| std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o777)
         .ok();
-    match crate::config::edit::replace_file(config_path, updated.as_bytes(), mode) {
+    match crate::shared::infrastructure::files::replace_file(config_path, updated.as_bytes(), mode)
+    {
         Ok(()) => r.lines.extend(
             changes
                 .into_iter()
@@ -364,14 +366,14 @@ pub fn renamed_env_text(text: &str) -> Option<String> {
 }
 
 fn rename_env_keys(config_path: &Path, r: &mut MigrationReport) {
-    let path = crate::env_file::env_path(config_path);
+    let path = crate::shared::infrastructure::env_file::env_path(config_path);
     let Ok(text) = std::fs::read_to_string(&path) else {
         return;
     };
     let Some(renamed) = renamed_env_text(&text) else {
         return;
     };
-    match crate::config::edit::replace_file(&path, renamed.as_bytes(), Some(0o600)) {
+    match crate::shared::infrastructure::files::replace_file(&path, renamed.as_bytes(), Some(0o600)) {
         Ok(()) => r.lines.push(format!(
             "env:      renamed {LEGACY_ENV_PREFIX}* keys to {ENV_PREFIX}* in {}",
             path.display()
@@ -534,16 +536,6 @@ fn remove_legacy(id: AgentId, env: &AgentEnv) -> Result<Option<LegacyRemoval>> {
         }
     }
     Ok(found)
-}
-
-pub fn adopt_legacy_backup(file: &Path) {
-    let mut name = file.file_name().unwrap_or_default().to_os_string();
-    name.push(".br8n-bak");
-    let legacy = file.with_file_name(name);
-    let current = files::backup_path(file);
-    if legacy.is_file() && current.symlink_metadata().is_err() {
-        let _ = std::fs::rename(&legacy, &current);
-    }
 }
 
 fn remove_legacy_json(file: &Path) -> Result<Option<LegacyRemoval>> {

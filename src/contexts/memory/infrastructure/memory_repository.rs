@@ -1,0 +1,260 @@
+use super::embedded_memory::EmbeddedMemory;
+use super::memory_reader::{default_root, pack_dir, store_dir, MemoryReader};
+use crate::config::Config;
+use crate::contexts::memory::domain::error::MemoryBusy;
+use crate::contexts::memory::domain::memory::ExportRow;
+use crate::embed::Embedder;
+use crate::index::{IndexLock, Indexer};
+use crate::model::Document;
+use crate::pack::manifest::Manifest;
+use crate::pack::Pack;
+use crate::shared::infrastructure::files::publish_shadow;
+use crate::store::Store;
+use anyhow::Result;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+const LOCK_RETRIES: u32 = 30;
+
+const LOCK_RETRY: std::time::Duration = std::time::Duration::from_millis(100);
+
+pub enum Change {
+    Put(Box<EmbeddedMemory>),
+    Delete { doc_id: String },
+}
+
+pub enum Decision<T> {
+    Leave(T),
+    Apply { changes: Vec<Change>, outcome: T },
+}
+
+pub struct Batch {
+    pub documents: Vec<Document>,
+    pub deleted: Vec<String>,
+}
+
+pub struct MemoryRepository {
+    root: PathBuf,
+}
+
+impl MemoryRepository {
+    pub fn at(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    pub fn at_default_root() -> Self {
+        Self::at(default_root())
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn reader(&self) -> MemoryReader {
+        MemoryReader::at(&self.root)
+    }
+
+    pub fn read_again_under_the_lock_if_it_fails<T>(
+        &self,
+        read: impl Fn(&MemoryReader) -> Result<T>,
+    ) -> Result<T> {
+        let reader = self.reader();
+        match read(&reader) {
+            Err(_) if reader.has_a_store() => {
+                let _lock = acquire_lock(&self.root)?;
+                read(&reader)
+            }
+            done => done,
+        }
+    }
+
+    pub fn write<T>(
+        &self,
+        dims: usize,
+        decide: impl FnOnce(&MemoryReader) -> Result<Decision<T>>,
+    ) -> Result<T> {
+        let _lock = acquire_lock(&self.root)?;
+        let (changes, outcome) = match decide(&self.reader())? {
+            Decision::Leave(outcome) => return Ok(outcome),
+            Decision::Apply { changes, outcome } => (changes, outcome),
+        };
+        let store = Store::open(&store_dir(&self.root), dims)?;
+        apply(&store, &changes)?;
+        publish_pack(&store, &self.root, dims)?;
+        Ok(outcome)
+    }
+
+    pub fn write_batch<T>(
+        &self,
+        embedder: Box<dyn Embedder>,
+        cfg: &Config,
+        decide: impl FnOnce(&MemoryReader) -> Result<(Batch, T)>,
+    ) -> Result<T> {
+        let dims = embedder.dimensions();
+        let mut quiet_cfg = cfg.clone();
+        quiet_cfg.embed.contextual = false;
+        quiet_cfg.embed.chunk_tokens = Config::default().embed.chunk_tokens;
+        quiet_cfg.embed.dimensions = dims;
+        quiet_cfg.entities.enabled = false;
+
+        let _lock = acquire_lock(&self.root)?;
+        let (batch, outcome) = decide(&self.reader())?;
+        if batch.documents.is_empty() {
+            return Ok(outcome);
+        }
+        let store = Store::open(&store_dir(&self.root), dims)?;
+        let idx = Indexer::new(store, embedder, quiet_cfg).silent();
+        idx.index_documents(&batch.documents)?;
+        for doc_id in &batch.deleted {
+            idx.store().delete_document(doc_id)?;
+        }
+        publish_pack(idx.store(), &self.root, dims)?;
+        Ok(outcome)
+    }
+
+    pub fn replace_with_a_refilled_store<T>(
+        &self,
+        dims: usize,
+        refill: impl FnOnce(Vec<ExportRow>, &MemoryRepository) -> Result<T>,
+    ) -> Result<T> {
+        let _lock = acquire_lock(&self.root)?;
+        let rows = self.reader().export_rows(dims)?;
+        let fresh_root = self.root.join("fresh");
+        let _ = std::fs::remove_dir_all(&fresh_root);
+        let fresh = MemoryRepository::at(&fresh_root);
+        let outcome = refill(rows, &fresh)?;
+        if fresh.reader().has_a_store() {
+            self.take_over(&fresh)?;
+        }
+        let _ = std::fs::remove_dir_all(&fresh_root);
+        Ok(outcome)
+    }
+
+    fn take_over(&self, fresh: &MemoryRepository) -> Result<()> {
+        publish_shadow(&store_dir(&self.root), &store_dir(&fresh.root))?;
+        if pack_dir(&fresh.root).exists() {
+            publish_shadow(&pack_dir(&self.root), &pack_dir(&fresh.root))?;
+        } else {
+            let _ = std::fs::remove_dir_all(pack_dir(&self.root));
+        }
+        Ok(())
+    }
+
+    pub fn republish_a_pack_from_an_older_version(&self, dims: usize) -> Result<bool> {
+        if !Manifest::was_written_by_an_older_pack_builder(&pack_dir(&self.root)) {
+            return Ok(false);
+        }
+        let _lock = acquire_lock(&self.root)?;
+        let store = Store::open(&store_dir(&self.root), dims)?;
+        publish_pack(&store, &self.root, dims)?;
+        Ok(true)
+    }
+}
+
+fn apply(store: &Store, changes: &[Change]) -> Result<()> {
+    store.in_transaction(|store| {
+        changes.iter().try_for_each(|change| match change {
+            Change::Put(memory) => memory.put(store),
+            Change::Delete { doc_id } => store.delete_document(doc_id),
+        })
+    })
+}
+
+#[cfg(test)]
+pub static PACK_PUBLISHES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub(crate) fn acquire_lock(root: &Path) -> Result<IndexLock> {
+    std::fs::create_dir_all(root)?;
+    let db = store_dir(root);
+    for _ in 0..LOCK_RETRIES {
+        if let Some(lock) = IndexLock::acquire(&db) {
+            return Ok(lock);
+        }
+        std::thread::sleep(LOCK_RETRY);
+    }
+    Err(MemoryBusy.into())
+}
+
+fn publish_pack(store: &Store, root: &Path, dims: usize) -> Result<()> {
+    #[cfg(test)]
+    PACK_PUBLISHES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let model_id = store.get_meta("embed_model")?.unwrap_or_default();
+    let rows = store.all_rows_for_pack()?;
+    let live = pack_dir(root);
+    if rows.is_empty() {
+        let _ = std::fs::remove_dir_all(&live);
+        return Ok(());
+    }
+    let shadow = root.join("pack.new");
+    let _ = std::fs::remove_dir_all(&shadow);
+    std::fs::create_dir_all(&shadow)?;
+    Pack::build(
+        &shadow,
+        &model_id,
+        dims,
+        rows,
+        &HashMap::new(),
+        &HashMap::new(),
+    )?;
+    publish_shadow(&live, &shadow)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_support::{CountingEmbedder, PUBLISH_TEST_LOCK};
+    use super::*;
+    use crate::model::{Document, SourceType};
+    use std::sync::atomic::Ordering;
+
+    fn squash_lesson() -> Change {
+        let document = Document::new(
+            SourceType::Memory,
+            "memory://lesson/abc",
+            "a lesson",
+            "Squash the branch before the PR is opened, and again after review fixes land.",
+        );
+        Change::Put(Box::new(
+            EmbeddedMemory::embed(document, &CountingEmbedder).unwrap(),
+        ))
+    }
+
+    #[test]
+    fn applying_changes_commits_no_write_on_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path(), 4).unwrap();
+        let before = store.autocommitted_writes();
+        apply(&store, &[squash_lesson()]).unwrap();
+        assert_eq!(store.autocommitted_writes(), before);
+        assert_eq!(store.count_documents().unwrap(), 1);
+    }
+
+    #[test]
+    fn a_write_publishes_the_pack_once_and_a_decision_to_leave_publishes_nothing() {
+        let _guard = PUBLISH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let repository = MemoryRepository::at(dir.path().join("memory"));
+        let before = PACK_PUBLISHES.load(Ordering::SeqCst);
+        repository.write(4, |_| Ok(Decision::Leave(()))).unwrap();
+        assert_eq!(PACK_PUBLISHES.load(Ordering::SeqCst), before);
+        assert!(!store_dir(&repository.root).exists());
+        let changes = vec![squash_lesson()];
+        let outcome = ();
+        repository
+            .write(4, |_| Ok(Decision::Apply { changes, outcome }))
+            .unwrap();
+        assert_eq!(PACK_PUBLISHES.load(Ordering::SeqCst), before + 1);
+    }
+
+    #[test]
+    fn a_change_that_fails_leaves_the_earlier_ones_unwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path(), 4).unwrap();
+        let without_vectors =
+            Document::new(SourceType::Memory, "memory://lesson/def", "other", "Text.");
+        let missing = Change::Put(Box::new(EmbeddedMemory::reusing_stored_vectors(
+            without_vectors,
+        )));
+        apply(&store, &[squash_lesson(), missing]).unwrap_err();
+        assert_eq!(store.count_documents().unwrap(), 0);
+    }
+}

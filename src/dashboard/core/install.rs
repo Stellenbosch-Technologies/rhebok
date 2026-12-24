@@ -1,9 +1,7 @@
 use crate::config::Config;
 use crate::setup::agents::AgentEnv;
-use crate::setup::install::{fix_for, install_checks, Fix, InstallCheck};
+use crate::setup::install::{fix_for, install_checks, Fix};
 use std::path::{Path, PathBuf};
-
-use super::DashboardError;
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct InstallCheckView {
@@ -16,7 +14,7 @@ pub struct InstallCheckView {
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct InstallConfig {
     pub path: PathBuf,
-    pub errors: Vec<crate::config::check::FieldError>,
+    pub errors: Vec<crate::shared::domain::field_error::FieldError>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -72,33 +70,4 @@ pub fn view(config_path: &Path, env: &AgentEnv, cli: &Path) -> InstallView {
             model,
         },
     }
-}
-
-pub fn require_cli(cli: &Path) -> Result<(), DashboardError> {
-    if is_runnable(cli) {
-        return Ok(());
-    }
-    let missing = InstallCheck {
-        name: "binary",
-        ok: false,
-        detail: format!("{} is not an executable file", cli.display()),
-    };
-    let fix = match fix_for(&missing, cli, false) {
-        Some(Fix::Command { command }) => command,
-        Some(Fix::Manual { text }) => text,
-        Some(Fix::Connect { agent }) => agent.to_string(),
-        None => String::new(),
-    };
-    Err(DashboardError::CliMissing { fix })
-}
-
-#[cfg(unix)]
-fn is_runnable(cli: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(cli).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-}
-
-#[cfg(not(unix))]
-fn is_runnable(cli: &Path) -> bool {
-    cli.is_file()
 }

@@ -1,6 +1,6 @@
 use rhebok::config::EmbedConfig;
 use rhebok::embed::{Embedder, OpenAiEmbedder};
-use rhebok::env_file::RemoteEmbed;
+use rhebok::shared::infrastructure::env_file::RemoteEmbed;
 use std::io::{Read, Write};
 
 fn stub(status: &'static str, body: &'static str) -> (String, std::sync::mpsc::Receiver<String>) {

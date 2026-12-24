@@ -1,5 +1,6 @@
 use crate::pack::records::Record;
-use crate::project::{ProjectConfig, Rule};
+use crate::shared::domain::project_rules::ProjectConfig;
+use crate::shared::domain::project_rules::Rule;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

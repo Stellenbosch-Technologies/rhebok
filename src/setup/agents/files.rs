@@ -304,3 +304,13 @@ impl<'de> Deserialize<'de> for Json {
         d.deserialize_any(JsonVisitor)
     }
 }
+
+pub fn adopt_legacy_backup(file: &Path) {
+    let mut name = file.file_name().unwrap_or_default().to_os_string();
+    name.push(".br8n-bak");
+    let legacy = file.with_file_name(name);
+    let current = backup_path(file);
+    if legacy.is_file() && current.symlink_metadata().is_err() {
+        let _ = std::fs::rename(&legacy, &current);
+    }
+}

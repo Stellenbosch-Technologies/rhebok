@@ -121,7 +121,7 @@ fn status_says_how_to_install_a_missing_onnx_runtime() {
     assert!(
         text.contains(&format!(
             "embed:      local (embeddinggemma-2, {})",
-            rhebok::status::PROCESS_NEEDS_RUNTIME
+            rhebok::onnx::PROCESS_NEEDS_RUNTIME
         )),
         "{text}"
     );

@@ -1,5 +1,6 @@
 use super::DashboardError;
 use crate::config::Config;
+use crate::shared::infrastructure::index_paths::no_index_yet;
 use std::collections::{BTreeMap, HashMap};
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -78,61 +79,13 @@ pub fn stats(cfg: &Config) -> Result<Stats, DashboardError> {
             mcp: cfg.quality_for(crate::config::Surface::Mcp),
         },
         hook_threshold: cfg.hook.threshold,
-        memory: crate::memory::counts_at(&crate::memory::default_root())
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(k, n)| (k.as_str().to_string(), n))
-            .collect(),
+        memory: crate::contexts::memory::CountMemoriesHandler::new(
+            &crate::contexts::memory::MemoryReader::at_default_root(),
+        )
+        .handle()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(k, n)| (k.as_str().to_string(), n))
+        .collect(),
     })
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct RunningProgress {
-    #[serde(default)]
-    pub phase: crate::index::IndexPhase,
-    pub pct: f64,
-    pub docs_done: u64,
-    pub docs_total: u64,
-    pub chunks: u64,
-    pub bytes_done: u64,
-    pub bytes_total: u64,
-    pub elapsed_s: u64,
-    pub eta_s: u64,
-    pub pid: u32,
-}
-
-#[derive(Debug, Clone, serde::Serialize)]
-#[serde(untagged)]
-pub enum Progress {
-    Running(RunningProgress),
-    Idle { idle: bool },
-}
-
-impl Progress {
-    pub fn is_running(&self) -> bool {
-        matches!(self, Progress::Running(_))
-    }
-}
-
-pub fn progress() -> Result<Progress, DashboardError> {
-    Ok(progress_at(&Config::db_path().with_extension("progress")))
-}
-
-pub(crate) fn progress_at(path: &std::path::Path) -> Progress {
-    let idle = Progress::Idle { idle: true };
-    let Ok(raw) = std::fs::read_to_string(path) else {
-        return idle;
-    };
-    let Ok(running) = serde_json::from_str::<RunningProgress>(&raw) else {
-        return idle;
-    };
-    if crate::index::pid_is_alive(running.pid) {
-        Progress::Running(running)
-    } else {
-        idle
-    }
-}
-
-pub(in crate::dashboard) fn no_index_yet(db: &std::path::Path) -> bool {
-    !db.exists() && !db.with_extension("old").exists()
 }

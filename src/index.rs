@@ -4,6 +4,9 @@ use crate::embed::Embedder;
 use crate::enrich::Enricher;
 use crate::entities::{Extractor, Mention};
 use crate::model::{Chunk, Document, SourceType};
+use crate::shared::infrastructure::files::copy_dir;
+use crate::shared::infrastructure::files::publish_shadow;
+use crate::shared::infrastructure::index_paths::stamp_path;
 use crate::store::Store;
 use anyhow::{bail, Context, Result};
 
@@ -140,7 +143,7 @@ fn clear_own_progress(path: &std::path::Path) {
     let own = std::fs::read_to_string(path)
         .ok()
         .and_then(|raw| {
-            serde_json::from_str::<crate::dashboard::core::stats::RunningProgress>(&raw).ok()
+            serde_json::from_str::<crate::dashboard::core::index::RunningProgress>(&raw).ok()
         })
         .is_some_and(|p| p.pid == std::process::id());
     if own {
@@ -397,6 +400,47 @@ impl Progress {
     }
 }
 
+/// Index and query embeddings must come from the same model, so a mismatch
+/// stops the run rather than silently producing an unsearchable index.
+///
+/// Also checks the on-disk schema version — extending this mechanism
+/// rather than adding a second one. `embed_model` being unset is how a
+/// brand-new store is told apart from an old one: a store that has never
+/// been indexed has neither key set, and both get stamped together for
+/// the first time. A store that already has `embed_model` set but no
+/// `schema_version` is an OLD index written before schema versioning
+/// existed — not a fresh store — so it is refused with the same remedy as
+/// a model mismatch rather than silently adopting the new version, which
+/// would leave stale rows (e.g. an old `embed_text` column an old binary
+/// wrote) misread by code that now expects the new shape.
+pub fn ensure_model_matches(store: &Store, mine: &str) -> Result<()> {
+    let is_first_index = store.get_meta("embed_model")?.is_none();
+    match store.get_meta("embed_model")? {
+        None => store.set_meta("embed_model", mine)?,
+        Some(stored) if stored == mine => {}
+        Some(stored) => bail!(
+            "index was built with embedding model `{stored}` but `{mine}` is configured; \
+             run `rhebok index --reindex` to rebuild from scratch"
+        ),
+    }
+
+    let my_schema = crate::store::schema::SCHEMA_VERSION;
+    match store.get_meta("schema_version")? {
+        None if is_first_index => store.set_meta("schema_version", my_schema)?,
+        None => bail!(
+            "index predates schema version `{my_schema}` (chunks no longer store `fts_body`, \
+             and lbug's FTS index is gone with it — the pack serves BM25 now); \
+             run `rhebok index --reindex` to rebuild from scratch"
+        ),
+        Some(stored) if stored == my_schema => {}
+        Some(stored) => bail!(
+            "index schema is version `{stored}` but this binary needs `{my_schema}`; \
+             run `rhebok index --reindex` to rebuild from scratch"
+        ),
+    }
+    Ok(())
+}
+
 pub struct Indexer {
     /// Where a long run publishes progress for `rhebok status` to read.
     progress_path: Option<std::path::PathBuf>,
@@ -405,7 +449,6 @@ pub struct Indexer {
     embedder: Box<dyn Embedder>,
     config: Config,
     quiet: bool,
-    yields_to_queries: bool,
     entities: Option<Extractor>,
     live_db: Option<std::path::PathBuf>,
     summaries: SummaryOutcome,
@@ -465,7 +508,6 @@ impl Indexer {
             embedder,
             config,
             quiet: false,
-            yields_to_queries: true,
             entities,
             live_db: None,
             summaries: SummaryOutcome::default(),
@@ -504,11 +546,6 @@ impl Indexer {
         self
     }
 
-    pub fn without_yielding_to_queries(mut self) -> Self {
-        self.yields_to_queries = false;
-        self
-    }
-
     pub fn store(&self) -> &Store {
         &self.store
     }
@@ -517,46 +554,8 @@ impl Indexer {
         self.embedder.as_ref()
     }
 
-    /// Index and query embeddings must come from the same model, so a mismatch
-    /// stops the run rather than silently producing an unsearchable index.
-    ///
-    /// Also checks the on-disk schema version — extending this mechanism
-    /// rather than adding a second one. `embed_model` being unset is how a
-    /// brand-new store is told apart from an old one: a store that has never
-    /// been indexed has neither key set, and both get stamped together for
-    /// the first time. A store that already has `embed_model` set but no
-    /// `schema_version` is an OLD index written before schema versioning
-    /// existed — not a fresh store — so it is refused with the same remedy as
-    /// a model mismatch rather than silently adopting the new version, which
-    /// would leave stale rows (e.g. an old `embed_text` column an old binary
-    /// wrote) misread by code that now expects the new shape.
     fn check_model(&self) -> Result<()> {
-        let mine = self.embedder.model_id();
-        let is_first_index = self.store.get_meta("embed_model")?.is_none();
-        match self.store.get_meta("embed_model")? {
-            None => self.store.set_meta("embed_model", &mine)?,
-            Some(stored) if stored == mine => {}
-            Some(stored) => bail!(
-                "index was built with embedding model `{stored}` but `{mine}` is configured; \
-                 run `rhebok index --reindex` to rebuild from scratch"
-            ),
-        }
-
-        let my_schema = crate::store::schema::SCHEMA_VERSION;
-        match self.store.get_meta("schema_version")? {
-            None if is_first_index => self.store.set_meta("schema_version", my_schema)?,
-            None => bail!(
-                "index predates schema version `{my_schema}` (chunks no longer store `fts_body`, \
-                 and lbug's FTS index is gone with it — the pack serves BM25 now); \
-                 run `rhebok index --reindex` to rebuild from scratch"
-            ),
-            Some(stored) if stored == my_schema => {}
-            Some(stored) => bail!(
-                "index schema is version `{stored}` but this binary needs `{my_schema}`; \
-                 run `rhebok index --reindex` to rebuild from scratch"
-            ),
-        }
-        Ok(())
+        ensure_model_matches(&self.store, &self.embedder.model_id())
     }
 
     pub fn index_documents(&self, docs: &[Document]) -> Result<IndexStats> {
@@ -634,7 +633,6 @@ impl Indexer {
         // `query_marker_path`.
         let qdb = Config::db_path();
         let qdb = &qdb;
-        let yields = self.yields_to_queries;
 
         // Existing embeddings for the documents about to be rebuilt, so an
         // append-only source pays only for what was appended. Fetched here,
@@ -734,9 +732,7 @@ impl Indexer {
                         .collect();
                     // A prompt is waiting on this same single-slot queue:
                     // let it through. See `query_marker_path`.
-                    if yields {
-                        yield_to_queries(qdb, std::time::Duration::from_secs(5));
-                    }
+                    yield_to_queries(qdb, std::time::Duration::from_secs(5));
                     match embedder.embed_documents(&need) {
                         Ok(fresh) => {
                             // Rebuild in chunk order from the cache and the
@@ -1015,7 +1011,7 @@ fn uri_is_discoverable(cfg: &Config, uri: &str) -> bool {
     // Transcripts are a managed source. When enabled, discovery enumerates all
     // of them, so absence really does mean deleted; when disabled, the user
     // asked for them gone and pruning is how that takes effect.
-    if crate::loaders::transcript::SessionAgent::from_uri(uri).is_some() {
+    if crate::shared::domain::session_agent::SessionAgent::from_uri(uri).is_some() {
         return true;
     }
     match uri.strip_prefix("file://") {
@@ -1407,7 +1403,7 @@ impl Partial {
 enum Kind {
     Markdown,
     Pdf,
-    Session(crate::loaders::transcript::SessionAgent),
+    Session(crate::shared::domain::session_agent::SessionAgent),
 }
 
 /// Whether a source is written incrementally by a still-running process, so a
@@ -1646,19 +1642,6 @@ fn yield_to_queries(db: &std::path::Path, cap: std::time::Duration) {
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-}
-
-/// Where the stat map lives: a plain file beside the database, NOT inside it.
-///
-/// It was originally a row in `IndexMeta`, which meant the pre-flight check had
-/// to open the live store to read it — and LadybugDB takes an exclusive OS file
-/// lock, so that reopened exactly the reader-blocking window the shadow swap
-/// exists to close. `the_hook_can_still_read_during_a_reindex` caught it:
-/// `status` reported 0 documents while an index was starting up.
-///
-/// A side file also makes the no-op path touch no database at all.
-pub(crate) fn stamp_path(db: &std::path::Path) -> std::path::PathBuf {
-    db.with_extension("stamps")
 }
 
 fn mention_all(store: &Store, chunk_id: &str, mentions: &[Mention]) -> Result<()> {
@@ -2105,10 +2088,10 @@ fn consider_into(
             // `Some(attempted)` is a scanned failure and carries whether
             // recognition was actually run; `None` is any other loader
             // failure, which is not this case at all.
-            let scanned = match e.downcast_ref::<crate::loaders::pdf::PdfError>() {
-                Some(crate::loaders::pdf::PdfError::Scanned { ocr_attempted, .. }) => {
-                    Some(*ocr_attempted)
-                }
+            let scanned = match e.downcast_ref::<crate::shared::domain::pdf_error::PdfError>() {
+                Some(crate::shared::domain::pdf_error::PdfError::Scanned {
+                    ocr_attempted, ..
+                }) => Some(*ocr_attempted),
                 _ => None,
             };
             // A `Run` pass re-queues a scanned PDF in exactly one case, and it
@@ -2580,26 +2563,6 @@ pub fn lower_priority() {
 #[cfg(not(unix))]
 pub fn lower_priority() {}
 
-/// Recursively copies a directory. Seeds the shadow index from the live one so
-/// incremental indexing keeps working across the swap, and takes the
-/// consistent snapshot `rhebok::backup` archives — both callers need
-/// `graph.kz` and `graph.kz.wal` copied as a pair.
-pub fn copy_dir(src: &std::path::Path, dst: &std::path::Path) -> Result<()> {
-    std::fs::create_dir_all(dst).with_context(|| format!("create {}", dst.display()))?;
-    for entry in std::fs::read_dir(src).with_context(|| format!("read {}", src.display()))? {
-        let entry = entry?;
-        let from = entry.path();
-        let to = dst.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            copy_dir(&from, &to)?;
-        } else {
-            std::fs::copy(&from, &to)
-                .with_context(|| format!("copy {} -> {}", from.display(), to.display()))?;
-        }
-    }
-    Ok(())
-}
-
 /// Which corpus `reindex_swap_with` builds the shadow from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RebuildMode {
@@ -2671,7 +2634,10 @@ fn reindex_swap_inner(
         anyhow::anyhow!("another `rhebok index` is already running; skipping this run")
     })?;
     sweep_dead_query_markers(&live);
-    crate::prehook::sweep_stale_markers(&live, crate::prehook::STALE_MARKER_AGE);
+    crate::shared::infrastructure::prehook_markers::sweep_stale_markers(
+        &live,
+        crate::shared::infrastructure::prehook_markers::STALE_MARKER_AGE,
+    );
 
     match crate::usage::fold(&live) {
         Ok(0) => {}
@@ -3158,41 +3124,6 @@ pub fn backfill_vectors(cfg: &Config, budget: std::time::Duration) -> Result<Bac
     Ok(stats)
 }
 
-/// Swaps `shadow` into `live` with a double rename, and its ENOTEMPTY retry.
-///
-/// Factored out of `reindex_swap_with` so `compact_swap` publishes its own
-/// shadow through the identical dance rather than a second copy of it that
-/// could drift. The caller must have already dropped whatever `Store` built
-/// the shadow — renaming a directory whose database lock is still held
-/// leaves the swapped-in copy unopenable.
-pub(crate) fn publish_shadow(live: &std::path::Path, shadow: &std::path::Path) -> Result<()> {
-    let old = live.with_extension("old");
-    let _ = std::fs::remove_dir_all(&old);
-    if live.exists() {
-        std::fs::rename(live, &old)?;
-    }
-    // Between the two renames `live` does not exist. A reader that opened the
-    // database in that window used to CREATE an empty one there, and this
-    // rename would then fail with ENOTEMPTY — aborting the swap and leaving
-    // that empty database as the live index, with the real one stranded in
-    // `.old`. Readers now open non-creating (`Store::open_existing`); this
-    // retry covers whatever still loses the race. `old` is not removed until
-    // the swap has actually succeeded, so a hard failure is recoverable.
-    if let Err(first) = std::fs::rename(shadow, live) {
-        let _ = std::fs::remove_dir_all(live);
-        std::fs::rename(shadow, live).with_context(|| {
-            format!(
-                "could not swap the new index into {} ({first}); \
-                 the previous index is intact at {}",
-                live.display(),
-                old.display()
-            )
-        })?;
-    }
-    let _ = std::fs::remove_dir_all(&old);
-    Ok(())
-}
-
 /// Everything `compact_swap` needs from the live database, captured in one
 /// pass so the `Store` handle here goes out of scope before the shadow index
 /// is built.
@@ -3304,10 +3235,10 @@ fn prune_usage_to(live: &std::path::Path, indexed_docs: &std::collections::HashS
 /// fingerprints are still exactly correct. Overwriting them — with an empty
 /// map, say — would make the next real `rhebok index` re-read (though not
 /// re-embed; content hashes are preserved) every document for no reason.
-fn usage_for_pack(live: &std::path::Path) -> crate::usage::Map {
+fn usage_for_pack(live: &std::path::Path) -> crate::shared::domain::usage::Map {
     crate::usage::load(live).unwrap_or_else(|e| {
         eprintln!("rhebok: usage map unreadable, publishing with no decay — {e:#}");
-        crate::usage::Map::new()
+        crate::shared::domain::usage::Map::new()
     })
 }
 
@@ -3456,8 +3387,8 @@ mod tests {
         progress.started = std::time::Instant::now() - std::time::Duration::from_secs(7);
         progress.publish(false);
 
-        let read = crate::dashboard::core::stats::progress_at(&path);
-        let crate::dashboard::core::stats::Progress::Running(running) = read else {
+        let read = crate::dashboard::core::index::progress_at(&path);
+        let crate::dashboard::core::index::Progress::Running(running) = read else {
             panic!("a live writer's file must read as running: {read:?}");
         };
         assert_eq!(running.pct, 25.0);
@@ -3480,8 +3411,8 @@ mod tests {
         recognition.recognized_one();
         recognition.recognized_one();
 
-        let read = crate::dashboard::core::stats::progress_at(&path);
-        let crate::dashboard::core::stats::Progress::Running(running) = read else {
+        let read = crate::dashboard::core::index::progress_at(&path);
+        let crate::dashboard::core::index::Progress::Running(running) = read else {
             panic!("the OCR pass must read as running: {read:?}");
         };
         assert_eq!(running.phase, IndexPhase::OcrRecognize);
@@ -3498,8 +3429,8 @@ mod tests {
         let recognition = RecognitionProgress::start(path.clone(), 1);
         recognition.recognized_one();
         recognition.recognized_one();
-        let crate::dashboard::core::stats::Progress::Running(running) =
-            crate::dashboard::core::stats::progress_at(&path)
+        let crate::dashboard::core::index::Progress::Running(running) =
+            crate::dashboard::core::index::progress_at(&path)
         else {
             panic!("the OCR pass must read as running");
         };
@@ -3528,13 +3459,13 @@ mod tests {
         progress.begin_extraction(8);
         progress.advance_extraction(2);
         progress.publish(false);
-        let published: crate::dashboard::core::stats::RunningProgress =
+        let published: crate::dashboard::core::index::RunningProgress =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(published.chunks, 2);
         assert_eq!(published.pct, 25.0);
         progress.advance_extraction(6);
         progress.publish(false);
-        let published: crate::dashboard::core::stats::RunningProgress =
+        let published: crate::dashboard::core::index::RunningProgress =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!((published.chunks, published.pct), (8, 100.0));
     }
@@ -3542,7 +3473,7 @@ mod tests {
     #[test]
     fn a_progress_file_written_before_phases_reads_as_an_ordinary_index() {
         let raw = r#"{"pct":1.0,"docs_done":1,"docs_total":9,"chunks":0,"bytes_done":0,"bytes_total":0,"elapsed_s":0,"eta_s":0,"pid":1}"#;
-        let p: crate::dashboard::core::stats::RunningProgress = serde_json::from_str(raw).unwrap();
+        let p: crate::dashboard::core::index::RunningProgress = serde_json::from_str(raw).unwrap();
         assert_eq!(p.phase, IndexPhase::Index);
     }
 

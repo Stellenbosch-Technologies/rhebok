@@ -88,7 +88,7 @@ impl Pack {
             rows,
             inbound,
             lifecycles,
-            &crate::usage::Map::new(),
+            &crate::shared::domain::usage::Map::new(),
         )
     }
 
@@ -99,7 +99,7 @@ impl Pack {
         rows: Vec<(Record, Vec<f32>)>,
         inbound: &HashMap<String, u32>,
         lifecycles: &HashMap<String, status::Lifecycle>,
-        usage: &crate::usage::Map,
+        usage: &crate::shared::domain::usage::Map,
     ) -> Result<()> {
         let (recs, vecs): (Vec<Record>, Vec<Vec<f32>>) = rows.into_iter().unzip();
         // `records::Reader::find_by_chunk_id` binary-searches these rows, which
@@ -801,6 +801,21 @@ pub fn open_pack_beside(db: &Path, model_id: &str, dims: usize) -> Result<Option
         return Ok(None);
     }
     Pack::open(db, model_id, dims).map(Some).map_err(|e| {
-        crate::retrieve::PackRefused(e.context("the pack beside this index is unusable")).into()
+        crate::pack::PackRefused(e.context("the pack beside this index is unusable")).into()
     })
+}
+
+#[derive(Debug)]
+pub struct PackRefused(pub anyhow::Error);
+
+impl std::fmt::Display for PackRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:#}", self.0)
+    }
+}
+
+impl std::error::Error for PackRefused {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        None
+    }
 }

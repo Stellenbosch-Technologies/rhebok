@@ -1547,3 +1547,232 @@ fn a_memory_write_with_entities_on_leaves_the_memory_store_without_mentions_or_a
     assert_eq!(store.get_meta("entities_extractor").unwrap(), None);
     assert_eq!(store.all_mentions_edges().unwrap(), vec![]);
 }
+
+struct OllamaDown;
+
+impl rhebok::embed::Embedder for OllamaDown {
+    fn embed_documents(&self, _: &[String]) -> anyhow::Result<Vec<Vec<f32>>> {
+        anyhow::bail!("ollama down")
+    }
+    fn embed_query(&self, _: &str) -> anyhow::Result<Vec<f32>> {
+        anyhow::bail!("ollama down")
+    }
+    fn warm(&self) -> anyhow::Result<()> {
+        anyhow::bail!("ollama down")
+    }
+    fn model_id(&self) -> String {
+        "fake@4".into()
+    }
+    fn dimensions(&self) -> usize {
+        4
+    }
+}
+
+struct AnotherModel;
+
+impl rhebok::embed::Embedder for AnotherModel {
+    fn embed_documents(&self, texts: &[String]) -> anyhow::Result<Vec<Vec<f32>>> {
+        Ok(texts.iter().map(|t| common::hash_vec(t)).collect())
+    }
+    fn embed_query(&self, text: &str) -> anyhow::Result<Vec<f32>> {
+        Ok(common::hash_vec(text))
+    }
+    fn warm(&self) -> anyhow::Result<()> {
+        Ok(())
+    }
+    fn model_id(&self) -> String {
+        "other@4".into()
+    }
+    fn dimensions(&self) -> usize {
+        4
+    }
+}
+
+#[test]
+fn a_confidence_only_edit_needs_no_embedder() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("memory");
+    let first = remember_at(
+        &root,
+        &cfg4(),
+        fake(),
+        lesson("Never comment code unless asked."),
+    );
+    let Outcome::Saved { id } = first.unwrap() else {
+        panic!("the first save must be new")
+    };
+    let mut less_sure = lesson("Never comment code unless asked.");
+    less_sure.confidence = 85;
+    let edited = edit_at(&root, &cfg4(), Box::new(OllamaDown), &id, less_sure).unwrap();
+    assert!(
+        matches!(&edited, Outcome::Replaced { id: kept, .. } if *kept == id),
+        "{edited:?}"
+    );
+    let listed = list_at(&root, &Filter::default()).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].facts.confidence, 85);
+}
+
+struct Hung {
+    patient_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl rhebok::embed::Embedder for Hung {
+    fn embed_documents(&self, _: &[String]) -> anyhow::Result<Vec<Vec<f32>>> {
+        self.patient_calls
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        anyhow::bail!("timed out after 120 s")
+    }
+    fn embed_query(&self, _: &str) -> anyhow::Result<Vec<f32>> {
+        anyhow::bail!("timed out after 4 s")
+    }
+    fn warm(&self) -> anyhow::Result<()> {
+        anyhow::bail!("timed out")
+    }
+    fn model_id(&self) -> String {
+        "fake@4".into()
+    }
+    fn dimensions(&self) -> usize {
+        4
+    }
+}
+
+struct StillLoading {
+    loaded: std::sync::atomic::AtomicBool,
+}
+
+impl rhebok::embed::Embedder for StillLoading {
+    fn embed_documents(&self, texts: &[String]) -> anyhow::Result<Vec<Vec<f32>>> {
+        self.loaded.store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(texts.iter().map(|_| vec![1.0, 0.0, 0.0, 0.0]).collect())
+    }
+
+    fn embed_query(&self, _text: &str) -> anyhow::Result<Vec<f32>> {
+        anyhow::ensure!(
+            self.loaded.load(std::sync::atomic::Ordering::SeqCst),
+            "the model did not load within the short query limit"
+        );
+        Ok(vec![1.0, 0.0, 0.0, 0.0])
+    }
+
+    fn warm(&self) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    fn dimensions(&self) -> usize {
+        4
+    }
+
+    fn model_id(&self) -> String {
+        fake().model_id()
+    }
+}
+
+#[test]
+fn a_save_loads_the_model_with_the_patient_call_before_the_short_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("memory");
+    let loading = StillLoading {
+        loaded: std::sync::atomic::AtomicBool::new(false),
+    };
+    let saved = remember_at(
+        &root,
+        &cfg4(),
+        Box::new(loading),
+        lesson("Never comment code unless asked."),
+    );
+    assert!(matches!(saved, Ok(Outcome::Saved { .. })), "{saved:?}");
+}
+
+#[test]
+fn a_save_beside_other_memories_fails_on_the_short_call_when_the_embedder_hangs() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("memory");
+    let first = lesson("Never comment code unless asked.");
+    remember_at(&root, &cfg4(), fake(), first).unwrap();
+    let patient_calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let hung = Hung {
+        patient_calls: patient_calls.clone(),
+    };
+    let other = lesson("Squash the branch before the pull request opens.");
+    remember_at(&root, &cfg4(), Box::new(hung), other).unwrap_err();
+    assert_eq!(patient_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+#[test]
+fn saving_the_same_text_with_no_embedder_is_still_a_duplicate() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("memory");
+    let text = "Never comment code unless asked.";
+    let first = remember_at(&root, &cfg4(), fake(), lesson(text)).unwrap();
+    let Outcome::Saved { id } = first else {
+        panic!("the first save must be new")
+    };
+    let again = remember_at(&root, &cfg4(), Box::new(OllamaDown), lesson(text)).unwrap();
+    assert_eq!(again, Outcome::Duplicate { of: id });
+}
+
+#[test]
+fn a_store_from_another_model_refuses_a_save_and_stays_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("memory");
+    remember_at(
+        &root,
+        &cfg4(),
+        fake(),
+        lesson("Never comment code unless asked."),
+    )
+    .unwrap();
+    let manifest = rhebok::memory::pack_dir(&root).join("pack.manifest");
+    let before = std::fs::read(&manifest).unwrap();
+    let other = lesson("Squash the branch before the pull request opens.");
+    remember_at(&root, &cfg4(), Box::new(AnotherModel), other).unwrap_err();
+    assert_eq!(std::fs::read(&manifest).unwrap(), before);
+    assert_eq!(list_at(&root, &Filter::default()).unwrap().len(), 1);
+}
+
+#[test]
+fn an_edit_embeds_again_when_the_stored_vectors_belong_to_other_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("memory");
+    let text = "Never comment code unless asked.";
+    let first = remember_at(&root, &cfg4(), fake(), lesson(text)).unwrap();
+    let Outcome::Saved { id } = first else {
+        panic!("the first save must be new")
+    };
+    let saved = only(&root);
+    let document = rhebok::model::Document::new(
+        rhebok::model::SourceType::Memory,
+        &saved.uri,
+        &saved.title,
+        &saved.text,
+    );
+    let mut chunks = rhebok::chunk::Chunker::new(512, 256).chunk(&document);
+    chunks[0].embed_text = "text an older version embedded".into();
+    let vectors = vec![common::hash_vec("older"); chunks.len()];
+    let store = rhebok::store::Store::open(&rhebok::memory::store_dir(&root), 4).unwrap();
+    store
+        .replace_chunks(&saved.doc_id, &chunks, &vectors)
+        .unwrap();
+    drop(store);
+
+    let mut less_sure = lesson(text);
+    less_sure.confidence = 85;
+    edit_at(&root, &cfg4(), fake(), &id, less_sure).unwrap();
+    assert_eq!(only(&root).facts.confidence, 85);
+}
+
+#[test]
+fn a_store_from_another_model_refuses_a_save_even_when_its_pack_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("memory");
+    let first = lesson("Never comment code unless asked.");
+    remember_at(&root, &cfg4(), fake(), first).unwrap();
+    std::fs::remove_dir_all(rhebok::memory::pack_dir(&root)).unwrap();
+    let other = lesson("Squash the branch before the pull request opens.");
+    let refused = remember_at(&root, &cfg4(), Box::new(AnotherModel), other).unwrap_err();
+    assert!(refused.to_string().contains("fake@4"), "{refused:#}");
+    let store = rhebok::memory::store_dir(&root);
+    let store = rhebok::store::Store::open_existing(&store, 4).unwrap();
+    assert_eq!(store.count_documents().unwrap(), 1);
+}

@@ -298,7 +298,7 @@ fn supported(name: &str) -> Result<()> {
 }
 
 fn installed_binary() -> PathBuf {
-    crate::setup::Paths::from_env().bin
+    crate::shared::infrastructure::install_paths::Paths::from_env().bin
 }
 
 pub fn run(command: PluginCmd) -> Result<i32> {

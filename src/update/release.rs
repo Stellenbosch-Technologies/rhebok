@@ -30,8 +30,10 @@ pub fn token() -> Option<String> {
     std::env::var(TOKEN_VAR)
         .ok()
         .or_else(|| {
-            let env = crate::env_file::env_path(&crate::config::Config::config_path());
-            crate::env_file::read_lenient(&env).remove(TOKEN_VAR)
+            let env = crate::shared::infrastructure::env_file::env_path(
+                &crate::config::Config::config_path(),
+            );
+            crate::shared::infrastructure::env_file::read_lenient(&env).remove(TOKEN_VAR)
         })
         .filter(|s| !s.trim().is_empty())
 }
@@ -39,7 +41,7 @@ pub fn token() -> Option<String> {
 fn optional_token_hint() -> String {
     format!(
         "{TOKEN_VAR} is optional and only raises GitHub's rate limit; set it to any GitHub token, in your shell or in {}",
-        crate::env_file::env_path(&crate::config::Config::config_path()).display()
+        crate::shared::infrastructure::env_file::env_path(&crate::config::Config::config_path()).display()
     )
 }
 

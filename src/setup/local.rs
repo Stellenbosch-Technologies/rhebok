@@ -1,10 +1,13 @@
 use super::install::InstallReport;
-use crate::config::check::{LOCAL_GEMMA_ONLY, LOCAL_REMOTE_CONFLICT, NO_LOCAL_EMBED_BUILD};
-use crate::config::edit::{update, Outcome, Patch};
+use crate::config::edit::{update, Outcome};
 use crate::config::{Config, EmbedBackend, IndexBackend};
 use crate::embed::choice::GEMMA;
 use crate::embed::source::ModelSource;
+use crate::embed::LOCAL_GEMMA_ONLY;
+use crate::embed::LOCAL_REMOTE_CONFLICT;
+use crate::embed::NO_LOCAL_EMBED_BUILD;
 use crate::local::files::{self, FileSpec};
+use crate::shared::domain::config_patch::Patch;
 use anyhow::{bail, Context, Result};
 use std::io::Write;
 use std::path::Path;
@@ -112,7 +115,7 @@ fn configured_line(cfg: &Config) -> String {
     )
 }
 
-fn joined(errors: &[crate::config::check::FieldError]) -> String {
+fn joined(errors: &[crate::shared::domain::field_error::FieldError]) -> String {
     errors
         .iter()
         .map(|e| e.to_string())
@@ -259,8 +262,8 @@ pub fn set_up(
 pub fn indexing_line(ollama_url: &str, index_backend: IndexBackend) -> String {
     let ollama_has_the_model = index_backend != IndexBackend::Local
         && matches!(
-            super::ollama::probe(ollama_url, &[GEMMA.model.to_string()]),
-            super::ollama::OllamaState::Reachable { missing } if missing.is_empty()
+            crate::embed::ollama::probe(ollama_url, &[GEMMA.model.to_string()]),
+            crate::embed::ollama::OllamaState::Reachable { missing } if missing.is_empty()
         );
     let line = if ollama_has_the_model {
         INDEXES_WITH_OLLAMA

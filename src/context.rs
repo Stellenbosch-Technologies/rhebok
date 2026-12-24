@@ -1,5 +1,7 @@
+use crate::budget::fit_to_budget;
 use crate::config::{Config, EmbedBackend, Profile, Surface};
-use crate::hook::{spawn_remote_load, REMOTE_LOAD_WINDOW};
+use crate::embed::openai::spawn_remote_load;
+use crate::embed::openai::REMOTE_LOAD_WINDOW;
 use crate::retrieve::Retriever;
 use crate::store::Hit;
 use anyhow::Result;
@@ -72,7 +74,7 @@ impl Context {
 pub fn build(cfg: &Config, prompt: &str, cwd: Option<&Path>) -> Context {
     let profile = cfg.profile_for(Surface::Hook);
     build_with(cfg, prompt, cwd, &profile, || {
-        crate::retrieve_for_prompt_hook(cfg, &profile)
+        crate::contexts::retrieval::retrieve_for_prompt_hook(cfg, &profile)
     })
 }
 
@@ -85,7 +87,7 @@ pub fn build_for_prehook(
     let cfg = Config::load();
     let injector = cfg.prehook.injector;
     let status_style = Some(cfg.prehook.status.as_str());
-    if injector != crate::prehook::Injector::Mod {
+    if injector != crate::shared::domain::prehook_config::Injector::Mod {
         return Context {
             skipped: Some(format!("`[prehook] injector` is {}", injector.as_str())),
             injector: Some(injector.as_str()),
@@ -94,7 +96,8 @@ pub fn build_for_prehook(
         };
     }
     if let Some(s) = session {
-        let _ = crate::prehook::mark_mod_running(&Config::db_path(), s);
+        let _ =
+            crate::shared::infrastructure::prehook_markers::mark_mod_running(&Config::db_path(), s);
     }
     let profile = cfg.profile_for(Surface::Hook);
     Context {
@@ -120,7 +123,7 @@ pub fn build_with(
         .untrusted
         .as_ref()
         .map(|p| p.display().to_string());
-    if !crate::hook::should_retrieve(prompt) {
+    if !crate::context::should_retrieve(prompt) {
         return Context {
             skipped: Some("the prompt is too short to search on".to_string()),
             project,
@@ -367,7 +370,7 @@ fn gather(
     crate::usage::record_hits(&Config::db_path(), &own);
 
     Context {
-        block: crate::hook::build_context(&relevant, surface.max_tokens),
+        block: crate::context::build_context(&relevant, surface.max_tokens),
         hits: relevant[..injected].iter().map(ContextHit::from).collect(),
         notes,
         skipped: None,
@@ -378,4 +381,28 @@ fn gather(
         project: None,
         untrusted_project_file: None,
     }
+}
+
+/// Words below which a prompt carries no retrievable intent. "yes", "continue",
+/// and "now fix it" would otherwise inject noise on every turn.
+const MIN_WORDS: usize = 4;
+
+pub fn should_retrieve(prompt: &str) -> bool {
+    let p = prompt.trim();
+    if p.is_empty() {
+        return false;
+    }
+    p.split_whitespace().count() >= MIN_WORDS
+}
+
+pub fn build_context(hits: &[Hit], max_tokens: usize) -> Option<String> {
+    if hits.is_empty() {
+        return None;
+    }
+    let (body, _) = fit_to_budget(hits, max_tokens);
+
+    if body.trim().is_empty() {
+        return None;
+    }
+    Some(crate::budget::frame_context(&body))
 }

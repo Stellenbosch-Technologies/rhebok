@@ -3,8 +3,9 @@ use gpui_kit::*;
 
 use crate::widgets::baseline;
 use rhebok::dashboard::core::agents::AgentChanged;
-use rhebok::dashboard::core::{AgentRefusal, DashboardError};
+use rhebok::dashboard::core::DashboardError;
 use rhebok::setup::agents::Change;
+use rhebok::shared::domain::agent_refusal::AgentRefusal;
 
 use crate::theme::{tokens, Type, SANS};
 use crate::widgets::css_box::css_box;

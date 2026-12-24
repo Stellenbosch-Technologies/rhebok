@@ -746,7 +746,9 @@ fn a_conflict_reread_checks_the_pending_folder_again(cx: &mut TestAppContext) {
     backend
         .config_check
         .set(Ok(rhebok::dashboard::core::config::ConfigChecked {
-            errors: vec![rhebok::config::check::FieldError::new("sources", missing)],
+            errors: vec![rhebok::shared::domain::field_error::FieldError::new(
+                "sources", missing,
+            )],
             blocking: Vec::new(),
         }));
     backend.config_save.set(Err(DashboardError::ConfigChanged {

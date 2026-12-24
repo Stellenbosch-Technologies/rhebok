@@ -4,8 +4,10 @@ pub mod rare;
 pub mod rerank;
 
 use crate::config::Profile;
+use crate::embed::EmbedUnavailable;
 use crate::embed::Embedder;
 use crate::pack::Pack;
+use crate::pack::PackRefused;
 use crate::store::{Hit, Store};
 use anyhow::Result;
 use rare::{boosted, RareTerms};
@@ -76,7 +78,7 @@ pub struct StageTrace {
 pub struct Explain {
     pub stages: Vec<StageTrace>,
     /// Everything that cleared the gate AND survived diversity selection —
-    /// the list the hook hands to `hook::build_context`.
+    /// the list the hook hands to `context::build_context`.
     pub fused: Vec<HitSummary>,
     pub threshold: f32,
     /// The prefix of `fused` the surface's token budget actually admits: what
@@ -101,45 +103,6 @@ pub struct Explain {
     pub boosts: Vec<Boost>,
     pub entities: Vec<String>,
     pub elapsed_ms: u128,
-}
-
-/// The embedding model could not be reached.
-///
-/// The one retrieval failure the dashboard reports as a 200 plus a banner
-/// instead of a 503: Ollama being down is a stable runtime state the user can
-/// see and fix, while a store error mid-query (a shadow swap landing between
-/// two of this pipeline's queries) is transient and worth a retry. Without a
-/// marker on the one call that talks to Ollama, `dashboard::search` had to
-/// treat EVERY error from the pipeline as an embedding outage — and blamed
-/// Ollama for store failures it had never asked Ollama about.
-#[derive(Debug)]
-pub struct EmbedUnavailable(pub anyhow::Error);
-
-impl std::fmt::Display for EmbedUnavailable {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "embedding model unavailable: {}", self.0)
-    }
-}
-
-impl std::error::Error for EmbedUnavailable {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.0.chain().nth(1)
-    }
-}
-
-#[derive(Debug)]
-pub struct PackRefused(pub anyhow::Error);
-
-impl std::fmt::Display for PackRefused {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{:#}", self.0)
-    }
-}
-
-impl std::error::Error for PackRefused {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        None
-    }
 }
 
 /// Chunks run 1024-2048 chars; 1200 is chosen so the dashboard's "why this
@@ -268,7 +231,7 @@ impl Retriever {
             memory: None,
             memory_cfg: Default::default(),
             memory_unavailable: None,
-            now_secs: crate::memory::now_secs(),
+            now_secs: crate::shared::infrastructure::clock::now_secs(),
             scope: None,
             memory_filter: None,
             mounts: Vec::new(),
@@ -304,7 +267,7 @@ impl Retriever {
             memory: None,
             memory_cfg: Default::default(),
             memory_unavailable: None,
-            now_secs: crate::memory::now_secs(),
+            now_secs: crate::shared::infrastructure::clock::now_secs(),
             scope: None,
             memory_filter: None,
             mounts: Vec::new(),
@@ -434,7 +397,7 @@ impl Retriever {
             .is_none_or(|f| f.admits(project));
         in_scope
             && hit.memory.as_ref().is_none_or(|m| {
-                crate::memory::meets_confidence_floor(
+                crate::contexts::memory::meets_confidence_floor(
                     m.origin,
                     m.confidence,
                     self.memory_cfg.min_confidence,
@@ -461,7 +424,7 @@ impl Retriever {
 
     fn memory_decay(&self, hit: &Hit) -> f32 {
         match &hit.memory {
-            Some(f) if f.kind == crate::memory::MemoryKind::Episode => {
+            Some(f) if f.kind == crate::shared::domain::memory_facts::MemoryKind::Episode => {
                 let age_days = (self.now_secs - f.created).max(0) as f32 / 86_400.0;
                 self.memory_cfg.episode_decay(age_days)
             }
@@ -682,7 +645,7 @@ impl Retriever {
     ///
     /// `max_tokens` is the surface's injection budget, and it is what makes
     /// `injected` honest. Clearing the gate is not the same as being injected:
-    /// `hook::build_context` stops once the budget is spent, so ten gated
+    /// `context::build_context` stops once the budget is spent, so ten gated
     /// chunks are commonly three or four injected ones. `injected` is
     /// therefore the budget-admitted PREFIX of `fused`, counted by the same
     /// `hook::fit_to_budget` the hook renders with — the arithmetic exists
@@ -1218,11 +1181,11 @@ mod tests {
             inbound: 0,
             lifecycle: Default::default(),
             last_used: None,
-            memory: Some(crate::memory::MemoryFacts {
-                kind: crate::memory::MemoryKind::Lesson,
+            memory: Some(crate::shared::domain::memory_facts::MemoryFacts {
+                kind: crate::shared::domain::memory_facts::MemoryKind::Lesson,
                 created: 1_700_000_000,
                 project: None,
-                origin: crate::memory::Origin::User,
+                origin: crate::shared::domain::memory_facts::Origin::User,
                 confidence: 100,
                 session: None,
                 source_hash: None,
@@ -1279,7 +1242,7 @@ mod tests {
             memory: None,
             memory_cfg: Default::default(),
             memory_unavailable: None,
-            now_secs: crate::memory::now_secs(),
+            now_secs: crate::shared::infrastructure::clock::now_secs(),
             scope: None,
             memory_filter: None,
             mounts: Vec::new(),
@@ -1808,11 +1771,11 @@ mod tests {
     fn memory_hit(chunk_id: &str, relevance: f32) -> Hit {
         Hit {
             source_type: "memory".into(),
-            memory: Some(crate::memory::MemoryFacts {
-                kind: crate::memory::MemoryKind::Fact,
+            memory: Some(crate::shared::domain::memory_facts::MemoryFacts {
+                kind: crate::shared::domain::memory_facts::MemoryKind::Fact,
                 created: 1_700_000_000,
                 project: None,
-                origin: crate::memory::Origin::User,
+                origin: crate::shared::domain::memory_facts::Origin::User,
                 confidence: 100,
                 session: None,
                 source_hash: None,

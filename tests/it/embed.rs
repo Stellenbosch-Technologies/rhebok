@@ -212,7 +212,7 @@ fn an_embedding_outage_names_its_cause_once() {
         .context("http://host:1234 did not answer in time");
     let err = format!(
         "{:#}",
-        anyhow::Error::new(rhebok::retrieve::EmbedUnavailable(inner))
+        anyhow::Error::new(rhebok::embed::EmbedUnavailable(inner))
     );
     assert_eq!(err.matches("did not answer in time").count(), 1, "{err}");
     assert_eq!(err.matches("operation timed out").count(), 1, "{err}");

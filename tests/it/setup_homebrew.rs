@@ -2,7 +2,7 @@ use rhebok::setup::agents::AgentEnv;
 use rhebok::setup::claude::ClaudeCli;
 use rhebok::setup::install::{install, uninstall, InstallOpts, UninstallOpts};
 use rhebok::setup::migrate::{migrate, Crontab};
-use rhebok::setup::{homebrew_prefix, Paths};
+use rhebok::shared::infrastructure::install_paths::{homebrew_prefix, Paths};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 

@@ -4996,6 +4996,7 @@ dependencies = [
  "ort",
  "pdf_oxide",
  "predicates",
+ "proc-macro2",
  "pulldown-cmark",
  "rayon",
  "regex",

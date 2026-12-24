@@ -71,15 +71,14 @@ impl Skip {
             .chain()
             .find_map(|c| c.downcast_ref::<std::io::Error>())
             .map(IoCode::of);
-        let scanned =
-            e.chain().find_map(
-                |c| match c.downcast_ref::<crate::loaders::pdf::PdfError>() {
-                    Some(crate::loaders::pdf::PdfError::Scanned { ocr_attempted, .. }) => {
-                        Some(*ocr_attempted)
-                    }
-                    _ => None,
-                },
-            );
+        let scanned = e.chain().find_map(|c| {
+            match c.downcast_ref::<crate::shared::domain::pdf_error::PdfError>() {
+                Some(crate::shared::domain::pdf_error::PdfError::Scanned {
+                    ocr_attempted, ..
+                }) => Some(*ocr_attempted),
+                _ => None,
+            }
+        });
         let kind = if e.chain().any(|c| c.is::<EmptyTranscript>()) {
             SkipKind::Empty
         } else if scanned == Some(true) {
@@ -163,7 +162,7 @@ mod tests {
     #[test]
     fn a_scanned_pdf_is_split_by_whether_ocr_ran() {
         let scanned = |ocr_attempted| {
-            let e = anyhow::Error::new(crate::loaders::pdf::PdfError::Scanned {
+            let e = anyhow::Error::new(crate::shared::domain::pdf_error::PdfError::Scanned {
                 path: "/n/s.pdf".into(),
                 ocr_attempted,
             });

@@ -1,8 +1,8 @@
 use crate::common::FakeEmbedder;
 use rhebok::config::Config;
-use rhebok::entities::EXTRACTOR_KINDS;
 use rhebok::index::{IndexStats, Indexer};
 use rhebok::model::{Document, SourceType};
+use rhebok::shared::domain::entity_names::EXTRACTOR_KINDS;
 use rhebok::store::Store;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};

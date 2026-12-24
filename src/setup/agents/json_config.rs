@@ -372,7 +372,7 @@ impl McpJsonAgent<'_> {
             return Ok(change);
         }
         if remove_server_named(&mut loaded.doc, LEGACY_SERVER_NAME) {
-            crate::setup::migrate::adopt_legacy_backup(self.file);
+            crate::setup::agents::files::adopt_legacy_backup(self.file);
         }
         upsert_server(&mut loaded.doc, &bin, self.extra).map_err(|e| shape_error(self.file, &e))?;
         if let Some(h) = &self.hook {

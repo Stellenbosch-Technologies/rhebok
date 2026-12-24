@@ -1,6 +1,9 @@
 use crate::common;
 use assert_cmd::Command;
-use rhebok::prehook::{command_hook_injects, mark_mod_running, marker, prompt_injectors, Injector};
+use rhebok::prehook::{command_hook_injects, prompt_injectors};
+use rhebok::shared::domain::prehook_config::Injector;
+use rhebok::shared::infrastructure::prehook_markers::mark_mod_running;
+use rhebok::shared::infrastructure::prehook_markers::marker;
 use std::path::{Path, PathBuf};
 
 struct Sandbox {

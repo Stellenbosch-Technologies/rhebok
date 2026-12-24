@@ -1,5 +1,5 @@
 use crate::config::{Config, EmbedBackend};
-use crate::loaders::ocr::EngineKind;
+use crate::shared::domain::ocr_engine::EngineKind;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 

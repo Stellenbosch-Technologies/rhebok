@@ -1,3 +1,8 @@
+use crate::shared::domain::project_rules::validate_rules;
+use crate::shared::domain::project_rules::MemoryScope;
+use crate::shared::domain::project_rules::ProjectConfig;
+use crate::shared::domain::project_rules::SliceConfig;
+use crate::shared::domain::project_rules::SLICE_FILE;
 use anyhow::{bail, Context as _, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -6,53 +11,9 @@ use std::path::{Path, PathBuf};
 
 pub const REPO_FILE: &str = ".rhebok/project.toml";
 pub const LEGACY_REPO_FILE: &str = ".br8n/project.toml";
-pub const PROJECT_KEYS: &[&str] = &[
-    "roots", "include", "exclude", "memories", "imports", "slices",
-];
 pub const REPO_KEYS: &[&str] = &[
     "name", "include", "exclude", "memories", "imports", "slices",
 ];
-pub const SLICE_KEYS: &[&str] = &["include", "exclude"];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum MemoryScope {
-    #[default]
-    Both,
-    Project,
-    Global,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SliceConfig {
-    #[serde(default)]
-    pub include: Vec<String>,
-    #[serde(default)]
-    pub exclude: Vec<String>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProjectConfig {
-    #[serde(default)]
-    pub roots: Vec<PathBuf>,
-    #[serde(default)]
-    pub include: Vec<String>,
-    #[serde(default)]
-    pub exclude: Vec<String>,
-    #[serde(default)]
-    pub memories: MemoryScope,
-    #[serde(default)]
-    pub imports: Vec<String>,
-    #[serde(default)]
-    pub slices: BTreeMap<String, SliceConfig>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MountConfig {
-    pub path: PathBuf,
-}
-
-pub const SLICE_FILE: &str = "slice.json";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SliceManifest {
@@ -76,62 +37,6 @@ pub struct RepoProjectFile {
     pub imports: Vec<String>,
     #[serde(default)]
     pub slices: BTreeMap<String, SliceConfig>,
-}
-
-#[derive(Debug, Clone)]
-pub enum Rule {
-    Uri(globset::GlobMatcher),
-    Tag(String),
-    Type(String),
-    Agent(String),
-}
-
-pub const AGENTS: &[&str] = &["claude", "codex"];
-
-impl Rule {
-    pub fn parse(text: &str) -> Result<Rule> {
-        let text = text.trim();
-        if let Some(tag) = text.strip_prefix("tag:") {
-            return non_empty(tag, text).map(|t| Rule::Tag(t.to_string()));
-        }
-        if let Some(kind) = text.strip_prefix("type:") {
-            return non_empty(kind, text).map(|t| Rule::Type(t.to_string()));
-        }
-        if let Some(agent) = text.strip_prefix("agent:") {
-            if !AGENTS.contains(&agent) {
-                bail!("`{text}`: agent must be one of {}", AGENTS.join(", "));
-            }
-            return Ok(Rule::Agent(agent.to_string()));
-        }
-        if !text.contains("://") {
-            bail!(
-                "`{text}` is not a rule: write a URI glob (`file:///notes/**`), \
-                 `tag:<tag>`, `type:<source type>` or `agent:claude|codex`"
-            );
-        }
-        let glob = globset::GlobBuilder::new(&expand_uri_tilde(text))
-            .literal_separator(true)
-            .build()
-            .with_context(|| format!("`{text}` is not a valid glob"))?;
-        Ok(Rule::Uri(glob.compile_matcher()))
-    }
-}
-
-fn non_empty<'a>(value: &'a str, whole: &str) -> Result<&'a str> {
-    if value.trim().is_empty() {
-        bail!("`{whole}` names nothing after the colon");
-    }
-    Ok(value.trim())
-}
-
-fn expand_uri_tilde(uri: &str) -> String {
-    let Some(rest) = uri.strip_prefix("file://~") else {
-        return uri.to_string();
-    };
-    let home = directories::BaseDirs::new()
-        .map(|b| b.home_dir().to_string_lossy().into_owned())
-        .unwrap_or_default();
-    format!("file://{home}{rest}")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -323,21 +228,6 @@ pub fn trust_in(store: &Path, target: &Path) -> Result<PathBuf> {
     std::fs::write(&tmp, serde_json::to_string_pretty(&all)?)?;
     std::fs::rename(&tmp, store)?;
     Ok(file)
-}
-
-fn rule_errors(prefix: &str, rules: &[String], out: &mut Vec<String>) {
-    for rule in rules {
-        if let Err(e) = Rule::parse(rule) {
-            out.push(format!("{prefix}: {e:#}"));
-        }
-    }
-}
-
-pub fn validate_rules(prefix: &str, include: &[String], exclude: &[String]) -> Vec<String> {
-    let mut out = Vec::new();
-    rule_errors(&format!("{prefix}.include"), include, &mut out);
-    rule_errors(&format!("{prefix}.exclude"), exclude, &mut out);
-    out
 }
 
 pub fn validate_repo(repo: &RepoProjectFile) -> std::result::Result<(), Vec<String>> {
@@ -632,7 +522,7 @@ pub fn export(
     )?;
     let slice = SliceManifest {
         name: name.to_string(),
-        exported_at: crate::memory::now_secs(),
+        exported_at: crate::shared::infrastructure::clock::now_secs(),
         documents: plan.documents.len(),
         chunks: plan.rows.len(),
         transcripts_left_out: plan.transcripts_left_out,

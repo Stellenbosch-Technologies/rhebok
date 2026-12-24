@@ -1,7 +1,8 @@
 use crate::common;
+use rhebok::context::build_context;
+use rhebok::context::should_retrieve;
 
 use assert_cmd::Command;
-use rhebok::hook::{build_context, should_retrieve};
 use rhebok::store::Hit;
 
 fn hook(tmp: &std::path::Path, stdin: &str) -> assert_cmd::assert::Assert {

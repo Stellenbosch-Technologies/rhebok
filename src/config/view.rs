@@ -1,7 +1,7 @@
 use super::check::check;
 use super::edit::{etag_of, read_document};
 use super::{Config, Surface};
-use crate::env_file::{self, MODEL_VAR, TOKEN_VAR, URL_VAR};
+use crate::shared::infrastructure::env_file::{self, MODEL_VAR, TOKEN_VAR, URL_VAR};
 use anyhow::Result;
 use serde_json::{json, Value};
 use std::path::Path;

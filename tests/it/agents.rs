@@ -1,13 +1,14 @@
 use clap::ValueEnum;
 use rhebok::dashboard::core::agents::{self as core_agents, AgentChanged, AgentRequest};
-use rhebok::dashboard::core::{AgentRefusal, DashboardError};
+use rhebok::dashboard::core::DashboardError;
 use rhebok::hook::PromptAgent;
 use rhebok::setup::agents::files::{backup_path, Unparseable};
 use rhebok::setup::agents::{
     self, api, claude_desktop, claude_desktop::ClaudeDesktop, codex, codex::Codex, cursor::Cursor,
     gemini::Gemini, hermes::Hermes, Agent, AgentEnv, AgentError, AgentId, ConnectOptions, Status,
 };
-use rhebok::setup::Paths;
+use rhebok::shared::domain::agent_refusal::AgentRefusal;
+use rhebok::shared::infrastructure::install_paths::Paths;
 use std::path::{Path, PathBuf};
 
 fn request(id: &str) -> AgentRequest {
