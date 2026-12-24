@@ -85,7 +85,8 @@ see [Ranking weights](configuration.md#ranking-weights).
   and `rhebok_list_related` results, the heading line starts with `heading: ` and
   the link line with `source: `. So no line of retrieved text can pass as a
   header, and no line in the block can pass as a memory line that rhebok
-  wrote. The title, heading and link lines are not quoted, but they come from
+  wrote. Under `Connected notes:`, the title after `connected to: ` is a note's
+  title too. The title, heading and link lines are not quoted, but they come from
   the document too: a note's front matter or headings, or a fetched page's
   title. Everything between the fixed line and the end of the block is data,
   except the `(memory: …)` line described below. Everything after the fixed

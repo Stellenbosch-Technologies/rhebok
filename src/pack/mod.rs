@@ -18,7 +18,7 @@ pub mod used;
 pub mod vectors;
 
 use anyhow::{Context, Result};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use manifest::Manifest;
@@ -476,6 +476,55 @@ impl Pack {
             .into_iter()
             .map(|row| self.hydrate(row as usize))
             .collect()
+    }
+
+    pub fn linked_notes(
+        &self,
+        results: &[&str],
+        q: &[f32],
+        scope: Option<&scope::RowSet>,
+    ) -> Result<Vec<(Record, f32, usize)>> {
+        const FOLLOWED: usize = 5;
+        let graph = self.graph.as_ref().context("this index has no links")?;
+        let Some(vecs) = self.vecs.as_ref().filter(|_| !q.is_empty()) else {
+            return Ok(Vec::new());
+        };
+        let links = graph.document_links()?;
+        let mut seen = HashSet::new();
+        let mut followed = Vec::new();
+        for (result, chunk_id) in results.iter().enumerate() {
+            if let Some(row) = self.recs.find_by_chunk_id(chunk_id)? {
+                let doc = graph.doc_of(row as u32)?;
+                let near = links
+                    .get(doc as usize)
+                    .context("pack.graph names a document it does not have")?;
+                if seen.insert(doc) && !near.is_index_page() {
+                    followed.push((near, result));
+                }
+            }
+        }
+        let mut via = HashMap::new();
+        for (near, result) in followed.into_iter().take(FOLLOWED) {
+            for linked in near.to.iter().chain(&near.from) {
+                if seen.insert(*linked) && !links[*linked as usize].is_index_page() {
+                    via.insert(*linked, result);
+                }
+            }
+        }
+        let mut rows_of: HashMap<u32, Vec<usize>> = HashMap::new();
+        for row in (0..self.rows()).filter(|row| scope.is_none_or(|s| s.contains(*row))) {
+            let doc = graph.doc_of(row as u32)?;
+            if via.contains_key(&doc) {
+                rows_of.entry(doc).or_default().push(row);
+            }
+        }
+        let mut notes = Vec::with_capacity(rows_of.len());
+        for (doc, rows) in rows_of {
+            for (row, relevance) in vecs.exact(q, 1, rows.into_iter())? {
+                notes.push((self.hydrate(row)?, relevance, via[&doc]));
+            }
+        }
+        Ok(notes)
     }
 
     pub fn vector(&self, row: usize) -> Result<Option<Vec<f32>>> {

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **An agent's search can return linked notes too.** With `follow_links` set to
+  true, `rhebok_search_knowledge` adds up to three notes linked to the best
+  results, in a separate "Connected notes" section. The results do not change.
+  See [Notes linked to a result](docs/usage.md#notes-linked-to-a-result).
+
 - **`rhebok bench` can score questions that need several notes.** A golden case
   may name every note its question needs with `expect_all`. These cases get a
   table of their own at tiers 2, 3 and 4 and are not counted in recall@5. See
