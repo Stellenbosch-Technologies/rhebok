@@ -1,3 +1,4 @@
+pub mod connected;
 pub mod fusion;
 pub mod rare;
 pub mod rerank;
@@ -41,6 +42,7 @@ pub struct StageReport {
     pub rare_terms: Vec<(String, f32)>,
     pub boosts: Vec<Boost>,
     pub entities: Vec<String>,
+    pub query_vector: Vec<f32>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -781,6 +783,7 @@ impl Retriever {
         } else {
             Vec::new()
         };
+        report.query_vector = qv.clone();
         report.memory_unavailable = self.memory_unavailable.clone();
         // Both paths set `relevance` from a real cosine, which is the only
         // signal the gate may read. Nothing else in this function may write it.

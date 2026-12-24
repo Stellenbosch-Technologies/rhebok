@@ -55,6 +55,20 @@ The agent reaches the same index through MCP tools:
 In 0.2.3 and earlier the tools had shorter names, such as `rhebok_search`. The old
 names still answer, but only the new ones are listed.
 
+### Notes linked to a result
+
+Some answers sit in two notes that link to each other, and only one of them
+reads like the question. An agent can set `follow_links` to true in
+`rhebok_search_knowledge` to also get up to three notes linked to its best
+results, each with the passage closest to the question. They come after the
+results, which stay the same.
+
+A link counts in either direction, so a note that a result replaced can come back
+too, marked as superseded. rhebok follows links from the best five documents. A
+page with more than 25 links in or more than 50 links out is usually an index, so
+it is never returned, and the next result takes its place. Linked notes can be
+less relevant than any result, and the relevance gate does not apply to them.
+
 ## Memory
 
 Alongside retrieval over your files, `rhebok` keeps durable memories: things

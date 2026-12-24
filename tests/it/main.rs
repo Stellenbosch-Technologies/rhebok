@@ -33,6 +33,7 @@ mod chunk;
 mod cli;
 mod compact_backlog;
 mod config_edit;
+mod connected;
 mod context_cli;
 mod dashboard_core;
 mod digests;

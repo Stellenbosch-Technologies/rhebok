@@ -221,6 +221,18 @@ fn push_lists(words: &mut Vec<u32>, lists: &[BTreeSet<u32>]) -> Result<()> {
     Ok(())
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct DocumentLinks {
+    pub to: Vec<u32>,
+    pub from: Vec<u32>,
+}
+
+impl DocumentLinks {
+    pub fn is_index_page(&self) -> bool {
+        self.to.len() > 50 || self.from.len() > 25
+    }
+}
+
 pub struct Reader {
     map: Mmap,
     header: usize,
@@ -315,9 +327,20 @@ impl Reader {
         Ok(u32::from_le_bytes(bytes.try_into().unwrap()))
     }
 
-    fn doc_of(&self, row: u32) -> Result<u32> {
+    pub fn doc_of(&self, row: u32) -> Result<u32> {
         anyhow::ensure!((row as usize) < self.rows, "pack.graph has no row {row}");
         self.word(row as usize)
+    }
+
+    pub fn document_links(&self) -> Result<Vec<DocumentLinks>> {
+        let mut all = vec![DocumentLinks::default(); self.docs];
+        for doc in 0..self.docs as u32 {
+            for target in self.links(doc)? {
+                all[doc as usize].to.push(target);
+                all[target as usize].from.push(doc);
+            }
+        }
+        Ok(all)
     }
 
     fn ord_of(&self, row: u32) -> Result<u32> {
