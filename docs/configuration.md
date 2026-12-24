@@ -76,11 +76,12 @@ Codex CLI sessions are indexed the same way, from `$CODEX_HOME/sessions`
 ten-minute settle rule, the same `index_transcripts_max_age_days` limit, the
 same ranking weight and decay as Claude Code transcripts, and finished ones are
 distilled into episodes too. Each one keeps what was said by you and by Codex,
-plus a one-line marker for each tool call and the first 600 characters of its
-output; the model's reasoning, and the instructions and environment context
-Codex injects into every session, are left out. The graph and the Health tab
-say which agent a session came from. `index_transcripts = false` turns off
-both agents' sessions; to decline only Codex's:
+plus a marker for each tool call and the first 600 characters of its output
+(up to 4,000 in a session that Codex imported from another agent); the model's
+reasoning, and the instructions and environment context Codex injects into
+every session, are left out. The graph and the Health tab say which agent a
+session came from. `index_transcripts = false` turns off both agents'
+sessions; to decline only Codex's:
 
 ```toml
 index_codex_sessions = false

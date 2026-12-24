@@ -1,6 +1,7 @@
 use super::transcript::{mentioned_files, result_line, tool_line, TOOL_TARGET_KEYS};
 use crate::shared::domain::model::{Document, SourceType};
 use crate::shared::domain::session_agent::SessionAgent;
+use crate::shared::domain::session_turn::{SessionTurn, TurnPart};
 use anyhow::Result;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -13,28 +14,31 @@ struct Session {
     project: String,
     started: String,
     first_timestamp: String,
-    sections: Vec<(&'static str, Vec<String>)>,
+    turns: Vec<SessionTurn>,
 }
 
 impl Session {
-    fn message(&mut self, role: &'static str, text: String) {
-        self.sections.push((role, vec![text]));
+    fn message(&mut self, role: &str, text: String) {
+        self.turns
+            .push(SessionTurn::new(role, vec![TurnPart::Typed(text)]));
     }
 
     fn tool(&mut self, line: String) {
-        match self.sections.last_mut() {
-            Some(("assistant", lines)) => lines.push(line),
-            _ => self.sections.push(("assistant", vec![line])),
+        let part = TurnPart::Tool(line);
+        match self.turns.last_mut() {
+            Some(turn) if turn.role == "assistant" => turn.parts.push(part),
+            _ => self.turns.push(SessionTurn::new("assistant", vec![part])),
         }
     }
 
     fn markdown(&self) -> String {
         let mut md = String::new();
-        for (turn, (role, lines)) in self.sections.iter().enumerate() {
+        for (i, turn) in self.turns.iter().enumerate() {
             md.push_str(&format!(
-                "## {role} (turn {})\n\n{}\n\n",
-                turn + 1,
-                lines.join("\n").trim()
+                "## {} (turn {})\n\n{}\n\n",
+                turn.role,
+                i + 1,
+                turn.text().trim()
             ));
         }
         md
@@ -47,6 +51,10 @@ impl CodexSessionLoader {
     }
 
     pub fn load_session(path: &Path) -> Result<Document> {
+        Ok(Self::load_session_with_turns(path)?.0)
+    }
+
+    pub fn load_session_with_turns(path: &Path) -> Result<(Document, Vec<SessionTurn>)> {
         let raw = std::fs::read_to_string(path)?;
         let mut session = Session::default();
         for line in raw.lines().filter(|l| !l.trim().is_empty()) {
@@ -92,7 +100,7 @@ impl CodexSessionLoader {
             "agent": SessionAgent::Codex.id(),
             "session_id": id,
         });
-        Ok(doc)
+        Ok((doc, session.turns))
     }
 }
 

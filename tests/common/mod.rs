@@ -339,7 +339,15 @@ pub fn fake_ollama_generate(response: &'static str) -> String {
 }
 
 pub fn fake_ollama_generate_reply(reply: serde_json::Value) -> String {
+    fake_ollama_recording_prompts(reply).0
+}
+
+pub fn fake_ollama_recording_prompts(
+    reply: serde_json::Value,
+) -> (String, Arc<Mutex<Vec<String>>>) {
     let reply = reply.to_string();
+    let prompts = Arc::new(Mutex::new(Vec::new()));
+    let recorded = prompts.clone();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind fake ollama");
     let addr = listener.local_addr().expect("fake ollama addr");
     std::thread::spawn(move || {
@@ -373,6 +381,7 @@ pub fn fake_ollama_generate_reply(reply: serde_json::Value) -> String {
             }
             let head = String::from_utf8_lossy(&received);
             let body = if head.starts_with("POST /api/generate") {
+                recorded.lock().unwrap().extend(prompt_in(&received));
                 reply.clone()
             } else {
                 let inputs = received
@@ -396,7 +405,13 @@ pub fn fake_ollama_generate_reply(reply: serde_json::Value) -> String {
             let _ = stream.write_all(resp.as_bytes());
         }
     });
-    format!("http://{addr}")
+    (format!("http://{addr}"), prompts)
+}
+
+fn prompt_in(request: &[u8]) -> Option<String> {
+    let headers_end = request.windows(4).position(|w| w == b"\r\n\r\n")?;
+    let body: serde_json::Value = serde_json::from_slice(&request[headers_end + 4..]).ok()?;
+    body["prompt"].as_str().map(str::to_string)
 }
 
 /// Deterministic stand-in so indexing tests never need Ollama. Counts calls to

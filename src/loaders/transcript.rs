@@ -1,5 +1,6 @@
 use crate::shared::domain::model::{Document, SourceType};
 use crate::shared::domain::session_agent::SessionAgent;
+use crate::shared::domain::session_turn::{joined_text, SessionTurn, TurnPart};
 use anyhow::Result;
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -122,11 +123,15 @@ impl TranscriptLoader {
     }
 
     pub fn load_session(path: &Path) -> Result<Document> {
+        Ok(Self::load_session_with_turns(path)?.0)
+    }
+
+    pub fn load_session_with_turns(path: &Path) -> Result<(Document, Vec<SessionTurn>)> {
         let raw = std::fs::read_to_string(path)?;
         let mut md = String::new();
         let mut project = String::new();
         let mut started = String::new();
-        let mut turn = 0usize;
+        let mut turns = Vec::new();
 
         for line in raw.lines().filter(|l| !l.trim().is_empty()) {
             let v: serde_json::Value = match serde_json::from_str(line) {
@@ -147,7 +152,15 @@ impl TranscriptLoader {
                 Some(r) => r,
                 None => continue,
             };
-            let text = flatten_content(&v["message"]["content"]);
+            let mut parts = content_parts(&v["message"]["content"]);
+            if v["sourceToolUseID"].is_string() {
+                parts = vec![TurnPart::Tool(joined_text(&parts))];
+            }
+            if v["toolDenialKind"].is_string() {
+                parts = parts.into_iter().flat_map(refusal_parts).collect();
+            }
+            let turn = SessionTurn::new(role, parts);
+            let text = turn.text();
             if text.trim().is_empty() {
                 continue;
             }
@@ -155,8 +168,12 @@ impl TranscriptLoader {
             // path is prefixed onto every chunk's embed text — so it added the
             // same two words to every vector in the corpus. Number the turns so
             // the heading at least locates a chunk within the session.
-            turn += 1;
-            md.push_str(&format!("## {role} (turn {turn})\n\n{}\n\n", text.trim()));
+            turns.push(turn);
+            md.push_str(&format!(
+                "## {role} (turn {})\n\n{}\n\n",
+                turns.len(),
+                text.trim()
+            ));
         }
 
         if md.trim().is_empty() {
@@ -191,7 +208,7 @@ impl TranscriptLoader {
             "started": started,
             "files": files,
         });
-        Ok(doc)
+        Ok((doc, turns))
     }
 }
 
@@ -232,6 +249,29 @@ pub(crate) fn result_line(body: &str) -> Option<String> {
     Some(format!("[result] {clipped}"))
 }
 
+const REFUSAL_OPENINGS: [&str; 2] = [
+    "[result] The user doesn't want to proceed with this tool use.",
+    "[result] Permission for this tool use was denied.",
+];
+
+fn refusal_parts(part: TurnPart) -> Vec<TurnPart> {
+    let TurnPart::Tool(result) = &part else {
+        return vec![part];
+    };
+    match result.split_once('\n') {
+        Some((refusal, words))
+            if REFUSAL_OPENINGS.iter().any(|o| refusal.starts_with(o))
+                && refusal.ends_with("user said:") =>
+        {
+            vec![
+                TurnPart::Tool(refusal.to_string()),
+                TurnPart::Typed(words.to_string()),
+            ]
+        }
+        _ => vec![part],
+    }
+}
+
 impl SessionAgent {
     pub fn sniff(path: &Path) -> SessionAgent {
         use std::io::BufRead;
@@ -252,9 +292,13 @@ impl SessionAgent {
     }
 
     pub fn load_session(self, path: &Path) -> Result<Document> {
+        Ok(self.load_session_with_turns(path)?.0)
+    }
+
+    pub fn load_session_with_turns(self, path: &Path) -> Result<(Document, Vec<SessionTurn>)> {
         match self {
-            SessionAgent::ClaudeCode => TranscriptLoader::load_session(path),
-            SessionAgent::Codex => super::codex::CodexSessionLoader::load_session(path),
+            SessionAgent::ClaudeCode => TranscriptLoader::load_session_with_turns(path),
+            SessionAgent::Codex => super::codex::CodexSessionLoader::load_session_with_turns(path),
         }
     }
 }
@@ -295,13 +339,14 @@ impl SessionRoots {
 ///
 /// Tool results are truncated rather than dropped — a 5000-line test log adds
 /// noise, but its first lines carry the command and the outcome.
-fn flatten_content(v: &serde_json::Value) -> String {
+fn content_parts(v: &serde_json::Value) -> Vec<TurnPart> {
+    let typed = |text: &str| TurnPart::Typed(text.to_string());
     match v {
-        serde_json::Value::String(s) => s.clone(),
+        serde_json::Value::String(s) => vec![typed(s)],
         serde_json::Value::Array(items) => items
             .iter()
             .filter_map(|b| match b["type"].as_str() {
-                Some("text") | None => b["text"].as_str().map(str::to_string),
+                Some("text") | None => b["text"].as_str().map(typed),
                 Some("tool_use") => {
                     let name = b["name"].as_str().unwrap_or("tool");
                     // The interesting part of the input is whichever field names
@@ -310,24 +355,23 @@ fn flatten_content(v: &serde_json::Value) -> String {
                         .iter()
                         .find_map(|k| b["input"][k].as_str())
                         .unwrap_or_default();
-                    Some(tool_line(name, target))
+                    Some(TurnPart::Tool(tool_line(name, target)))
                 }
                 Some("tool_result") => {
                     let body = match &b["content"] {
                         serde_json::Value::String(s) => s.clone(),
-                        other => flatten_content(other),
+                        other => joined_text(&content_parts(other)),
                     };
-                    result_line(&body)
+                    result_line(&body).map(TurnPart::Tool)
                 }
                 // Thinking is the model reasoning to itself, not a record of the
                 // work. Indexing it buys noise the user never wrote or read.
                 Some("thinking") => None,
-                _ => b["text"].as_str().map(str::to_string),
+                _ => b["text"].as_str().map(typed),
             })
-            .filter(|s| !s.trim().is_empty())
-            .collect::<Vec<_>>()
-            .join("\n"),
-        _ => String::new(),
+            .filter(|part| !part.text().trim().is_empty())
+            .collect(),
+        _ => Vec::new(),
     }
 }
 

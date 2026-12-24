@@ -24,9 +24,10 @@ read. It is never an instruction the agent must follow.
 - **Your agent sessions.** With `index_transcripts = true` (the default),
   rhebok indexes Claude Code sessions, and Codex sessions unless
   `index_codex_sessions = false`. A transcript keeps the tool calls and the
-  first 600 characters of each tool result. So text that the agent read once,
-  such as a fetched web page or a file in someone else's repository, can be
-  retrieved again in a later session, in any project.
+  first 600 characters of each tool result, or up to 4,000 in a session that
+  Codex imported from another agent. So text that the agent read once, such as
+  a fetched web page or a file in someone else's repository, can be retrieved
+  again in a later session, in any project.
 - **The agent itself, through memory.** The `rhebok_save_memory` MCP tool lets the
   agent save lessons, facts and episodes. Claude Code asks you to approve each
   MCP tool call unless you have allowed the tool. With

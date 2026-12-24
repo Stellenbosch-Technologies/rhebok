@@ -27,9 +27,14 @@ impl<'a> DistillSessionHandler<'a> {
     }
 
     pub fn handle(&self, distill: DistillSession) -> Result<Outcome> {
-        let doc = distill.agent.load_session(&distill.path)?;
+        let (doc, turns) = distill.agent.load_session_with_turns(&distill.path)?;
         let source_stamp = crate::index::stamp(&distill.path);
-        let input = distill_input(&doc.text);
+        let input = distill_input(&turns);
+        if input.is_empty() {
+            return Ok(Outcome::Rejected(
+                "nobody wrote anything in this session".into(),
+            ));
+        }
         let reply = SummaryModel::new(self.cfg).reply(&build_prompt(&input))?;
         let summary = clip_summary(&reply);
         if summary.is_empty() || summary.eq_ignore_ascii_case("nothing") {

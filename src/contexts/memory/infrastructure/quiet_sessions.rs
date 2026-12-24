@@ -1,4 +1,5 @@
 use crate::config::Config;
+use crate::contexts::memory::domain::session_digest::distill_input;
 use crate::loaders::transcript::SessionRoots;
 use crate::shared::domain::model::Document;
 use crate::shared::domain::session_agent::SessionAgent;
@@ -73,13 +74,16 @@ fn candidates_in(
                 continue;
             }
         }
-        let Ok(doc) = agent.load_session(p) else {
+        let Ok((doc, turns)) = agent.load_session_with_turns(p) else {
             continue;
         };
         if known
             .get(&doc.uri)
             .is_some_and(|k| k.source_hash == doc.content_hash)
         {
+            continue;
+        }
+        if distill_input(&turns).is_empty() {
             continue;
         }
         out.push((p.to_path_buf(), doc));

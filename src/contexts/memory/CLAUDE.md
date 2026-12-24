@@ -29,6 +29,27 @@ republishes it from the store.
 global ones, and a project's memories replace that project's. Two folders of
 one configured project are the same scope.
 
+**A session is summarized from its turns, never from its indexed text.** In
+the indexed text only the first line of a tool call or a result carries a
+marker. The lines after it look like typed text, and a line such as
+`## user` in a command's output looks like a new turn. So the loaders also
+return the turns (`load_session_with_turns`), with typed parts and tool parts
+apart, and `distill_input` keeps only the typed ones.
+`tests/it/memory_distill.rs` pins what the model is sent.
+
+Two fields in a Claude Code session file say who wrote a text. A line with
+`sourceToolUseID` is a skill that the agent loaded, so it is a tool part.
+`isMeta` is not enough for that: a skill that the user started has it too, and
+its text can hold the only copy of what they typed after the skill's name. A
+line with `toolDenialKind` is a call that was refused, cancelled or stopped,
+so its result can still hold output. Only what follows Claude Code's own
+refusal sentence, which ends with "user said:", was typed by the user.
+
+Some output sits inside a message, for example a `<task-notification>`, or a
+tool call in a session that Codex imported. `TOOL_BLOCKS` lists those blocks.
+People also quote these tags, so a block counts only if it is closed and
+starts a line or follows another block.
+
 **Lessons say who saved them, and none claims the user's authority.**
 `rhebok_save_memory` lets the agent write lessons itself. So the SessionStart
 `<rhebok-lessons>` block (`LESSONS_HEADER` in `application/queries/show_lessons.rs`) says the

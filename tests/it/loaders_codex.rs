@@ -8,6 +8,7 @@ use rhebok::loaders::transcript::SessionRoots;
 use rhebok::memory::distill::{candidates, distill_input, distill_pending_at};
 use rhebok::memory::{list_at, Filter, MemoryKind};
 use rhebok::shared::domain::model::SourceType;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -178,13 +179,42 @@ fn tool_calls_are_one_line_markers_and_outputs_are_clipped_like_claude_code_sess
 }
 
 #[test]
+fn a_multi_line_command_and_a_short_output_are_indexed_in_full() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rollout-multi-line.jsonl");
+    let item = |payload: Value| json!({ "type": "response_item", "payload": payload }).to_string();
+    let message = |role: &str, text: &str| {
+        item(
+            json!({ "type": "message", "role": role, "content": [{ "type": "text", "text": text }] }),
+        )
+    };
+    let command = json!({ "command": ["bash", "-lc", "tail -n 2 nightly.log |\n  sort"] });
+    let lines = [
+        message("user", "Read the log."),
+        item(json!({ "type": "function_call", "name": "shell", "arguments": command.to_string() })),
+        item(json!({ "type": "function_call_output", "output": "disk full\njob failed\n" })),
+        message("assistant", "The disk is full."),
+        item(json!({ "type": "web_search_call", "action": { "query": "disk alarm" } })),
+    ];
+    std::fs::write(&path, lines.join("\n")).unwrap();
+
+    assert_eq!(
+        CodexSessionLoader::load_session(&path).unwrap().text,
+        "## user (turn 1)\n\nRead the log.\n\n\
+         ## assistant (turn 2)\n\n[tool: shell tail -n 2 nightly.log |\n  sort]\n[result] disk full\njob failed\n\n\
+         ## assistant (turn 3)\n\nThe disk is full.\n[tool: web_search disk alarm]\n\n"
+    );
+}
+
+#[test]
 fn distillation_input_from_a_rollout_keeps_both_sides_and_drops_the_tools() {
-    let doc = CodexSessionLoader::load_session(Path::new(FIXTURE)).unwrap();
-    let input = distill_input(&doc.text);
+    let (_, turns) = CodexSessionLoader::load_session_with_turns(Path::new(FIXTURE)).unwrap();
+    let input = distill_input(&turns);
     assert!(input.contains("User: Why does the harbour scheduler"));
     assert!(input.contains("Assistant: The cutoff used UTC midnight"));
     assert!(!input.contains("[tool:"));
     assert!(!input.contains("[result]"));
+    assert!(!input.contains("M src/scheduler.rs"), "{input}");
 }
 
 #[test]

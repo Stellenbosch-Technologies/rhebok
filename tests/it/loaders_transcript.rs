@@ -1,5 +1,6 @@
 use rhebok::loaders::transcript::TranscriptLoader;
 use rhebok::shared::domain::model::SourceType;
+use serde_json::json;
 
 #[test]
 fn one_document_per_session_with_project_metadata() {
@@ -28,6 +29,74 @@ fn assistant_content_blocks_are_flattened_to_text() {
     assert!(
         !d.text.contains("\"type\":\"text\""),
         "raw json must not leak into the index"
+    );
+}
+
+#[test]
+fn a_multi_line_command_and_a_short_output_are_indexed_in_full() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s.jsonl");
+    let lines = [
+        json!({ "message": { "role": "system", "content": "Session started." } }),
+        json!({ "message": { "role": "assistant", "content": [
+            { "type": "thinking", "thinking": "Where is the log?" }
+        ] } }),
+        json!({ "message": { "role": "assistant", "content": [
+            { "type": "text", "text": "I'll read the log." },
+            { "type": "tool_use", "name": "Bash", "input": { "command": "tail -n 2 nightly.log |\n  sort" } }
+        ] } }),
+        json!({ "message": { "role": "user", "content": [
+            { "type": "tool_result", "content": [
+                { "type": "text", "text": "disk full" },
+                { "type": "text", "text": "job failed" }
+            ] },
+            { "type": "text", "text": "Check the alarm.\n" }
+        ] } }),
+    ];
+    std::fs::write(&path, lines.map(|l| l.to_string()).join("\n")).unwrap();
+
+    assert_eq!(
+        TranscriptLoader::load_session(&path).unwrap().text,
+        "## system (turn 1)\n\nSession started.\n\n\
+         ## assistant (turn 2)\n\nI'll read the log.\n[tool: Bash tail -n 2 nightly.log |\n  sort]\n\n\
+         ## user (turn 3)\n\n[result] disk full\njob failed\nCheck the alarm.\n\n"
+    );
+}
+
+#[test]
+fn what_the_user_types_when_refusing_a_command_is_indexed_in_its_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s.jsonl");
+    let refusal = "The user doesn't want to proceed with this tool use. To tell you how to proceed, the user said:\nUse staging.\nNever touch production.";
+    let line = json!({ "toolDenialKind": "user-rejected", "message": { "role": "user", "content": [
+        { "type": "tool_result", "is_error": true, "content": refusal },
+        { "type": "tool_result", "content": "Skipped." }
+    ] } });
+    std::fs::write(&path, line.to_string()).unwrap();
+
+    assert_eq!(
+        TranscriptLoader::load_session(&path).unwrap().text,
+        format!("## user (turn 1)\n\n[result] {refusal}\n[result] Skipped.\n\n")
+    );
+}
+
+#[test]
+fn a_skill_the_agent_loaded_is_indexed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s.jsonl");
+    let line = json!({
+        "isMeta": true,
+        "sourceToolUseID": "toolu_1",
+        "message": { "role": "user", "content": [
+            { "type": "text", "text": "# Debugging\n\nFind the cause first." },
+            { "type": "text", "text": "## Rules\n\nNever guess." }
+        ] }
+    });
+    std::fs::write(&path, line.to_string()).unwrap();
+
+    assert_eq!(
+        TranscriptLoader::load_session(&path).unwrap().text,
+        "## user (turn 1)\n\n# Debugging\n\nFind the cause first.\n## Rules\n\nNever guess.\n\n"
     );
 }
 
