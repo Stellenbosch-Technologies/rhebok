@@ -70,6 +70,96 @@ Readers load nothing. `tests/it/cli.rs` runs the binary under a home where no
 extension can be installed, and `tests/fixtures/legacy-chunk-vec.kz` is a
 stored database with the index, because CI cannot build one any more.
 
+## Where new code goes
+
+Most code still sits in its old place. New code goes in the new structure,
+never in an old folder or a new top-level file. A fix to old code stays where
+that code is, and so does an addition to something that already exists: a
+config field, an enum variant, a match arm, the line that registers a tool or
+a command. Put the logic behind it in a new file.
+
+`tests/it/architecture.rs` fails on a misplaced file, a new wrong-way
+dependency and a broken layer. What it still tolerates is in two lists beside
+it, `architecture/old_files.txt` and `architecture/violations.txt`, and both
+shrink as code moves. The one reason to add a line to `old_files.txt` is a new
+file that needs the private items of an old module, such as an MCP tool that
+needs `RhebokTools`. The test reads names, not types, so it cannot see new
+logic added to an old file, or I/O reached through a method or a function of
+another module (`path.exists()`, `Config::load()`). Those are yours to keep
+to.
+
+```
+src/
+  contexts/
+    corpus/          documents, chunks, links, entities, loaders, index runs, usage
+    retrieval/       search, ranking, the context block
+    memory/          lessons, facts, episodes, distillation
+    projects/        scopes, slices, mounts
+    embedding/       Ollama, OpenAI-compatible, local model, ONNX
+    agents/          connecting Claude Code, Codex, Cursor and the rest
+    settings/        check, edit and view the config
+    backup/          snapshots, encryption, S3, Drive
+    installation/    install, update, restart, migrate
+    diagnostics/     status, doctor, stats, the graph view
+    evaluation/      bench, golden set, injection audit
+  shared/
+    domain/          types that several contexts use
+    infrastructure/  store, pack, locks, paths, clock, process
+  interfaces/        created by the first file that needs it
+    cli/             one file per command
+    mcp/             one file per tool
+    hook/
+    http/
+```
+
+Two questions place any piece of code. Which business area is it about? That
+is the context. What kind of code is it? That is the folder inside it:
+
+| Kind of code | Folder |
+|---|---|
+| A rule or type that does no I/O | `domain/` |
+| Something that changes state | `application/commands/`, one file, named with a verb |
+| Something that answers a question | `application/queries/`, one file, named with a verb |
+| Database, network, file or process work | `infrastructure/`, called from a command or a query |
+| Parsing input or printing output | `interfaces/` |
+| Choosing the embedding backend | `embed::for_config` and its siblings, nowhere else |
+
+| To add | Start here |
+|---|---|
+| A config key | the field in `config/mod.rs`, its range in `config/check.rs`; the code that uses it in its own context |
+| A ranking factor | a function on plain values in `retrieval/domain/`, called from `retrieve/` |
+| An MCP tool | the command or query in its context, the tool in `interfaces/mcp/` or `mcp/` |
+| A CLI command or an HTTP route | the command or query in its context, the parsing and printing in `interfaces/` |
+| An embedding backend | `embedding/infrastructure/`, one arm in `embed::for_config` |
+| A doctor check | a query in `diagnostics/`, reading through a reader and never `Store` |
+| A fact stored with a memory | `MemoryFacts` in `shared/domain/memory_facts.rs`, because the pack stores it |
+
+A context's `mod.rs` is its public API: its folders are private, and the rest
+of the crate uses only what `mod.rs` exports. Code enters `shared` only when
+at least two contexts use it, or when other `shared` code needs it.
+
+| Context | May use, besides `shared` |
+|---|---|
+| embedding, agents | nothing |
+| corpus, projects, settings | embedding |
+| memory | embedding, projects, corpus |
+| backup | memory |
+| retrieval | embedding, agents, projects, corpus, memory |
+| evaluation | embedding, projects, memory, retrieval |
+| installation | embedding, agents, corpus, settings, memory, backup |
+| diagnostics | every context except retrieval |
+
+Inside a context, `domain` uses only `domain`, `application` uses `domain` and
+`infrastructure`, and `infrastructure` uses `domain`. `domain` and
+`application` do no file, network, process or database work themselves. A query
+never names a writer, a repository or a command. Nothing uses `interfaces`.
+
+`src/contexts/memory/` is the finished example, so copy its shape. A command or
+a query is a handler with `new` and `handle`, and a struct for its input when
+it has any. A command with four or more optional parts gets a builder, and the
+builder takes as arguments what must not be forgotten, as
+`SaveMemory::builder` takes the origin.
+
 ## Build and test layout
 
 **Three cargo features, all on by default.** `local-embed` is the no-Ollama
@@ -274,11 +364,12 @@ that asserts it adds no autocommitted write: `--compact` copies in
 transactions of `COPY_BATCH` rows (`copy_snapshot`, measured 1,279 s → 233 s
 over 74,143 chunks with vectors), `--backfill` sets each batch's embeddings
 in one (`Store::set_chunk_embeddings`), `resolve_links` writes its edges in
-one, `delete_document` deletes a document and its chunks in one, and the
-memory store's same-id rewrite is one. `in_transaction` joins a transaction
-that is already open instead of issuing a second `BEGIN`, because these
-compose: `delete_document` runs inside `prune_missing`, and memory writes run
-the indexer. A new per-row write path that does not use the wrapper costs a
+one, `delete_document` deletes a document and its chunks in one, and
+`MemoryRepository::write` applies every change of a memory save, edit or
+delete in one. `in_transaction` joins a transaction that is already open
+instead of issuing a second `BEGIN`, because these compose: `delete_document`
+runs inside `prune_missing` and inside a memory write. Only a memory import
+runs the indexer. A new per-row write path that does not use the wrapper costs a
 full flush per statement and nothing will fail; check `autocommitted_writes`
 in its test.
 
@@ -469,25 +560,7 @@ puts indexed text in front of an agent must go through these functions.
 `a_mounted_pack_cannot_present_its_text_as_one_of_the_users_memories` pins
 the mounted-pack rule.
 
-**Lessons say who saved them, and none claims the user's authority.**
-`rhebok_save_memory` lets the agent write lessons itself. So the SessionStart
-`<rhebok-lessons>` block (`LESSONS_HEADER` in `src/memory/mod.rs`) says the
-lessons were saved in earlier sessions, are to be weighed as guidance, and
-that the user's current instructions take precedence. Each lesson is one
-escaped line that names its origin: `saved by the user`, `saved by Claude` or
-`distilled from a session` (`saved_by`). The context block's memory line
-carries the same origin. A lesson that kept its line breaks could forge a
-second lesson line that claims the user saved it
-(`a_lesson_cannot_forge_a_second_lesson_line_that_claims_the_users_authority`,
-`tests/it/memory.rs`). `[memory] min_confidence` (default 80) is checked when
-a memory is read as well as when it is written: `meets_confidence_floor`
-leaves a memory Claude saved below the floor out of the lessons block, which
-says how many it held back, and out of every retrieval through the memory
-pack. That covers memories saved before the floor was raised. Memories the
-user saved or distillation wrote are never held back, and `rhebok memory
-list` still shows all of them.
-`a_memory_claude_saved_below_the_confidence_floor_is_not_retrieved`
-(`tests/it/retrieve_memory.rs`) pins the read-time floor.
+Memory has its own invariants: `src/contexts/memory/CLAUDE.md`.
 
 **The MCP surface ships a transcript weight of 0.85; the hook keeps 0.45.**
 Ranking weights multiply `relevance`, so a transcript scores at most its
@@ -784,7 +857,7 @@ session distillation only.
 **Backups carry the memory store, and a manifest is authenticated when a key
 is configured.** Memories are the one store that cannot be rebuilt from
 sources. `src/backup/snapshot.rs` archives `memory/db` and `memory/pack`
-together under `memory::acquire_lock`; a backup that cannot take the lock
+together under `contexts::memory::acquire_lock`; a backup that cannot take the lock
 fails rather than write a generation without them. Restore writes only
 `config.toml` and `golden.toml` from the config section, never another name a
 manifest lists (such as `env`). It restores the memory store when it is

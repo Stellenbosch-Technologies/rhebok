@@ -1,7 +1,9 @@
 use super::DashboardError;
-use crate::config::check::{check as check_text, FieldError};
-use crate::config::edit::{new_errors, patched_text, read_document, update, Outcome, Patch};
-use crate::env_file::{self, MODEL_VAR, TOKEN_VAR, URL_VAR};
+use crate::config::check::check as check_text;
+use crate::config::edit::{new_errors, patched_text, read_document, update, Outcome};
+use crate::shared::domain::config_patch::Patch;
+use crate::shared::domain::field_error::FieldError;
+use crate::shared::infrastructure::env_file::{self, MODEL_VAR, TOKEN_VAR, URL_VAR};
 use std::path::Path;
 
 static CONFIG_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());

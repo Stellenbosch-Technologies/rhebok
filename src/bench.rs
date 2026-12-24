@@ -287,31 +287,26 @@ pub fn memory_section(cfg: &Config, cases: &[MemoryCase], gate: f32) -> Result<S
 
 fn memory_section_at(root: &Path, cfg: &Config, cases: &[MemoryCase], gate: f32) -> Result<String> {
     for c in cases {
-        let kind = crate::memory::MemoryKind::parse(&c.kind).ok_or_else(|| {
+        let kind = crate::contexts::memory::MemoryKind::parse(&c.kind).ok_or_else(|| {
             anyhow::anyhow!(
                 "memory_case kind `{}` is not lesson, fact or episode",
                 c.kind
             )
         })?;
-        let outcome = crate::memory::remember_at(
-            root,
-            cfg,
-            crate::embed::for_config(&cfg.embed)?,
-            crate::memory::Remember {
-                kind,
-                text: c.text.clone(),
-                title: None,
-                project: None,
-                confidence: 100,
-                origin: crate::memory::Origin::User,
-                session: None,
-                source_hash: None,
-                source_stamp: None,
-                created: None,
-            },
-        )?;
+        let embedder = crate::embed::for_config(&cfg.embed)?;
+        let repository = crate::contexts::memory::MemoryRepository::at(root);
+        let save = crate::contexts::memory::SaveMemory::builder(
+            kind,
+            c.text.clone(),
+            crate::contexts::memory::Origin::User,
+        )
+        .build();
+        let outcome =
+            crate::contexts::memory::SaveMemoryHandler::new(&repository, embedder.as_ref(), cfg)
+                .handle(save)?;
         match outcome {
-            crate::memory::Outcome::Saved { .. } | crate::memory::Outcome::Replaced { .. } => {}
+            crate::contexts::memory::Outcome::Saved { .. }
+            | crate::contexts::memory::Outcome::Replaced { .. } => {}
             other => anyhow::bail!(
                 "memory_case `{}` was not stored ({}), so its queries would report a \
                  retrieval miss that is really a golden-set problem",
@@ -322,17 +317,19 @@ fn memory_section_at(root: &Path, cfg: &Config, cases: &[MemoryCase], gate: f32)
     }
     let model_id = crate::embed::for_config(&cfg.embed)?.model_id();
     let pack = crate::pack::Pack::open(
-        &crate::memory::pack_dir(root),
+        &crate::contexts::memory::pack_dir(root),
         &model_id,
         cfg.embed.dimensions,
     )?;
     let profile = Profile::tier(1);
-    let retriever = crate::retrieve_for_profile(cfg, Surface::Hook, &profile)?
+    let retriever = crate::contexts::retrieval::retrieve_for_profile(cfg, Surface::Hook, &profile)?
         .with_memory(Ok(Some(pack)), cfg.memory.clone());
     let mut rows = Vec::new();
     for c in cases {
-        let id =
-            crate::memory::memory_id(crate::memory::MemoryKind::parse(&c.kind).unwrap(), &c.text);
+        let id = crate::contexts::memory::memory_id(
+            crate::contexts::memory::MemoryKind::parse(&c.kind).unwrap(),
+            &c.text,
+        );
         for (q, negative) in c
             .queries
             .iter()
@@ -342,7 +339,7 @@ fn memory_section_at(root: &Path, cfg: &Config, cases: &[MemoryCase], gate: f32)
             let hits = retriever.search(q, &profile)?;
             let best = hits
                 .iter()
-                .filter(|h| crate::memory::id_from_uri(&h.uri) == Some(id.as_str()))
+                .filter(|h| crate::contexts::memory::id_from_uri(&h.uri) == Some(id.as_str()))
                 .map(|h| h.relevance)
                 .fold(0.0f32, f32::max);
             rows.push(MemoryOutcome {
@@ -1511,7 +1508,7 @@ pub fn run(
     })?;
     let mut golden: Golden = parse_golden(&golden_text)
         .with_context(|| format!("could not parse `{}` as TOML", golden_file.display()))?;
-    crate::embed::ready_for_cli(cfg)?;
+    crate::contexts::retrieval::ready_for_cli(cfg)?;
     let golden_queries: Vec<String> = golden.case.iter().map(|c| c.query.clone()).collect();
     let projects = crate::project::all_projects(cfg);
     let unmeasured: Vec<&String> = projects
@@ -1566,7 +1563,8 @@ pub fn run(
     // retriever's `search` returns `Err` for a graph tier, and the sweep below
     // swallows that into an empty hit list, so every one of tiers 2-4 would
     // silently report recall 0.0 — indistinguishable from a genuine miss.
-    let retriever = crate::retrieve_for_profile(cfg, Surface::Hook, &Profile::tier(4))?;
+    let retriever =
+        crate::contexts::retrieval::retrieve_for_profile(cfg, Surface::Hook, &Profile::tier(4))?;
     let wanted = crate::context::scopes_for(cfg, scope_project.as_ref())?;
     let retriever = retriever.with_scope(&Config::db_path(), &wanted)?;
     let footprint = match retriever.pack() {
@@ -1685,7 +1683,8 @@ pub fn run(
         Some(s) => (s.count_documents().ok(), s.count_chunks().ok()),
         None => (None, None),
     };
-    let memories = crate::memory::count_at(&crate::memory::default_root(), cfg.embed.dimensions)
+    let memories = crate::contexts::memory::MemoryReader::at_default_root()
+        .count_documents(cfg.embed.dimensions)
         .ok()
         .map(|n| n as usize);
     let provenance = Provenance {
@@ -1916,10 +1915,11 @@ pub fn run(
         );
         Vec::new()
     } else {
-        let measured = crate::retrieve_for_profile(cfg, Surface::Mcp, &Profile::tier(4))
-            .and_then(|r| Ok(r.with_scope(&Config::db_path(), &wanted)?))
-            .map(|r| r.excluding_rows(&footprint.rows))
-            .and_then(|r| measure_several(cfg, &r, &several, no_graph, &uri_to_doc));
+        let measured =
+            crate::contexts::retrieval::retrieve_for_profile(cfg, Surface::Mcp, &Profile::tier(4))
+                .and_then(|r| Ok(r.with_scope(&Config::db_path(), &wanted)?))
+                .map(|r| r.excluding_rows(&footprint.rows))
+                .and_then(|r| measure_several(cfg, &r, &several, no_graph, &uri_to_doc));
         match measured {
             Ok(rows) => {
                 print!("{}", render_several(&rows));

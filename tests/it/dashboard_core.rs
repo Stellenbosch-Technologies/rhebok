@@ -90,10 +90,11 @@ fn an_ignore_pattern_that_matches_nothing_is_explained_not_failed() {
 
 mod agents {
     use rhebok::dashboard::core::agents::{connect, disconnect, list, AgentRequest};
-    use rhebok::dashboard::core::{AgentRefusal, DashboardError};
+    use rhebok::dashboard::core::DashboardError;
     use rhebok::setup::agents::cursor::Cursor;
     use rhebok::setup::agents::AgentEnv;
-    use rhebok::setup::Paths;
+    use rhebok::shared::domain::agent_refusal::AgentRefusal;
+    use rhebok::shared::infrastructure::install_paths::Paths;
 
     fn env() -> (tempfile::TempDir, AgentEnv) {
         let t = tempfile::tempdir().unwrap();

@@ -1,7 +1,8 @@
 use crate::common;
+use rhebok::shared::domain::session_agent::SessionAgent;
 
 use rhebok::config::Config;
-use rhebok::loaders::transcript::{SessionAgent, SessionRoots};
+use rhebok::loaders::transcript::SessionRoots;
 use rhebok::memory::distill::{
     build_prompt, candidates, distill_input, distill_pending_at, distill_session_at, Known,
 };

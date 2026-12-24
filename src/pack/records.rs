@@ -48,7 +48,7 @@ pub struct Record {
     #[serde(skip)]
     pub last_used: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub memory: Option<crate::memory::MemoryFacts>,
+    pub memory: Option<crate::shared::domain::memory_facts::MemoryFacts>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub superseded_by: Option<Successor>,
 }

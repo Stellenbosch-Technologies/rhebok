@@ -1,9 +1,10 @@
 use super::install::InstallReport;
-use crate::config::edit::{Outcome, Patch};
+use crate::config::edit::Outcome;
 use crate::config::EmbedConfig;
 use crate::embed::calibrate::{self, GateEstimate};
 use crate::embed::choice::QWEN3;
-use crate::env_file::{self, MODEL_VAR, TOKEN_VAR, URL_VAR};
+use crate::shared::domain::config_patch::Patch;
+use crate::shared::infrastructure::env_file::{self, MODEL_VAR, TOKEN_VAR, URL_VAR};
 use anyhow::Result;
 use std::path::Path;
 use toml_edit::value;

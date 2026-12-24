@@ -1,15 +1,9 @@
+use crate::shared::domain::usage::Map;
+use crate::shared::domain::usage::Usage;
 use anyhow::Result;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct Usage {
-    pub first_seen: i64,
-    pub last_used: Option<i64>,
-}
-
-pub type Map = HashMap<String, Usage>;
 
 fn log_path(db: &Path) -> PathBuf {
     db.with_extension(format!("usage.{}", std::process::id()))
@@ -28,7 +22,7 @@ pub fn record(db: &Path, doc_ids: &[String]) {
     if distinct.is_empty() {
         return;
     }
-    let ts = crate::memory::now_secs();
+    let ts = crate::shared::infrastructure::clock::now_secs();
     let lines: String = distinct.iter().map(|id| format!("{ts} {id}\n")).collect();
     let path = log_path(db);
     let open = || {

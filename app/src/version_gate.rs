@@ -29,12 +29,15 @@ pub fn cli_path(bin: &Path, prefixes: &[&Path]) -> PathBuf {
 
 pub fn installed_cli() -> PathBuf {
     installed_cli_among(
-        &rhebok::setup::Paths::from_env(),
+        &rhebok::shared::infrastructure::install_paths::Paths::from_env(),
         &HOMEBREW_PREFIXES.map(Path::new),
     )
 }
 
-fn installed_cli_among(paths: &rhebok::setup::Paths, prefixes: &[&Path]) -> PathBuf {
+fn installed_cli_among(
+    paths: &rhebok::shared::infrastructure::install_paths::Paths,
+    prefixes: &[&Path],
+) -> PathBuf {
     cli_path(&paths.bin, prefixes)
 }
 
@@ -173,8 +176,11 @@ mod tests {
     #[test]
     fn the_installed_cli_under_homebrew_is_homebrews() {
         let tmp = tempfile::tempdir().unwrap();
-        let paths =
-            rhebok::setup::Paths::at(&tmp.path().join("root"), vec![], tmp.path().join("cache"));
+        let paths = rhebok::shared::infrastructure::install_paths::Paths::at(
+            &tmp.path().join("root"),
+            vec![],
+            tmp.path().join("cache"),
+        );
         let brew = tmp.path().join("brew");
         let brewed = brew.join("opt/rhebok/bin/rhebok");
         touch(&brewed);
@@ -184,8 +190,11 @@ mod tests {
     #[test]
     fn the_installed_cli_of_a_self_install_is_its_own_bin() {
         let tmp = tempfile::tempdir().unwrap();
-        let paths =
-            rhebok::setup::Paths::at(&tmp.path().join("root"), vec![], tmp.path().join("cache"));
+        let paths = rhebok::shared::infrastructure::install_paths::Paths::at(
+            &tmp.path().join("root"),
+            vec![],
+            tmp.path().join("cache"),
+        );
         touch(&paths.bin);
         let brew = tmp.path().join("brew");
         touch(&brew.join("opt/rhebok/bin/rhebok"));

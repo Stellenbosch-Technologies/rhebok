@@ -1,7 +1,9 @@
 use assert_cmd::Command;
 use predicates::str::contains;
-use rhebok::config::check::{check, FieldError};
-use rhebok::config::edit::{self, Outcome, Patch};
+use rhebok::config::check::check;
+use rhebok::config::edit::{self, Outcome};
+use rhebok::shared::domain::config_patch::Patch;
+use rhebok::shared::domain::field_error::FieldError;
 
 const COMMENTED: &str = "\
 # my rhebok config
@@ -294,7 +296,7 @@ fn env_file_entries_are_written_at_0600_and_other_lines_survive() {
     let t = tempfile::tempdir().unwrap();
     let env = t.path().join("env");
     std::fs::write(&env, "# mine\nOTHER=1\nRHEBOK_EMBED_TOKEN=old\n").unwrap();
-    rhebok::env_file::write_entries(
+    rhebok::shared::infrastructure::env_file::write_entries(
         &env,
         &[
             ("RHEBOK_EMBED_URL", Some("http://h:1".into())),
@@ -310,15 +312,17 @@ fn env_file_entries_are_written_at_0600_and_other_lines_survive() {
         std::fs::metadata(&env).unwrap().permissions().mode() & 0o777,
         0o600
     );
-    rhebok::env_file::write_entries(&env, &[("RHEBOK_EMBED_TOKEN", None)]).unwrap();
+    rhebok::shared::infrastructure::env_file::write_entries(&env, &[("RHEBOK_EMBED_TOKEN", None)])
+        .unwrap();
     assert_eq!(
         std::fs::read_to_string(&env).unwrap(),
         "# mine\nOTHER=1\nRHEBOK_EMBED_URL=http://h:1\n"
     );
-    assert!(
-        rhebok::env_file::write_entries(&env, &[("RHEBOK_EMBED_TOKEN", Some("a\nb".into()))])
-            .is_err()
-    );
+    assert!(rhebok::shared::infrastructure::env_file::write_entries(
+        &env,
+        &[("RHEBOK_EMBED_TOKEN", Some("a\nb".into()))]
+    )
+    .is_err());
 }
 
 fn rhebok(tmp: &std::path::Path) -> Command {

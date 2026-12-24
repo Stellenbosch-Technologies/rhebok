@@ -13,7 +13,7 @@ pub mod stats;
 pub mod update;
 pub mod version;
 
-pub use crate::setup::agents::api::AgentRefusal;
+use crate::shared::domain::agent_refusal::AgentRefusal;
 
 #[derive(Debug)]
 pub enum DashboardError {
@@ -21,7 +21,7 @@ pub enum DashboardError {
     NotFound(String),
     Conflict(String),
     ConfigChanged { message: String, etag: String },
-    Unprocessable(Vec<crate::config::check::FieldError>),
+    Unprocessable(Vec<crate::shared::domain::field_error::FieldError>),
     AgentRefused { kind: AgentRefusal, message: String },
     Unavailable(String),
     CliMissing { fix: String },

@@ -1,5 +1,5 @@
-use super::EngineKind;
 use crate::config::ModelDownloads;
+use crate::shared::domain::ocr_engine::EngineKind;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

@@ -1025,7 +1025,7 @@ impl Store {
 
     pub fn clear_extracted_mentions(&self) -> Result<usize> {
         let mut cleared = 0;
-        for kind in crate::entities::EXTRACTOR_KINDS {
+        for kind in crate::shared::domain::entity_names::EXTRACTOR_KINDS {
             let kind = Value::String(kind.to_string());
             let edges = self.exec(
                 "MATCH (:Chunk)-[r:MENTIONS]->(e:Entity {kind: $kind}) RETURN count(r)",

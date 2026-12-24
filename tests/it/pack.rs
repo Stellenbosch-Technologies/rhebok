@@ -651,8 +651,7 @@ fn open_pack_beside_with_a_deleted_vector_file_is_refused() {
         "got: {err}"
     );
     assert!(
-        err.downcast_ref::<rhebok::retrieve::PackRefused>()
-            .is_some(),
+        err.downcast_ref::<rhebok::pack::PackRefused>().is_some(),
         "a pack that exists but does not validate must be tagged PackRefused, or the \
          dashboard and MCP surfaces show a generic \"busy\"/\"no results\" instead of \
          this refusal's own message; got: {err}"
@@ -673,8 +672,7 @@ fn open_pack_beside_with_an_unparsable_manifest_is_refused() {
 
     let err = open_pack_beside(d.path(), "qwen3-embedding:0.6b@512+qwen3", 8).unwrap_err();
     assert!(
-        err.downcast_ref::<rhebok::retrieve::PackRefused>()
-            .is_some(),
+        err.downcast_ref::<rhebok::pack::PackRefused>().is_some(),
         "a pack that exists but does not validate must be tagged PackRefused, or the \
          dashboard and MCP surfaces show a generic \"busy\"/\"no results\" instead of \
          this refusal's own message; got: {err}"
@@ -1941,9 +1939,9 @@ fn pack_used_refuses_a_row_count_that_disagrees_with_the_records() {
 fn a_pack_hydrates_each_rows_last_use_from_the_usage_map() {
     let d = tempfile::tempdir().unwrap();
     let rows: Vec<(Record, Vec<f32>)> = (0..8).map(|i| (rec(i), basis(8, i))).collect();
-    let usage: rhebok::usage::Map = [(
+    let usage: rhebok::shared::domain::usage::Map = [(
         rec(3).doc_id,
-        rhebok::usage::Usage {
+        rhebok::shared::domain::usage::Usage {
             first_seen: 1_700_000_000,
             last_used: Some(1_750_000_000),
         },
@@ -2016,9 +2014,9 @@ fn pack_reports_document_frequency_and_rows_per_analyzed_term() {
     assert!(pack.rows_with_term("zzzabsent").is_empty());
 }
 
-use rhebok::entities::normalize;
 use rhebok::model::{Document, SourceType};
 use rhebok::pack::{entities, graph};
+use rhebok::shared::domain::entity_names::normalize;
 
 fn chunk_of(doc: usize, ord: usize) -> String {
     format!("doc{doc:03}:{ord}")

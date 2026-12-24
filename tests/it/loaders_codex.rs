@@ -1,9 +1,10 @@
 use crate::common;
+use rhebok::shared::domain::session_agent::SessionAgent;
 
 use rhebok::config::Config;
 use rhebok::index::{discover_stat_first_at, Deferral, Discovered, OcrPass};
 use rhebok::loaders::codex::{is_injected_context, CodexSessionLoader};
-use rhebok::loaders::transcript::{SessionAgent, SessionRoots};
+use rhebok::loaders::transcript::SessionRoots;
 use rhebok::memory::distill::{candidates, distill_input, distill_pending_at};
 use rhebok::memory::{list_at, Filter, MemoryKind};
 use rhebok::model::SourceType;
@@ -241,7 +242,7 @@ fn injected_context_is_recognised_by_its_wrapper_not_its_words() {
 
 #[test]
 fn codex_home_follows_codex_home_and_falls_back_to_dot_codex() {
-    use rhebok::setup::agents::codex_home_from;
+    use rhebok::shared::infrastructure::codex_home::codex_home_from;
     let home = Path::new("/home/someone");
     assert_eq!(
         codex_home_from(Some("/srv/codex".into()), home),

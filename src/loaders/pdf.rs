@@ -1,9 +1,10 @@
 #[cfg(feature = "ocr")]
 use crate::config::OcrMode;
 use crate::config::PdfConfig;
-use crate::loaders::ocr::EngineKind;
 use crate::loaders::Loaded;
 use crate::model::{Document, SourceType};
+use crate::shared::domain::ocr_engine::EngineKind;
+use crate::shared::domain::pdf_error::PdfError;
 use anyhow::Result;
 use pdf_oxide::converters::ConversionOptions;
 use pdf_oxide::extractors::auto::PageKind;
@@ -11,38 +12,6 @@ use pdf_oxide::PdfDocument;
 use std::path::Path;
 #[cfg(feature = "ocr")]
 use std::sync::atomic::{AtomicBool, Ordering};
-
-#[derive(Debug, thiserror::Error)]
-pub enum PdfError {
-    #[error(
-        "`{path}` appears to be a scanned PDF with no reliable text layer; skipping ({})",
-        scanned_reason(*.ocr_attempted)
-    )]
-    Scanned {
-        path: String,
-        /// Whether recognition was actually run against this file before it
-        /// was given up on.
-        ///
-        /// The caller cannot infer it from `[pdf] ocr` alone: `OCR_DISABLED`
-        /// is a PROCESS-WIDE latch, so the second scanned PDF of a run on a
-        /// machine with no ONNX Runtime is never attempted at all even though
-        /// the user asked for recognition. `src/index.rs` stamps an attempted
-        /// failure (the anti-retry rule) and must NOT stamp this one — a
-        /// stamp here makes a document that was never even looked at
-        /// permanently invisible. See the `Err` arm of `consider_into`.
-        ocr_attempted: bool,
-    },
-    #[error("`{path}` yielded no extractable text")]
-    Empty { path: String },
-}
-
-fn scanned_reason(ocr_attempted: bool) -> &'static str {
-    if ocr_attempted {
-        "OCR ran and recovered no text"
-    } else {
-        "OCR has not run on it: it is off, waiting for the OCR pass, or was unavailable earlier in this run"
-    }
-}
 
 /// One page of final Markdown, whatever produced it.
 ///
@@ -249,10 +218,11 @@ fn ocr_token(engine: EngineKind) -> Option<String> {
     if engine != EngineKind::Http {
         return None;
     }
-    crate::env_file::ocr_token(&crate::config::Config::config_path()).unwrap_or_else(|e| {
-        eprintln!("rhebok: the OCR token could not be read: {e:#}");
-        None
-    })
+    crate::shared::infrastructure::env_file::ocr_token(&crate::config::Config::config_path())
+        .unwrap_or_else(|e| {
+            eprintln!("rhebok: the OCR token could not be read: {e:#}");
+            None
+        })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

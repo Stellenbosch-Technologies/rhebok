@@ -526,8 +526,11 @@ pub fn run_index_mode_given(
 }
 
 impl RememberOutput {
-    pub fn from_outcome(kind: crate::memory::MemoryKind, outcome: &crate::memory::Outcome) -> Self {
-        use crate::memory::Outcome;
+    pub fn from_outcome(
+        kind: crate::contexts::memory::MemoryKind,
+        outcome: &crate::contexts::memory::Outcome,
+    ) -> Self {
+        use crate::contexts::memory::Outcome;
         let written = |status, id: &str| Self {
             status,
             kind: Some(kind.as_str().to_string()),
@@ -553,7 +556,7 @@ impl RememberOutput {
         }
     }
 
-    pub fn rejected(kind: Option<crate::memory::MemoryKind>, reason: String) -> Self {
+    pub fn rejected(kind: Option<crate::contexts::memory::MemoryKind>, reason: String) -> Self {
         Self {
             status: RememberStatus::Rejected,
             kind: kind.map(|k| k.as_str().to_string()),
@@ -565,7 +568,7 @@ impl RememberOutput {
 }
 
 impl ForgetOutput {
-    pub fn from_result(result: Result<crate::memory::Memory>) -> Self {
+    pub fn from_result(result: Result<crate::contexts::memory::Memory>) -> Self {
         match result {
             Ok(m) => Self {
                 forgotten: true,
@@ -608,7 +611,7 @@ impl MemoriesOutput {
 
 pub fn memories_at(cfg: &Config, root: &Path, args: &MemoriesArgs) -> MemoriesOutput {
     if !cfg.memory.enabled {
-        return MemoriesOutput::failed(crate::memory::DISABLED.to_string());
+        return MemoriesOutput::failed(crate::contexts::memory::DISABLED.to_string());
     }
     let kind = match args
         .kind
@@ -617,7 +620,7 @@ pub fn memories_at(cfg: &Config, root: &Path, args: &MemoriesArgs) -> MemoriesOu
         .filter(|k| !k.is_empty())
     {
         None => None,
-        Some(k) => match crate::memory::MemoryKind::parse(k) {
+        Some(k) => match crate::contexts::memory::MemoryKind::parse(k) {
             Some(kind) => Some(kind),
             None => {
                 return MemoriesOutput::failed(format!(
@@ -632,15 +635,16 @@ pub fn memories_at(cfg: &Config, root: &Path, args: &MemoriesArgs) -> MemoriesOu
         .map(str::trim)
         .filter(|s| !s.is_empty());
     let global_only = scope == Some("global");
-    let filter = crate::memory::Filter {
+    let filter = crate::contexts::memory::Filter {
         kind,
         project: scope.filter(|_| !global_only).map(std::path::PathBuf::from),
     };
-    let listed = match crate::memory::list_at(root, &filter) {
+    let reader = crate::contexts::memory::MemoryReader::at(root);
+    let listed = match crate::contexts::memory::ListMemoriesHandler::new(&reader).handle(&filter) {
         Ok(listed) => listed,
         Err(e) => return MemoriesOutput::failed(format!("{e:#}")),
     };
-    let matching: Vec<crate::memory::Memory> = listed
+    let matching: Vec<crate::contexts::memory::Memory> = listed
         .into_iter()
         .filter(|m| !global_only || m.facts.project.is_none())
         .collect();
@@ -738,7 +742,7 @@ impl ReadablePacks {
         Self {
             main: crate::pack::open_pack_for_reading(db),
             memory: if cfg.memory.enabled {
-                crate::pack::open_pack_for_reading(&crate::memory::pack_dir(memory_root))
+                crate::pack::open_pack_for_reading(&crate::contexts::memory::pack_dir(memory_root))
             } else {
                 Ok(None)
             },
@@ -876,11 +880,14 @@ pub fn status_at(
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_secs() as i64);
     let memories = if cfg.memory.enabled {
-        crate::memory::counts_at(memory_root)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(kind, n)| (kind.as_str().to_string(), n))
-            .collect()
+        crate::contexts::memory::CountMemoriesHandler::new(
+            &crate::contexts::memory::MemoryReader::at(memory_root),
+        )
+        .handle()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(kind, n)| (kind.as_str().to_string(), n))
+        .collect()
     } else {
         Default::default()
     };
@@ -935,11 +942,21 @@ fn output_schema<T: schemars::JsonSchema + 'static>() -> Arc<JsonObject> {
     rmcp::handler::server::common::schema_for_output::<T>()
 }
 
+fn save_memory(
+    cfg: &Config,
+    save: crate::contexts::memory::SaveMemory,
+) -> Result<crate::contexts::memory::Outcome> {
+    use crate::contexts::memory::{MemoryRepository, SaveMemoryHandler};
+    let embedder = crate::embed::for_config(&cfg.embed)?;
+    let repository = MemoryRepository::at_default_root();
+    SaveMemoryHandler::new(&repository, embedder.as_ref(), cfg).handle(save)
+}
+
 pub fn resolve_remember(
     args: RememberArgs,
     cwd: &std::path::Path,
-) -> Result<crate::memory::Remember> {
-    let kind = crate::memory::MemoryKind::parse(&args.kind).ok_or_else(|| {
+) -> Result<crate::contexts::memory::SaveMemory> {
+    let kind = crate::contexts::memory::MemoryKind::parse(&args.kind).ok_or_else(|| {
         anyhow::anyhow!("kind must be lesson, fact or episode, got `{}`", args.kind)
     })?;
     let project = match args.scope.as_deref().map(str::trim) {
@@ -947,18 +964,15 @@ pub fn resolve_remember(
         Some(path) if !path.is_empty() => Some(std::path::PathBuf::from(path)),
         _ => Some(cwd.to_path_buf()),
     };
-    Ok(crate::memory::Remember {
+    Ok(crate::contexts::memory::SaveMemory::builder(
         kind,
-        text: args.text,
-        title: args.title,
-        project,
-        confidence: args.confidence.unwrap_or(80).min(100),
-        origin: crate::memory::Origin::Claude,
-        session: None,
-        source_hash: None,
-        source_stamp: None,
-        created: None,
-    })
+        args.text,
+        crate::contexts::memory::Origin::Claude,
+    )
+    .title(args.title)
+    .project(project)
+    .confidence(args.confidence.unwrap_or(80).min(100))
+    .build())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1174,7 +1188,7 @@ impl RhebokTools {
         let embedder = match &cache.embedder {
             Some(held) => Arc::clone(held),
             None => {
-                crate::embed::ready_for_cli(&self.config)?;
+                crate::contexts::retrieval::ready_for_cli(&self.config)?;
                 let fresh: Arc<dyn Embedder> =
                     Arc::from(crate::embed::for_config(&self.config.embed)?);
                 cache.embedder = Some(Arc::clone(&fresh));
@@ -1188,8 +1202,8 @@ impl RhebokTools {
         })?;
         let memory = OpenedPack::reuse_or_open(
             &mut cache.memory,
-            &crate::memory::pack_dir(&crate::memory::default_root()),
-            || crate::memory::open_pack(&self.config, &model_id),
+            &crate::contexts::memory::pack_dir(&crate::contexts::memory::default_root()),
+            || crate::contexts::memory::open_pack(&self.config, &model_id),
         );
         Ok(OpenedPacks {
             embedder,
@@ -1202,7 +1216,7 @@ impl RhebokTools {
         let packs = ReadablePacks::open(
             &self.config,
             &Config::db_path(),
-            &crate::memory::default_root(),
+            &crate::contexts::memory::default_root(),
         );
         let out = read_document(&packs, args);
         if out.error.is_none() {
@@ -1218,7 +1232,7 @@ impl RhebokTools {
         status_at(
             &self.config,
             &Config::db_path(),
-            &crate::memory::default_root(),
+            &crate::contexts::memory::default_root(),
             &Config::config_path(),
             args,
         )
@@ -1234,7 +1248,7 @@ impl RhebokTools {
             main: pack,
             memory,
         } = self.opened_packs()?;
-        crate::retrieve_from_opened(
+        crate::contexts::retrieval::retrieve_from_opened(
             &self.config,
             surface,
             profile,
@@ -1257,7 +1271,7 @@ impl RhebokTools {
         if e.downcast_ref::<crate::store::NoIndex>().is_some() {
             return NOTHING_INDEXED.to_string();
         }
-        if let Some(embed) = e.downcast_ref::<crate::retrieve::EmbedUnavailable>() {
+        if let Some(embed) = e.downcast_ref::<crate::embed::EmbedUnavailable>() {
             let what = if crate::embed::timed_out(&embed.0) {
                 "the embedding server did not answer in time"
             } else if crate::embed::unreachable(&embed.0) {
@@ -1271,7 +1285,7 @@ impl RhebokTools {
                 embed.0
             );
         }
-        if let Some(refused) = e.downcast_ref::<crate::retrieve::PackRefused>() {
+        if let Some(refused) = e.downcast_ref::<crate::pack::PackRefused>() {
             return refused.to_string();
         }
         format!("{e:#}")
@@ -1286,7 +1300,7 @@ impl RhebokTools {
     }
 
     pub fn memories(&self, args: &MemoriesArgs) -> MemoriesOutput {
-        memories_at(&self.config, &crate::memory::default_root(), args)
+        memories_at(&self.config, &crate::contexts::memory::default_root(), args)
     }
 
     pub fn format_search_reply(hits: &[Hit], report: &crate::retrieve::StageReport) -> String {
@@ -1732,7 +1746,7 @@ impl RhebokTools {
             match resolve_remember(args, &cwd) {
                 Ok(r) => {
                     let kind = r.kind;
-                    match crate::memory::remember(&config, r) {
+                    match save_memory(&config, r) {
                         Ok(outcome) => (
                             outcome.describe(kind),
                             RememberOutput::from_outcome(kind, &outcome),
@@ -1794,7 +1808,11 @@ impl RhebokTools {
     ) -> Result<CallToolResult, ErrorData> {
         let config = self.config.clone();
         let out = tokio::task::spawn_blocking(move || {
-            ForgetOutput::from_result(crate::memory::forget(&config, &args.id))
+            use crate::contexts::memory::{ForgetMemory, ForgetMemoryHandler, MemoryRepository};
+            let repository = MemoryRepository::at_default_root();
+            ForgetOutput::from_result(
+                ForgetMemoryHandler::new(&repository, &config).handle(ForgetMemory { id: args.id }),
+            )
         })
         .await
         .unwrap_or_else(|e| ForgetOutput::refused(format!("worker panicked: {e}")));

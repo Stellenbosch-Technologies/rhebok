@@ -3,7 +3,7 @@ use rhebok::setup::claude::ClaudeCli;
 use rhebok::setup::migrate::{migrate, renamed_env_text, Crontab};
 #[cfg(feature = "backup")]
 use rhebok::setup::migrate::{migrated_cron_line, quoted_cron_line};
-use rhebok::setup::Paths;
+use rhebok::shared::infrastructure::install_paths::Paths;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -810,7 +810,7 @@ fn a_br8n_embed_endpoint_left_in_the_env_file_is_refused_not_ignored() {
     write(&t.path().join("env"), "BR8N_EMBED_URL=http://h:1234\n");
     std::fs::set_permissions(t.path().join("env"), std::fs::Permissions::from_mode(0o600)).unwrap();
 
-    let err = rhebok::env_file::resolve(&config).unwrap_err();
+    let err = rhebok::shared::infrastructure::env_file::resolve(&config).unwrap_err();
 
     assert!(format!("{err:#}").contains("RHEBOK_EMBED_URL"), "{err:#}");
 }

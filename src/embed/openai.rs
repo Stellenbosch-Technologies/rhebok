@@ -1,8 +1,10 @@
 use super::ollama::PrefixScheme;
 use super::{decode_vectors, retrying_transient, Embedder, EndpointAnswered};
 use crate::config::EmbedConfig;
-use crate::env_file::RemoteEmbed;
+use crate::contexts::embedding::spawn_detached;
+use crate::shared::infrastructure::env_file::RemoteEmbed;
 use anyhow::{Context, Result};
+use std::time::Duration;
 
 pub struct OpenAiEmbedder {
     url: String,
@@ -167,4 +169,10 @@ impl Embedder for OpenAiEmbedder {
     fn dimensions(&self) -> usize {
         self.dims
     }
+}
+
+pub(crate) const REMOTE_LOAD_WINDOW: Duration = Duration::from_secs(120);
+
+pub(crate) fn spawn_remote_load(log: &std::path::Path) -> std::io::Result<Option<u32>> {
+    spawn_detached(log, "rload", &["hook", "load"], REMOTE_LOAD_WINDOW)
 }

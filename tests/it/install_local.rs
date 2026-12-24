@@ -125,10 +125,7 @@ fn install_local_refuses_a_broken_remote_endpoint_before_anything() {
     );
     assert!(!out.status.success(), "{}", stderr(&out));
     let err = stderr(&out);
-    assert!(
-        err.contains(rhebok::config::check::LOCAL_REMOTE_CONFLICT),
-        "{err}"
-    );
+    assert!(err.contains(rhebok::embed::LOCAL_REMOTE_CONFLICT), "{err}");
     assert!(!err.contains("onnxruntime"), "{err}");
     s.assert_nothing_was_touched();
 }
@@ -187,10 +184,7 @@ fn the_checks_refuse_in_order_and_name_the_fix() {
     }
 
     let err = local::check(true, Some(&gemma), &short_socket(), no_runtime_needed).unwrap_err();
-    assert_eq!(
-        err.to_string(),
-        rhebok::config::check::LOCAL_REMOTE_CONFLICT
-    );
+    assert_eq!(err.to_string(), rhebok::embed::LOCAL_REMOTE_CONFLICT);
 
     let err = local::check(false, Some(&gemma), &long_socket(), || {
         panic!("the runtime is not checked once the socket path is refused")
@@ -464,7 +458,7 @@ fn the_local_backend_is_never_written_beside_a_model_it_cannot_run() {
     assert!(
         r.warnings
             .iter()
-            .any(|w| w.contains(rhebok::config::check::LOCAL_GEMMA_ONLY)),
+            .any(|w| w.contains(rhebok::embed::LOCAL_GEMMA_ONLY)),
         "{:?}",
         r.warnings
     );
@@ -799,10 +793,7 @@ fn set_up_refuses_before_fetching_and_never_writes_the_backend_when_a_step_fails
         &mut Vec::new(),
     )
     .unwrap_err();
-    assert_eq!(
-        err.to_string(),
-        rhebok::config::check::LOCAL_REMOTE_CONFLICT
-    );
+    assert_eq!(err.to_string(), rhebok::embed::LOCAL_REMOTE_CONFLICT);
 
     let err = local::set_up(
         &path,
@@ -922,7 +913,7 @@ fn set_up_refuses_a_saved_model_that_is_not_gemma_and_leaves_the_config_alone() 
         &mut Vec::new(),
     )
     .unwrap_err();
-    assert_eq!(err.to_string(), rhebok::config::check::LOCAL_GEMMA_ONLY);
+    assert_eq!(err.to_string(), rhebok::embed::LOCAL_GEMMA_ONLY);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), qwen);
     assert!(!tmp.path().join("config.toml.bak").exists());
 }
@@ -945,7 +936,7 @@ fn set_up_refuses_a_config_that_runs_the_default_model_and_leaves_it_byte_identi
         &mut Vec::new(),
     )
     .unwrap_err();
-    assert_eq!(err.to_string(), rhebok::config::check::LOCAL_GEMMA_ONLY);
+    assert_eq!(err.to_string(), rhebok::embed::LOCAL_GEMMA_ONLY);
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         DEFAULT_MODEL_CONFIG
@@ -983,10 +974,7 @@ fn embed_setup_on_a_config_that_runs_the_default_model_refuses_and_changes_nothi
     let out = s.embed_setup();
     assert!(!out.status.success(), "{}", stderr(&out));
     let err = stderr(&out);
-    assert!(
-        err.contains(rhebok::config::check::LOCAL_GEMMA_ONLY),
-        "{err}"
-    );
+    assert!(err.contains(rhebok::embed::LOCAL_GEMMA_ONLY), "{err}");
     assert_eq!(
         std::fs::read_to_string(s.config()).unwrap(),
         DEFAULT_MODEL_CONFIG
@@ -1007,10 +995,7 @@ fn embed_setup_on_a_qwen_config_refuses_and_changes_nothing() {
     let out = s.embed_setup();
     assert!(!out.status.success(), "{}", stderr(&out));
     let err = stderr(&out);
-    assert!(
-        err.contains(rhebok::config::check::LOCAL_GEMMA_ONLY),
-        "{err}"
-    );
+    assert!(err.contains(rhebok::embed::LOCAL_GEMMA_ONLY), "{err}");
     assert_eq!(std::fs::read_to_string(s.config()).unwrap(), qwen);
     assert!(!s.data().join("models").exists());
     assert!(!s.path().join("cfg/config.toml.bak").exists());

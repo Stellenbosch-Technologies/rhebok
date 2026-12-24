@@ -1,4 +1,5 @@
-use super::{normalize, Mention};
+use super::Mention;
+use crate::shared::domain::entity_names::normalize;
 use once_cell::sync::Lazy;
 use regex::Regex;
 use std::collections::HashSet;
@@ -295,7 +296,7 @@ pub fn extract_patterns(text: &str) -> Vec<Mention> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entities::normalize;
+    use crate::shared::domain::entity_names::normalize;
 
     fn pairs(text: &str) -> Vec<(String, &'static str)> {
         extract_patterns(text)

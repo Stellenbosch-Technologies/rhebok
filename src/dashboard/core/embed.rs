@@ -1,5 +1,7 @@
 use super::DashboardError;
 use crate::config::{Config, EmbedBackend};
+use crate::embed::LOCAL_REMOTE_CONFLICT;
+use crate::embed::NO_LOCAL_EMBED_BUILD;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -100,7 +102,6 @@ pub struct LocalSetupStarted {
 }
 
 pub fn local_unsupported(cfg: &Config) -> Option<&'static str> {
-    use crate::config::check::{LOCAL_REMOTE_CONFLICT, NO_LOCAL_EMBED_BUILD};
     if !cfg!(feature = "local-embed") {
         Some(NO_LOCAL_EMBED_BUILD)
     } else if cfg.embed.remote.is_some() || cfg.embed.remote_error.is_some() {
@@ -113,7 +114,7 @@ pub fn local_unsupported(cfg: &Config) -> Option<&'static str> {
 pub fn local(config_path: &Path) -> LocalEmbed {
     let cfg = Config::load_from(config_path);
     let reason = local_unsupported(&cfg);
-    let snapshot = crate::status::LocalSnapshot::read(&cfg);
+    let snapshot = crate::embed::local::LocalSnapshot::read(&cfg);
     let (backend, _, _) = embed_target(&cfg);
     LocalEmbed {
         supported: reason.is_none(),
@@ -215,7 +216,7 @@ impl SetupRun {
             error,
         };
         if let Ok(bytes) = serde_json::to_vec(&written) {
-            let _ = crate::config::edit::replace_file(&self.outcome, &bytes, None);
+            let _ = crate::shared::infrastructure::files::replace_file(&self.outcome, &bytes, None);
         }
     }
 }
@@ -246,7 +247,7 @@ fn read_record(db: &Path) -> Option<SetupRecord> {
 
 fn write_record(db: &Path, record: &SetupRecord) -> anyhow::Result<()> {
     let bytes = serde_json::to_vec(record)?;
-    crate::config::edit::replace_file(&record_path(db), &bytes, None)
+    crate::shared::infrastructure::files::replace_file(&record_path(db), &bytes, None)
 }
 
 fn still_running(db: &Path, record: &SetupRecord, reaping: &BTreeSet<u32>) -> bool {
@@ -311,11 +312,11 @@ pub fn start_local_setup(
     if let Err(e) = crate::setup::local::refuse_another_model(config_path) {
         return Err(DashboardError::Conflict(format!("{e:#}")));
     }
-    super::install::require_cli(cli)?;
+    super::update::require_cli(cli)?;
     let _ = std::fs::remove_file(outcome_path(db));
     let log = db.with_extension("log");
     let sink = || {
-        crate::hook::open_log_for_append(&log)
+        crate::shared::infrastructure::log_file::open_log_for_append(&log)
             .map(std::process::Stdio::from)
             .unwrap_or_else(|_| std::process::Stdio::null())
     };
@@ -460,7 +461,7 @@ mod tests {
         if !cfg!(feature = "local-embed") {
             assert_eq!(
                 local_unsupported(&cfg),
-                Some(crate::config::check::NO_LOCAL_EMBED_BUILD)
+                Some(crate::embed::NO_LOCAL_EMBED_BUILD)
             );
             return;
         }
@@ -468,7 +469,7 @@ mod tests {
         cfg.embed.remote_error = Some("broken env file".into());
         assert_eq!(
             local_unsupported(&cfg),
-            Some(crate::config::check::LOCAL_REMOTE_CONFLICT)
+            Some(crate::embed::LOCAL_REMOTE_CONFLICT)
         );
     }
 }

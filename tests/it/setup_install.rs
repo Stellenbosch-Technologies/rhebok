@@ -1,7 +1,7 @@
 use rhebok::setup::claude::ClaudeCli;
 use rhebok::setup::install::{install, uninstall, InstallOpts, UninstallOpts};
 use rhebok::setup::ollama::OllamaModels;
-use rhebok::setup::Paths;
+use rhebok::shared::infrastructure::install_paths::Paths;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 

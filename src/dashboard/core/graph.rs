@@ -1,6 +1,6 @@
 use super::DashboardError;
 use crate::config::Config;
-use crate::entities::EXTRACTOR_KINDS;
+use crate::shared::domain::entity_names::EXTRACTOR_KINDS;
 use crate::store::query::{GraphEdge, GraphEntity, GraphNode, GraphSnapshot};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -57,7 +57,7 @@ pub struct Graph {
 
 pub fn graph(cfg: &Config, min_docs: u32) -> Result<Graph, DashboardError> {
     let db = Config::db_path();
-    let mut graph = if super::stats::no_index_yet(&db) {
+    let mut graph = if crate::shared::infrastructure::index_paths::no_index_yet(&db) {
         Graph {
             nodes: Vec::new(),
             entities: Vec::new(),
@@ -98,7 +98,10 @@ pub fn from_snapshot(snap: GraphSnapshot, min_docs: u32) -> Graph {
     let mut group_of: HashMap<&str, String> = HashMap::new();
     for entity in &snap.entities {
         if EXTRACTOR_KINDS.contains(&entity.kind.as_str()) {
-            let id = format!("entity:{}", crate::entities::normalize(&entity.name));
+            let id = format!(
+                "entity:{}",
+                crate::shared::domain::entity_names::normalize(&entity.name)
+            );
             group_of.insert(&entity.id, id.clone());
             groups.entry(id).or_default().push(entity);
         } else {
@@ -174,8 +177,10 @@ fn most_frequent(counts: &BTreeMap<&str, usize>) -> String {
 }
 
 fn fold_in_memories(graph: &mut Graph) {
-    let root = crate::memory::default_root();
-    let Ok(mems) = crate::memory::list_at(&root, &crate::memory::Filter::default()) else {
+    let reader = crate::contexts::memory::MemoryReader::at_default_root();
+    let Ok(mems) = crate::contexts::memory::ListMemoriesHandler::new(&reader)
+        .handle(&crate::contexts::memory::Filter::default())
+    else {
         return;
     };
     let mut projects: std::collections::BTreeSet<String> = Default::default();

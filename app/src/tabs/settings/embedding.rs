@@ -1,7 +1,7 @@
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use rhebok::config::check::FieldError;
 use rhebok::dashboard::core::embed::EmbedTest;
+use rhebok::shared::domain::field_error::FieldError;
 use serde_json::Value as Json;
 
 use super::fields::{

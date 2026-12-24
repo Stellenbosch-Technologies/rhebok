@@ -1,4 +1,6 @@
-use rhebok::setup::ollama::{preflight, probe, status_lines, Consent, OllamaModels, OllamaState};
+use rhebok::embed::ollama::probe;
+use rhebok::embed::ollama::OllamaState;
+use rhebok::setup::ollama::{preflight, status_lines, Consent, OllamaModels};
 use std::io::{Read, Write};
 
 fn serve(body: &'static str) -> String {

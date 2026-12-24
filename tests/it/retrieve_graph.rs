@@ -860,7 +860,7 @@ fn entity_links_are_followed_only_when_entities_and_link_are_both_on() {
         let mut cfg = rhebok::config::Config::default();
         cfg.entities.enabled = enabled;
         cfg.entities.link = link;
-        let retriever = rhebok::retrieve_from_opened(
+        let retriever = rhebok::contexts::retrieval::retrieve_from_opened(
             &cfg,
             rhebok::config::Surface::Hook,
             &profile,

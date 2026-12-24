@@ -1,8 +1,8 @@
 use crate::config::{Config, EmbedBackend, EmbedConfig, IndexBackend};
+use crate::embed::ollama::OllamaState;
 use crate::embed::ollama::PrefixScheme;
 use crate::embed::{Embedder, OllamaEmbedder};
 use crate::local::model::LocalModel;
-use crate::setup::ollama::OllamaState;
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -78,7 +78,7 @@ pub struct Bulk {
 }
 
 fn probe_ollama(embed: &EmbedConfig) -> OllamaState {
-    crate::setup::ollama::probe(&embed.ollama_url, std::slice::from_ref(&embed.model))
+    crate::embed::ollama::probe(&embed.ollama_url, std::slice::from_ref(&embed.model))
 }
 
 pub fn for_bulk(cfg: &Config) -> Result<Bulk> {
@@ -276,7 +276,7 @@ fn open_ort_gemma(dir: &Path, threads: usize) -> Result<Box<dyn LocalModel>> {
 
 #[cfg(not(feature = "local-embed"))]
 fn open_ort_gemma(_dir: &Path, _threads: usize) -> Result<Box<dyn LocalModel>> {
-    Err(anyhow!(crate::config::check::NO_LOCAL_EMBED_BUILD))
+    Err(anyhow!(crate::embed::NO_LOCAL_EMBED_BUILD))
 }
 
 impl InProcessEmbedder {
@@ -521,11 +521,7 @@ mod tests {
         let err = for_bulk_at(&cfg, &model_dir_with_files(dir.path()), never_probed)
             .err()
             .unwrap();
-        assert_eq!(
-            err.to_string(),
-            crate::config::check::LOCAL_GEMMA_ONLY,
-            "{err:#}"
-        );
+        assert_eq!(err.to_string(), crate::embed::LOCAL_GEMMA_ONLY, "{err:#}");
     }
 
     #[cfg(feature = "local-embed")]
@@ -539,7 +535,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             err.to_string(),
-            crate::config::check::LOCAL_PREFIX_SCHEME,
+            crate::embed::LOCAL_PREFIX_SCHEME,
             "{err:#}"
         );
     }

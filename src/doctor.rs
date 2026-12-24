@@ -1,4 +1,6 @@
 use crate::config::{Config, EmbedConfig, KeepAlive};
+use crate::embed::ollama::probe;
+use crate::embed::ollama::OllamaState;
 use crate::model::Chunk;
 use crate::pack::{records, vectors};
 use anyhow::Result;
@@ -94,7 +96,7 @@ fn report_prompt_injectors(cfg: &Config) {
     };
     let found = crate::prehook::prompt_injectors(&home);
     match found.len() {
-        0 if cfg.prehook.injector == crate::prehook::Injector::Off => {
+        0 if cfg.prehook.injector == crate::shared::domain::prehook_config::Injector::Off => {
             line(
                 true,
                 "prompt hook",
@@ -131,7 +133,7 @@ pub fn run(cfg: &Config) -> Result<bool> {
         warn("projects", &warning);
     }
     let mut all = true;
-    let env = crate::env_file::env_path(&Config::config_path());
+    let env = crate::shared::infrastructure::env_file::env_path(&Config::config_path());
     let env_state = if env.exists() { "present" } else { "absent" };
 
     if let Some(e) = &cfg.embed.remote_error {
@@ -255,7 +257,6 @@ fn agreement_cosines(cfg: &Config) -> Result<Vec<f32>> {
 }
 
 fn backend_agreement(cfg: &Config, local_usable: bool) -> bool {
-    use crate::setup::ollama::{probe, OllamaState};
     let url = &cfg.embed.ollama_url;
     match probe(url, std::slice::from_ref(&cfg.embed.model)) {
         OllamaState::Unreachable(_) => skipped(
@@ -354,7 +355,7 @@ fn runtime_check(_cfg: &Config) -> bool {
 
 fn embed_checks(cfg: &Config) -> Result<bool> {
     let mut all = true;
-    if let Err(e) = crate::embed::ready_for_cli(cfg) {
+    if let Err(e) = crate::contexts::retrieval::ready_for_cli(cfg) {
         all &= line(false, "local embed", &format!("{e:#}"));
     }
     let embedder = crate::embed::for_config(&cfg.embed)?;
@@ -491,7 +492,7 @@ mod tests {
     fn a_remote_embedding_backend_is_never_told_about_keep_alive() {
         let mut embed: EmbedConfig = toml::from_str("").unwrap();
         assert!(local_keep_alive(&embed).is_some());
-        embed.remote = Some(crate::env_file::RemoteEmbed {
+        embed.remote = Some(crate::shared::infrastructure::env_file::RemoteEmbed {
             url: "http://127.0.0.1:1".into(),
             model: "m".into(),
             token: Some("t".into()),

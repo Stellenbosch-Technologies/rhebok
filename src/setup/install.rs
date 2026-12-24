@@ -1,5 +1,7 @@
 use super::claude::ClaudeCli;
-use super::{plugin, Paths};
+use super::plugin;
+use crate::setup::plugin::PLUGIN_ID;
+use crate::shared::infrastructure::install_paths::Paths;
 use anyhow::{anyhow, bail, Context, Result};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -41,7 +43,6 @@ sources = [
 # index_codex_sessions = false
 ";
 
-pub const PLUGIN_ID: &str = "rhebok@rhebok";
 pub const MARKETPLACE: &str = "rhebok";
 
 pub fn install(paths: &Paths, opts: &InstallOpts) -> Result<InstallReport> {
@@ -310,7 +311,7 @@ fn link_onto_path(paths: &Paths, quiet: bool, r: &mut InstallReport) {
 }
 
 fn put_on_path(
-    shell: &super::shell_path::ShellProfile,
+    shell: &crate::shared::infrastructure::shell_path::ShellProfile,
     link: &Path,
     hint: String,
     r: &mut InstallReport,

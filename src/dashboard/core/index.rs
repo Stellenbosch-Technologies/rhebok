@@ -1,4 +1,5 @@
 use super::DashboardError;
+use crate::config::Config;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -54,7 +55,7 @@ fn read_record(db: &Path) -> Option<Record> {
 
 fn write_record(db: &Path, record: &Record) -> anyhow::Result<()> {
     let bytes = serde_json::to_vec(record)?;
-    crate::config::edit::replace_file(&record_path(db), &bytes, None)
+    crate::shared::infrastructure::files::replace_file(&record_path(db), &bytes, None)
 }
 
 pub fn run_status(db: &Path) -> IndexRunView {
@@ -78,7 +79,7 @@ pub fn run_status(db: &Path) -> IndexRunView {
 }
 
 fn an_index_is_running(db: &Path) -> bool {
-    crate::index::IndexLock::is_held(db) || super::stats::progress().is_ok_and(|p| p.is_running())
+    crate::index::IndexLock::is_held(db) || progress().is_ok_and(|p| p.is_running())
 }
 
 fn write_outcome(db: &Path, pid: u32, ok: bool, code: Option<i32>) {
@@ -124,10 +125,10 @@ pub fn start(db: &Path, cli: &Path, reindex: bool) -> Result<IndexStarted, Dashb
             "an index is already running".to_string(),
         ));
     }
-    super::install::require_cli(cli)?;
+    super::update::require_cli(cli)?;
     let log = db.with_extension("log");
     let sink = || {
-        crate::hook::open_log_for_append(&log)
+        crate::shared::infrastructure::log_file::open_log_for_append(&log)
             .map(std::process::Stdio::from)
             .unwrap_or_else(|_| std::process::Stdio::null())
     };
@@ -174,6 +175,53 @@ pub fn start(db: &Path, cli: &Path, reindex: bool) -> Result<IndexStarted, Dashb
         pid,
         reindex,
     })
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct RunningProgress {
+    #[serde(default)]
+    pub phase: crate::index::IndexPhase,
+    pub pct: f64,
+    pub docs_done: u64,
+    pub docs_total: u64,
+    pub chunks: u64,
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+    pub elapsed_s: u64,
+    pub eta_s: u64,
+    pub pid: u32,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(untagged)]
+pub enum Progress {
+    Running(RunningProgress),
+    Idle { idle: bool },
+}
+
+impl Progress {
+    pub fn is_running(&self) -> bool {
+        matches!(self, Progress::Running(_))
+    }
+}
+
+pub fn progress() -> Result<Progress, DashboardError> {
+    Ok(progress_at(&Config::db_path().with_extension("progress")))
+}
+
+pub(crate) fn progress_at(path: &std::path::Path) -> Progress {
+    let idle = Progress::Idle { idle: true };
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return idle;
+    };
+    let Ok(running) = serde_json::from_str::<RunningProgress>(&raw) else {
+        return idle;
+    };
+    if crate::index::pid_is_alive(running.pid) {
+        Progress::Running(running)
+    } else {
+        idle
+    }
 }
 
 #[cfg(test)]

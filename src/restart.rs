@@ -40,7 +40,7 @@ pub fn announce_dashboard(db: &Path, port: u16) -> Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     let bytes = serde_json::to_vec(&DashboardRecord { port })?;
-    crate::config::edit::replace_file(&path, &bytes, None)
+    crate::shared::infrastructure::files::replace_file(&path, &bytes, None)
 }
 
 pub fn running_dashboards(db: &Path) -> Vec<RunningDashboard> {
@@ -156,14 +156,17 @@ fn all_pids() -> Vec<u32> {
     Vec::new()
 }
 
-pub fn binary(paths: &crate::setup::Paths) -> Result<PathBuf> {
+pub fn binary(paths: &crate::shared::infrastructure::install_paths::Paths) -> Result<PathBuf> {
     if paths.bin.is_file() {
         return Ok(paths.bin.clone());
     }
     std::env::current_exe().context("could not find the rhebok binary to start")
 }
 
-pub fn restart(paths: &crate::setup::Paths, out: &mut impl Write) -> Result<()> {
+pub fn restart(
+    paths: &crate::shared::infrastructure::install_paths::Paths,
+    out: &mut impl Write,
+) -> Result<()> {
     if let Some(update) = crate::update::Status::running(&paths.update_status) {
         bail!(
             "an update is running ({}); restart once it finishes",
@@ -264,7 +267,7 @@ fn recover_interrupted_swap(db: &Path) -> Result<()> {
 
 fn spawn_detached(bin: &Path, args: &[String], log: &Path) -> Result<std::process::Child> {
     let sink = || {
-        crate::hook::open_log_for_append(log)
+        crate::shared::infrastructure::log_file::open_log_for_append(log)
             .map(std::process::Stdio::from)
             .unwrap_or_else(|_| std::process::Stdio::null())
     };

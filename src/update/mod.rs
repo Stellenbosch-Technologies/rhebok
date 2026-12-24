@@ -1,7 +1,7 @@
 pub mod download;
 pub mod release;
 
-use crate::setup::Paths;
+use crate::shared::infrastructure::install_paths::Paths;
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -106,7 +106,7 @@ impl Status {
     }
 
     fn write(&self, p: &Path) {
-        let _ = crate::config::edit::replace_file(
+        let _ = crate::shared::infrastructure::files::replace_file(
             p,
             serde_json::to_string(self).unwrap_or_default().as_bytes(),
             None,

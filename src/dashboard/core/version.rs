@@ -14,7 +14,7 @@ pub struct Version {
 }
 
 pub fn version(refresh: bool) -> Result<Version, DashboardError> {
-    let paths = crate::setup::Paths::from_env();
+    let paths = crate::shared::infrastructure::install_paths::Paths::from_env();
     let installed = env!("CARGO_PKG_VERSION");
     if refresh {
         let opts = crate::update::UpdateOpts {

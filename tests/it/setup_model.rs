@@ -149,19 +149,24 @@ fn an_endpoint_is_written_to_a_private_env_file_that_resolves_back() {
         None,
     )
     .unwrap();
-    let env = rhebok::env_file::env_path(&config);
+    let env = rhebok::shared::infrastructure::env_file::env_path(&config);
     assert_eq!(
         std::fs::metadata(&env).unwrap().permissions().mode() & 0o777,
         0o600
     );
-    let remote = rhebok::env_file::resolve(&config).unwrap().unwrap();
+    let remote = rhebok::shared::infrastructure::env_file::resolve(&config)
+        .unwrap()
+        .unwrap();
     assert_eq!(remote.url, "http://gpu-box:1234");
     assert_eq!(remote.model, "text-embedding-bge-m3");
     assert_eq!(remote.token, None);
 
     write_endpoint(&config, "http://gpu-box:1234", "m", Some("secret")).unwrap();
     assert_eq!(
-        rhebok::env_file::resolve(&config).unwrap().unwrap().token,
+        rhebok::shared::infrastructure::env_file::resolve(&config)
+            .unwrap()
+            .unwrap()
+            .token,
         Some("secret".to_string())
     );
 }

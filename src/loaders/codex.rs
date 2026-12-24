@@ -1,5 +1,6 @@
-use super::transcript::{mentioned_files, result_line, tool_line, SessionAgent, TOOL_TARGET_KEYS};
+use super::transcript::{mentioned_files, result_line, tool_line, TOOL_TARGET_KEYS};
 use crate::model::{Document, SourceType};
+use crate::shared::domain::session_agent::SessionAgent;
 use anyhow::Result;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -42,7 +43,7 @@ impl Session {
 
 impl CodexSessionLoader {
     pub fn default_root() -> PathBuf {
-        crate::setup::agents::codex_home().join("sessions")
+        crate::shared::infrastructure::codex_home::codex_home().join("sessions")
     }
 
     pub fn load_session(path: &Path) -> Result<Document> {

@@ -11,7 +11,8 @@ use gpui_kit::{
 use rhebok::dashboard::core::document::Document;
 use rhebok::dashboard::core::graph::EntityNode;
 use rhebok::dashboard::core::graph::{Graph, Node};
-use rhebok::dashboard::core::memories::{Memories as MemoryList, MemoryReach, MemoryView};
+use rhebok::dashboard::core::memories::{Memories as MemoryList, MemoryView};
+use rhebok::dashboard::core::search::MemoryReach;
 use rhebok::dashboard::core::stats::{Stats, Tiers};
 use rhebok::dashboard::core::DashboardError;
 use rhebok::memory::{Memory, MemoryFacts, MemoryKind, Origin};

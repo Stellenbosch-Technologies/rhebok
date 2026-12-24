@@ -19,19 +19,21 @@ use rhebok::dashboard::core::document::Document;
 use rhebok::dashboard::core::embed::EmbedTest;
 use rhebok::dashboard::core::graph::Graph;
 use rhebok::dashboard::core::ignore::IgnorePreview;
+use rhebok::dashboard::core::index::Progress;
 use rhebok::dashboard::core::index::{IndexRunView, IndexStarted};
 use rhebok::dashboard::core::install::{EmbedView, InstallConfig, InstallView};
-use rhebok::dashboard::core::memories::{Memories, MemoryReach};
+use rhebok::dashboard::core::memories::Memories;
 use rhebok::dashboard::core::memory_write::{
     DeleteOutcome, DeleteRequest, SaveOutcome, SaveRequest,
 };
+use rhebok::dashboard::core::search::MemoryReach;
 use rhebok::dashboard::core::search::{SearchOutcome, SearchQuery};
-use rhebok::dashboard::core::stats::{Progress, Stats};
+use rhebok::dashboard::core::stats::Stats;
 use rhebok::dashboard::core::update::UpdateStarted;
 use rhebok::dashboard::core::version::Version;
 use rhebok::dashboard::core::{self as core, DashboardError};
 use rhebok::setup::agents::AgentEnv;
-use rhebok::setup::Paths;
+use rhebok::shared::infrastructure::install_paths::Paths;
 
 pub type Answer<T> = Result<T, DashboardError>;
 
@@ -98,7 +100,7 @@ impl Backend for CoreBackend {
     }
 
     fn progress(&self) -> Answer<Progress> {
-        core::stats::progress()
+        core::index::progress()
     }
 
     fn graph(&self) -> Answer<Graph> {
@@ -122,7 +124,7 @@ impl Backend for CoreBackend {
     }
 
     fn memory_reach(&self, id: String) -> Answer<MemoryReach> {
-        core::memories::reach(&self.config(), &id)
+        core::search::reach(&self.config(), &id)
     }
 
     fn memory_save(&self, request: SaveRequest) -> Answer<SaveOutcome> {
@@ -736,7 +738,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use gpui_kit::{AppContext, Context, Entity, TestAppContext};
-    use rhebok::dashboard::core::stats::Progress;
+    use rhebok::dashboard::core::index::Progress;
     use rhebok::dashboard::core::DashboardError;
     use serde_json::json;
 

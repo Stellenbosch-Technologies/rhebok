@@ -3,9 +3,9 @@ use memmap2::Mmap;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
-use crate::entities::normalize;
 use crate::expansion::{interleave, FOLLOWED_LINK_KINDS};
 use crate::pack::entities::{self, Entity, KeysDigest, DIGEST_BYTES};
+use crate::shared::domain::entity_names::normalize;
 
 pub const GRAPH_FILE: &str = "pack.graph";
 pub const LINK_MAX_PERCENT: usize = 5;

@@ -1,12 +1,10 @@
-use crate::budget::fit_to_budget;
 use crate::config::Config;
-use crate::store::Hit;
+use crate::embed::local::EMBED_START_WINDOW;
+use crate::embed::openai::spawn_remote_load;
+use crate::embed::openai::REMOTE_LOAD_WINDOW;
+use crate::shared::infrastructure::log_file::open_log_for_append;
 use std::io::{IsTerminal, Read, Write};
 use std::time::Duration;
-
-/// Words below which a prompt carries no retrievable intent. "yes", "continue",
-/// and "now fix it" would otherwise inject noise on every turn.
-const MIN_WORDS: usize = 4;
 
 /// How long a successful index buys before `SessionStart` will spawn another.
 ///
@@ -67,26 +65,6 @@ const REINDEX_INTERVAL: Duration = Duration::from_secs(15 * 60);
 /// real pty in 0.6s. What no terminal check could ever see is the case this
 /// exists for: a pipe held open by a parent that never writes and never closes.
 const STDIN_WAIT: Duration = Duration::from_millis(500);
-
-pub fn should_retrieve(prompt: &str) -> bool {
-    let p = prompt.trim();
-    if p.is_empty() {
-        return false;
-    }
-    p.split_whitespace().count() >= MIN_WORDS
-}
-
-pub fn build_context(hits: &[Hit], max_tokens: usize) -> Option<String> {
-    if hits.is_empty() {
-        return None;
-    }
-    let (body, _) = fit_to_budget(hits, max_tokens);
-
-    if body.trim().is_empty() {
-        return None;
-    }
-    Some(crate::budget::frame_context(&body))
-}
 
 /// Entry point for both hooks. Returns `()` and swallows every error: the
 /// UserPromptSubmit hook must never be able to block the user's prompt.
@@ -161,51 +139,6 @@ fn run_load(cfg: &Config) {
     }
 }
 
-pub(crate) const REMOTE_LOAD_WINDOW: Duration = Duration::from_secs(120);
-
-pub(crate) fn spawn_remote_load(log: &std::path::Path) -> std::io::Result<Option<u32>> {
-    spawn_detached(log, "rload", &["hook", "load"], REMOTE_LOAD_WINDOW)
-}
-
-pub(crate) const EMBED_START_WINDOW: Duration = Duration::from_secs(30);
-
-pub(crate) fn spawn_embed_server(log: &std::path::Path) -> std::io::Result<Option<u32>> {
-    spawn_detached(log, "eload", &["embed-serve"], EMBED_START_WINDOW)
-}
-
-pub(crate) fn spawn_detached(
-    log: &std::path::Path,
-    marker_ext: &str,
-    args: &[&str],
-    window: Duration,
-) -> std::io::Result<Option<u32>> {
-    let marker = log.with_extension(marker_ext);
-    let in_flight = std::fs::metadata(&marker)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.elapsed().ok())
-        .is_some_and(|age| age < window);
-    if in_flight {
-        return Ok(None);
-    }
-    std::fs::write(&marker, std::process::id().to_string())?;
-    let sink = || {
-        open_log_for_append(log)
-            .map(std::process::Stdio::from)
-            .unwrap_or_else(|_| std::process::Stdio::null())
-    };
-    let exe = std::env::current_exe()?;
-    let mut command = std::process::Command::new(exe);
-    command
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .stdout(sink())
-        .stderr(sink());
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    let child = command.spawn()?;
-    Ok(Some(child.id()))
-}
-
 fn run_prompt(cfg: &Config, agent: PromptAgent) {
     let context = prompt_context(cfg, agent);
     if let Some(out) = agent.envelope(context.as_deref()) {
@@ -218,9 +151,10 @@ fn run_mod_start(cfg: &Config) {
     let _ = std::io::stdin().read_to_string(&mut input);
     let session = session_id_of(&input);
     let injector = cfg.prehook.injector;
-    let marked = injector == crate::prehook::Injector::Mod
+    let marked = injector == crate::shared::domain::prehook_config::Injector::Mod
         && session.as_deref().is_some_and(|s| {
-            crate::prehook::mark_mod_running(&Config::db_path(), s).unwrap_or(false)
+            crate::shared::infrastructure::prehook_markers::mark_mod_running(&Config::db_path(), s)
+                .unwrap_or(false)
         });
     println!(
         "{}",
@@ -422,26 +356,6 @@ fn session_payload(wait: Duration) -> SessionPayload {
     }
 }
 
-const LOG_ROTATE_LIMIT: u64 = 10 * 1024 * 1024;
-
-fn rotate_log_if_large(log: &std::path::Path) {
-    let Ok(meta) = std::fs::metadata(log) else {
-        return;
-    };
-    if meta.len() < LOG_ROTATE_LIMIT {
-        return;
-    }
-    let _ = std::fs::rename(log, log.with_extension("log.1"));
-}
-
-pub(crate) fn open_log_for_append(log: &std::path::Path) -> std::io::Result<std::fs::File> {
-    rotate_log_if_large(log);
-    std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(log)
-}
-
 /// Append one line to `db.log`.
 ///
 /// Not stdout: `SessionStart` stdout is fed to the model as context, so a
@@ -484,8 +398,20 @@ fn start_local_embed_process(cfg: &Config, log: &std::path::Path) -> String {
     }
 }
 
+fn lessons_for(cfg: &Config, cwd: Option<&std::path::Path>) -> anyhow::Result<Option<String>> {
+    use crate::contexts::memory::{MemoryReader, ShowLessonsHandler};
+    if !cfg.memory.enabled {
+        return Ok(None);
+    }
+    let filter = crate::project::MemoryFilter {
+        cwd: cwd.map(std::path::Path::to_path_buf),
+        project: cwd.and_then(|c| crate::project::resolve(cfg, c).project),
+    };
+    ShowLessonsHandler::new(&MemoryReader::at_default_root(), &cfg.memory).handle(&filter)
+}
+
 fn run_session_start(cfg: &Config) {
-    let paths = crate::setup::Paths::from_env();
+    let paths = crate::shared::infrastructure::install_paths::Paths::from_env();
     let log_path = paths.db.with_extension("log");
 
     // Warm the embedding model: Spike 2 measured 2000ms cold vs 24ms warm, and a
@@ -573,7 +499,7 @@ fn run_session_start(cfg: &Config) {
     // silently did not happen is indistinguishable from one that happened and
     // found nothing, which is the failure mode this project keeps shipping.
     let payload = session_payload(STDIN_WAIT);
-    let lessons = match crate::memory::lessons_block(cfg, payload.cwd.as_deref()) {
+    let lessons = match lessons_for(cfg, payload.cwd.as_deref()) {
         Ok(block) => block,
         Err(err) => {
             log_line(
@@ -638,7 +564,7 @@ fn session_start_stdout(update_notice: Option<String>, lessons: Option<String>) 
 
 fn session_update_check(
     cfg: &Config,
-    paths: &crate::setup::Paths,
+    paths: &crate::shared::infrastructure::install_paths::Paths,
     log: &std::path::Path,
 ) -> Option<String> {
     use crate::update::{check_decision, CheckDecision, Status, UpdateCheck};
@@ -685,79 +611,4 @@ fn session_update_check(
     }
     let updating = Status::running(&paths.update_status).is_some();
     update_notice(cached.as_ref(), updating, env!("CARGO_PKG_VERSION"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn reap(pid: u32) {
-        let mut status = 0;
-        unsafe { libc::waitpid(pid as libc::pid_t, &mut status, 0) };
-    }
-
-    #[test]
-    fn a_fresh_start_marker_suppresses_a_second_spawn() {
-        let dir = tempfile::tempdir().unwrap();
-        let log = dir.path().join("db.log");
-        let first = spawn_detached(&log, "eload", &["--list"], EMBED_START_WINDOW).unwrap();
-        let pid = first.expect("the first start spawns");
-        reap(pid);
-        assert!(dir.path().join("db.eload").exists());
-        let second = spawn_detached(&log, "eload", &["--list"], EMBED_START_WINDOW).unwrap();
-        assert_eq!(second, None);
-    }
-
-    #[test]
-    #[ignore]
-    fn a_child_that_holds_still_for_a_process_group_check() {
-        std::thread::sleep(Duration::from_secs(30));
-    }
-
-    #[test]
-    fn a_detached_child_runs_in_its_own_process_group() {
-        let dir = tempfile::tempdir().unwrap();
-        let log = dir.path().join("db.log");
-        let args = [
-            "--exact",
-            "hook::tests::a_child_that_holds_still_for_a_process_group_check",
-            "--ignored",
-        ];
-        let pid = spawn_detached(&log, "eload", &args, EMBED_START_WINDOW)
-            .unwrap()
-            .expect("the first start spawns");
-        let group = unsafe { libc::getpgid(pid as libc::pid_t) };
-        unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
-        reap(pid);
-        assert_eq!(group, pid as libc::pid_t);
-    }
-
-    #[test]
-    fn the_embed_server_starts_behind_its_own_marker() {
-        let dir = tempfile::tempdir().unwrap();
-        let log = dir.path().join("db.log");
-        let pid = spawn_embed_server(&log)
-            .unwrap()
-            .expect("the first start spawns");
-        reap(pid);
-        assert!(dir.path().join("db.eload").exists());
-        assert_eq!(spawn_embed_server(&log).unwrap(), None);
-    }
-
-    #[test]
-    fn a_stale_start_marker_allows_a_spawn() {
-        let dir = tempfile::tempdir().unwrap();
-        let log = dir.path().join("db.log");
-        let marker = dir.path().join("db.eload");
-        std::fs::write(&marker, "1").unwrap();
-        let stale = std::time::SystemTime::now() - Duration::from_secs(31);
-        std::fs::File::options()
-            .write(true)
-            .open(&marker)
-            .unwrap()
-            .set_modified(stale)
-            .unwrap();
-        let spawned = spawn_detached(&log, "eload", &["--list"], EMBED_START_WINDOW).unwrap();
-        reap(spawned.expect("a stale marker does not block a start"));
-    }
 }

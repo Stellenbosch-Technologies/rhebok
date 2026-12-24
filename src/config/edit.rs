@@ -1,16 +1,12 @@
-use super::check::{check, FieldError};
+use super::check::check;
 use super::schema::{config_schema, Leaf, Node};
+use crate::shared::domain::config_patch::Patch;
+use crate::shared::domain::field_error::FieldError;
+use crate::shared::infrastructure::files::replace_file;
 use anyhow::{Context, Result};
 use sha2::{Digest, Sha256};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, TableLike, Value};
-
-#[derive(Debug, Clone, Default)]
-pub struct Patch {
-    pub set: Vec<(String, Item)>,
-    pub unset: Vec<String>,
-}
 
 #[derive(Debug)]
 pub enum Outcome {
@@ -256,14 +252,6 @@ pub fn update(path: &Path, expected_etag: Option<&str>, patch: &Patch) -> Result
     })
 }
 
-static TEMP_COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-pub fn staging_path(path: &Path) -> PathBuf {
-    let n = TEMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    path.with_file_name(format!(".{name}.{}.{n}.tmp", std::process::id()))
-}
-
 pub fn write_atomic(path: &Path, text: &str) -> Result<()> {
     if let Ok(previous) = std::fs::read(path) {
         let backup = backup_path(path);
@@ -271,42 +259,4 @@ pub fn write_atomic(path: &Path, text: &str) -> Result<()> {
             .with_context(|| format!("writing {}", backup.display()))?;
     }
     replace_file(path, text.as_bytes(), None)
-}
-
-pub fn replace_file(path: &Path, bytes: &[u8], mode: Option<u32>) -> Result<()> {
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    let dir = path
-        .parent()
-        .filter(|d| !d.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-    let staged = staging_path(path);
-    let result = (|| -> Result<()> {
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(mode.unwrap_or(0o644))
-            .open(&staged)
-            .with_context(|| format!("creating {}", staged.display()))?;
-        let permissions = match (mode, std::fs::metadata(path)) {
-            (Some(mode), _) => Some(std::fs::Permissions::from_mode(mode)),
-            (None, Ok(meta)) => Some(meta.permissions()),
-            (None, Err(_)) => None,
-        };
-        if let Some(permissions) = permissions {
-            file.set_permissions(permissions)?;
-        }
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        std::fs::rename(&staged, path).with_context(|| format!("replacing {}", path.display()))?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&staged);
-    }
-    result?;
-    if let Ok(handle) = std::fs::File::open(dir) {
-        let _ = handle.sync_all();
-    }
-    Ok(())
 }

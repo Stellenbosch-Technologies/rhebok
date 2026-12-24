@@ -82,7 +82,7 @@ fn retrieve_for_opens_a_store_only_when_the_profile_needs_one() {
     // authority = 0.0 (the shipped default): tier 1 at the hook surface needs
     // neither graph expansion nor authority weighting, so `retrieve_for` must
     // take the store-free path — no database exists at `db` for it to open.
-    let storeless = rhebok::retrieve_for(&cfg, rhebok::config::Surface::Hook)
+    let storeless = rhebok::contexts::retrieval::retrieve_for(&cfg, rhebok::config::Surface::Hook)
         .expect("a valid pack with no database must still succeed at tier 1");
     assert!(
         storeless.store().is_none(),
@@ -95,8 +95,9 @@ fn retrieve_for_opens_a_store_only_when_the_profile_needs_one() {
     // of a database. There is still no database at `db`, so a regression that
     // sent authority back to the store would fail to open one and error here.
     cfg.weights.authority = 0.3;
-    let with_authority = rhebok::retrieve_for(&cfg, rhebok::config::Surface::Hook)
-        .expect("authority reads the pack now, so a valid pack with no database must succeed");
+    let with_authority =
+        rhebok::contexts::retrieval::retrieve_for(&cfg, rhebok::config::Surface::Hook)
+            .expect("authority reads the pack now, so a valid pack with no database must succeed");
     assert!(
         with_authority.store().is_none(),
         "authority weighting must read pack.links, not open a database"
@@ -105,7 +106,7 @@ fn retrieve_for_opens_a_store_only_when_the_profile_needs_one() {
     // NOT PINNED, deliberately, and stated so rather than faked: the
     // `&& pack.is_none()` half of the condition makes NO observable difference.
     // With no pack, `needs_store == false` falls into the `None` arm, which
-    // calls `Store::open_existing` itself (`src/lib.rs`), and `needs_store ==
+    // calls `Store::open_existing` itself (`src/contexts/retrieval/infrastructure/open_retriever.rs`), and `needs_store ==
     // true` calls the same thing in the else arm — both open a store, so no
     // assertion here can tell the two apart.
     //
@@ -171,7 +172,7 @@ fn an_index_with_no_pack_refuses_loudly_instead_of_searching_the_store() {
     }
     let _restore = RestoreEnv(prev);
 
-    let retriever = rhebok::retrieve_for(&cfg, rhebok::config::Surface::Hook)
+    let retriever = rhebok::contexts::retrieval::retrieve_for(&cfg, rhebok::config::Surface::Hook)
         .expect("a packless index still constructs a retriever; the refusal is at query time");
     let err = retriever
         .search(
@@ -180,8 +181,7 @@ fn an_index_with_no_pack_refuses_loudly_instead_of_searching_the_store() {
         )
         .expect_err("a packless index must refuse, not fall back to a store vector search");
     assert!(
-        err.downcast_ref::<rhebok::retrieve::PackRefused>()
-            .is_some(),
+        err.downcast_ref::<rhebok::pack::PackRefused>().is_some(),
         "the refusal must be tagged PackRefused, not a plain error, or the dashboard \
          routes it down the transient 503 path instead of showing the repair; got: {err}"
     );

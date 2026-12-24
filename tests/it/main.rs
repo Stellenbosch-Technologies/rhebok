@@ -4,6 +4,7 @@ mod common;
 mod agents;
 mod api_reference;
 mod app_launcher;
+mod architecture;
 mod audit;
 #[cfg(feature = "backup")]
 mod backup_cli;
@@ -68,6 +69,7 @@ mod local_status;
 mod mcp;
 mod mcp_bundle;
 mod memory;
+mod memory_concurrency;
 mod memory_distill;
 mod migrate;
 mod pack;

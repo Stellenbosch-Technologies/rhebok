@@ -347,7 +347,7 @@ pub struct EmbedConfig {
     #[serde(default = "default_enrich_model")]
     pub enrich_model: String,
     #[serde(skip)]
-    pub remote: Option<crate::env_file::RemoteEmbed>,
+    pub remote: Option<crate::shared::infrastructure::env_file::RemoteEmbed>,
     #[serde(skip)]
     pub remote_error: Option<String>,
 }
@@ -601,11 +601,13 @@ pub struct Config {
     #[serde(default)]
     pub backup: BackupConfig,
     #[serde(default)]
-    pub prehook: crate::prehook::PrehookConfig,
+    pub prehook: crate::shared::domain::prehook_config::PrehookConfig,
     #[serde(default)]
-    pub projects: std::collections::BTreeMap<String, crate::project::ProjectConfig>,
+    pub projects:
+        std::collections::BTreeMap<String, crate::shared::domain::project_rules::ProjectConfig>,
     #[serde(default)]
-    pub mounts: std::collections::BTreeMap<String, crate::project::MountConfig>,
+    pub mounts:
+        std::collections::BTreeMap<String, crate::shared::domain::project_rules::MountConfig>,
 }
 
 /// When a scanned page may be recognized rather than skipped.
@@ -1197,7 +1199,7 @@ impl Default for Config {
             update: UpdateConfig::default(),
             budget_ms: TierBudgets::default(),
             backup: BackupConfig::default(),
-            prehook: crate::prehook::PrehookConfig::default(),
+            prehook: crate::shared::domain::prehook_config::PrehookConfig::default(),
             projects: std::collections::BTreeMap::new(),
             mounts: std::collections::BTreeMap::new(),
         }
@@ -1270,7 +1272,7 @@ impl Config {
         // downstream (discovery, and prune's reachability test) compares real
         // absolute paths.
         cfg.sources = cfg.sources.iter().map(|p| expand_tilde(p)).collect();
-        match crate::env_file::resolve(config_path) {
+        match crate::shared::infrastructure::env_file::resolve(config_path) {
             Ok(remote) => cfg.embed.remote = remote,
             Err(e) => cfg.embed.remote_error = Some(format!("{e:#}")),
         }
@@ -2219,7 +2221,7 @@ mod load_tests {
         );
         assert_eq!(
             cfg.embed.remote,
-            Some(crate::env_file::RemoteEmbed {
+            Some(crate::shared::infrastructure::env_file::RemoteEmbed {
                 url: "http://h:1".into(),
                 model: "m".into(),
                 token: Some("tok".into()),

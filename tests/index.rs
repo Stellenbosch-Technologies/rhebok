@@ -988,7 +988,7 @@ fn the_ocr_pass_counts_each_pdf_it_reads_and_nothing_else() {
     )
     .unwrap();
 
-    let running: rhebok::dashboard::core::stats::RunningProgress =
+    let running: rhebok::dashboard::core::index::RunningProgress =
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(running.phase, rhebok::index::IndexPhase::OcrRecognize);
     assert_eq!((running.docs_done, running.docs_total), (1, 2));

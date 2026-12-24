@@ -893,7 +893,7 @@ fn entity_search(
     cfg.entities.enabled = enabled;
     cfg.entities.match_query = matching;
     cfg.weights.rare_word = rare_word;
-    let retriever = rhebok::retrieve_from_opened(
+    let retriever = rhebok::contexts::retrieval::retrieve_from_opened(
         &cfg,
         rhebok::config::Surface::Hook,
         &tier1,

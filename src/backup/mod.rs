@@ -102,7 +102,9 @@ pub fn back_up(cfg: &Config, remote: &dyn Remote, key: Option<&Key>) -> Result<B
 
         std::fs::create_dir_all(&staging).context("could not create a staging directory")?;
 
-        if let Some(archive) = snapshot::archive_memory(&crate::memory::default_root(), &staging)? {
+        if let Some(archive) =
+            snapshot::archive_memory(&crate::contexts::memory::default_root(), &staging)?
+        {
             let object = memory_key(key_id.as_deref(), &archive.hash);
             m.memory = Some(MemoryEntry {
                 hash: archive.hash.clone(),
@@ -365,8 +367,8 @@ pub fn restore(
         });
     }
 
-    let memory_root = crate::memory::default_root();
-    let live_memory = crate::memory::store_dir(&memory_root);
+    let memory_root = crate::contexts::memory::default_root();
+    let live_memory = crate::contexts::memory::store_dir(&memory_root);
     let mut memory = None;
     stats.memory = match &m.memory {
         None => MemoryOutcome::NotInBackup,
@@ -396,7 +398,7 @@ pub fn restore(
     if !opts.dry_run {
         let memory_lock = match &memory {
             Some(_) => Some(
-                crate::memory::acquire_lock(&memory_root)
+                crate::contexts::memory::acquire_lock(&memory_root)
                     .context("could not take the memory store's lock to restore it")?,
             ),
             None => None,
@@ -462,11 +464,14 @@ impl FetchedMemory {
     }
 
     fn publish(&self, root: &Path) -> Result<()> {
-        crate::index::publish_shadow(&crate::memory::store_dir(root), &self.store())
-            .context("could not swap the restored memory store into place")?;
-        let live_pack = crate::memory::pack_dir(root);
+        crate::shared::infrastructure::files::publish_shadow(
+            &crate::contexts::memory::store_dir(root),
+            &self.store(),
+        )
+        .context("could not swap the restored memory store into place")?;
+        let live_pack = crate::contexts::memory::pack_dir(root);
         if self.pack().exists() {
-            crate::index::publish_shadow(&live_pack, &self.pack())
+            crate::shared::infrastructure::files::publish_shadow(&live_pack, &self.pack())
                 .context("could not swap the restored memory pack into place")?;
         } else {
             let _ = std::fs::remove_dir_all(&live_pack);
@@ -585,8 +590,8 @@ fn restore_index(
         let _lock = crate::index::IndexLock::acquire(&db).ok_or_else(|| {
             anyhow!("`rhebok index` is running; wait for it to finish before restoring the index")
         })?;
-        crate::index::publish_shadow(&db, &unpacked)?;
-        let _ = std::fs::remove_file(crate::index::stamp_path(&db));
+        crate::shared::infrastructure::files::publish_shadow(&db, &unpacked)?;
+        let _ = std::fs::remove_file(crate::shared::infrastructure::index_paths::stamp_path(&db));
         Ok(())
     })();
 

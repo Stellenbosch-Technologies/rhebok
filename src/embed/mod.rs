@@ -98,7 +98,7 @@ pub fn any_cause(
 ) -> bool {
     e.chain().any(|c| {
         matches(c)
-            || c.downcast_ref::<crate::retrieve::EmbedUnavailable>()
+            || c.downcast_ref::<crate::embed::EmbedUnavailable>()
                 .is_some_and(|inner| inner.0.chain().any(&matches))
     })
 }
@@ -211,30 +211,6 @@ fn jittered_backoff(failed_attempt: u32) -> std::time::Duration {
 
 pub const CLI_READY_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
 
-pub fn ready_for_cli(cfg: &crate::config::Config) -> Result<()> {
-    if cfg.embed.backend != crate::config::EmbedBackend::Local {
-        return Ok(());
-    }
-    let model_id = for_config(&cfg.embed)?.model_id();
-    if !query_will_embed(cfg, &model_id) {
-        return Ok(());
-    }
-    local::LocalEmbedder::new(&cfg.embed).wait_ready(CLI_READY_LIMIT)
-}
-
-fn query_will_embed(cfg: &crate::config::Config, model_id: &str) -> bool {
-    let db = crate::config::Config::db_path();
-    let main = crate::pack::open_pack_beside(&db, model_id, cfg.embed.dimensions)
-        .ok()
-        .flatten()
-        .map(|pack| pack.has_vectors());
-    let memory = crate::memory::open_pack(cfg, model_id)
-        .ok()
-        .flatten()
-        .map(|pack| pack.has_vectors());
-    crate::retrieve::needs_query_embed(main, memory)
-}
-
 pub fn for_prompt_hook(cfg: &crate::config::EmbedConfig) -> Result<Box<dyn Embedder>> {
     let embedder = for_config(cfg)?;
     if cfg.backend == crate::config::EmbedBackend::Local {
@@ -260,9 +236,6 @@ pub fn for_config(cfg: &crate::config::EmbedConfig) -> Result<Box<dyn Embedder>>
 }
 
 pub(crate) fn local_refusal(cfg: &crate::config::EmbedConfig) -> Option<&'static str> {
-    use crate::config::check::{
-        LOCAL_GEMMA_ONLY, LOCAL_PREFIX_SCHEME, LOCAL_REMOTE_CONFLICT, NO_LOCAL_EMBED_BUILD,
-    };
     if cfg.remote.is_some() {
         Some(LOCAL_REMOTE_CONFLICT)
     } else if !cfg!(feature = "local-embed") {
@@ -273,6 +246,36 @@ pub(crate) fn local_refusal(cfg: &crate::config::EmbedConfig) -> Option<&'static
         Some(LOCAL_PREFIX_SCHEME)
     } else {
         None
+    }
+}
+
+pub const LOCAL_GEMMA_ONLY: &str = "\"local\" runs EmbeddingGemma-2 only; set model = \"embeddinggemma-2:270m-bf16-text\" and re-index";
+pub const LOCAL_REMOTE_CONFLICT: &str =
+    "\"local\" and RHEBOK_EMBED_URL both choose the embedder; remove one";
+pub const NO_LOCAL_EMBED_BUILD: &str = "this build of rhebok has no local embedding";
+pub const LOCAL_PREFIX_SCHEME: &str = "\"local\" embeds with EmbeddingGemma-2's own prefixes; remove prefix_scheme or set it to \"gemma\"";
+
+/// The embedding model could not be reached.
+///
+/// The one retrieval failure the dashboard reports as a 200 plus a banner
+/// instead of a 503: Ollama being down is a stable runtime state the user can
+/// see and fix, while a store error mid-query (a shadow swap landing between
+/// two of this pipeline's queries) is transient and worth a retry. Without a
+/// marker on the one call that talks to Ollama, `dashboard::search` had to
+/// treat EVERY error from the pipeline as an embedding outage — and blamed
+/// Ollama for store failures it had never asked Ollama about.
+#[derive(Debug)]
+pub struct EmbedUnavailable(pub anyhow::Error);
+
+impl std::fmt::Display for EmbedUnavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "embedding model unavailable: {}", self.0)
+    }
+}
+
+impl std::error::Error for EmbedUnavailable {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.0.chain().nth(1)
     }
 }
 

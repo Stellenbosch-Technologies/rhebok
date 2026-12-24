@@ -178,7 +178,7 @@ fn a_pack_with_a_graph_serves_tier_two_with_no_store() {
     publish(c.idx.store(), dir.path());
     let pack = Arc::new(Pack::open(dir.path(), "fake@4", 4).unwrap());
 
-    let retriever = rhebok::retrieve_from_opened(
+    let retriever = rhebok::contexts::retrieval::retrieve_from_opened(
         &Config::default(),
         Surface::Hook,
         &Profile::tier(2),

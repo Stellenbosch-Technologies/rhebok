@@ -72,7 +72,7 @@ pub fn write_entries(path: &Path, changes: &[(&str, Option<String>)]) -> Result<
             }
         }
     }
-    crate::config::edit::replace_file(path, out.as_bytes(), Some(0o600))
+    crate::shared::infrastructure::files::replace_file(path, out.as_bytes(), Some(0o600))
 }
 
 pub fn env_path(config_path: &Path) -> PathBuf {

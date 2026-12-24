@@ -199,7 +199,7 @@ fn write_starts(state: &Path, starts: Starts) -> std::io::Result<()> {
 
 fn spawn_serve(binary: &Path, host: &str, log: &Path) -> std::io::Result<u32> {
     let sink = || {
-        crate::hook::open_log_for_append(log)
+        crate::shared::infrastructure::log_file::open_log_for_append(log)
             .map(std::process::Stdio::from)
             .unwrap_or_else(|_| std::process::Stdio::null())
     };

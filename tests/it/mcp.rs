@@ -158,7 +158,7 @@ fn the_tool_router_lists_the_memory_tools() {
 
 #[test]
 fn a_pack_refusal_surfaces_its_own_message_instead_of_no_results() {
-    let refused = rhebok::retrieve::PackRefused(anyhow::anyhow!(
+    let refused = rhebok::pack::PackRefused(anyhow::anyhow!(
         "this index predates the retrieval pack and can no longer be searched \
          directly — run `rhebok index --compact` to rebuild the pack from the rows \
          you already have (no re-embedding), or `rhebok index --reindex` to rebuild \
@@ -268,7 +268,7 @@ fn a_search_that_lost_memory_says_so() {
 
 #[test]
 fn an_embedding_outage_is_not_reported_as_no_matches() {
-    let outage = rhebok::retrieve::EmbedUnavailable(anyhow::anyhow!("connection refused"));
+    let outage = rhebok::embed::EmbedUnavailable(anyhow::anyhow!("connection refused"));
     let text = RhebokTools::format_search_failure(anyhow::Error::new(outage));
     assert!(
         !text.to_lowercase().contains("no matching notes"),
@@ -649,7 +649,7 @@ fn structured_hits_carry_relevance_not_score_and_cannot_pose_as_rhebok_blocks() 
 
 #[test]
 fn a_pack_refusal_is_reported_in_the_structured_error_too() {
-    let refused = rhebok::retrieve::PackRefused(anyhow::anyhow!("run `rhebok index --compact`"));
+    let refused = rhebok::pack::PackRefused(anyhow::anyhow!("run `rhebok index --compact`"));
     let (text, out) = RhebokTools::search_failure(anyhow::Error::new(refused));
     assert!(text.contains("--compact"), "{text}");
     assert!(

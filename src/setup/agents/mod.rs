@@ -10,7 +10,7 @@ pub mod hermes_plugin;
 pub mod json_config;
 
 use super::claude::ClaudeCli;
-use super::Paths;
+use crate::shared::infrastructure::install_paths::Paths;
 use anyhow::Result;
 use clap::ValueEnum;
 use serde::Serialize;
@@ -80,7 +80,10 @@ impl AgentEnv {
                 .map(PathBuf::from)
                 .unwrap_or_else(|| home.join(".config"))
         };
-        let codex_home = codex_home_from(std::env::var_os("CODEX_HOME"), &home);
+        let codex_home = crate::shared::infrastructure::codex_home::codex_home_from(
+            std::env::var_os("CODEX_HOME"),
+            &home,
+        );
         let claude = ClaudeCli::first_available(&ClaudeCli::candidates(Some(&home)));
         let search_path = search_path_from(std::env::var_os("PATH"));
         let hermes_home = std::env::var_os("HERMES_HOME")
@@ -146,20 +149,6 @@ pub fn search_path_from(path_var: Option<std::ffi::OsString>) -> Vec<PathBuf> {
         }
     }
     dirs
-}
-
-pub fn codex_home() -> PathBuf {
-    let home = directories::BaseDirs::new()
-        .map(|b| b.home_dir().to_path_buf())
-        .unwrap_or_else(|| PathBuf::from("."));
-    codex_home_from(std::env::var_os("CODEX_HOME"), &home)
-}
-
-pub fn codex_home_from(codex_home_var: Option<std::ffi::OsString>, home: &Path) -> PathBuf {
-    codex_home_var
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".codex"))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

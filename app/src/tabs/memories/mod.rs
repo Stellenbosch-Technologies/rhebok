@@ -5,8 +5,9 @@ use chrono::{Local, TimeZone};
 use gpui_kit::base::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use rhebok::dashboard::core::memories::{Memories as MemoryList, MemoryView, ReachedDocument};
+use rhebok::dashboard::core::memories::{Memories as MemoryList, MemoryView};
 use rhebok::dashboard::core::memory_write::{DeleteRequest, SaveOutcome, SaveRequest};
+use rhebok::dashboard::core::search::ReachedDocument;
 
 use crate::backend::{describe, run_backend};
 use crate::shell::Shell;

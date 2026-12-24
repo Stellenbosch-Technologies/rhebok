@@ -140,7 +140,10 @@ fn executable(p: &std::path::Path, body: &str) {
 
 fn healthy_install(
     dir: &std::path::Path,
-) -> (rhebok::setup::Paths, rhebok::setup::claude::ClaudeCli) {
+) -> (
+    rhebok::shared::infrastructure::install_paths::Paths,
+    rhebok::setup::claude::ClaudeCli,
+) {
     let root = dir.join("root");
     let linkdir = dir.join("link");
     std::fs::create_dir_all(root.join("bin")).unwrap();
@@ -183,14 +186,18 @@ fn healthy_install(
             d = dir.display()
         ),
     );
-    let paths = rhebok::setup::Paths::at(&root, vec![linkdir], dir.join("cache"));
+    let paths = rhebok::shared::infrastructure::install_paths::Paths::at(
+        &root,
+        vec![linkdir],
+        dir.join("cache"),
+    );
     (paths, rhebok::setup::claude::ClaudeCli::at(&claude))
 }
 
 static PATH_GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn checks_with_path(
-    paths: &rhebok::setup::Paths,
+    paths: &rhebok::shared::infrastructure::install_paths::Paths,
     cli: &rhebok::setup::claude::ClaudeCli,
     linkdir: &std::path::Path,
 ) -> Vec<rhebok::setup::install::InstallCheck> {

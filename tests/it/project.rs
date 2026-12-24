@@ -1,5 +1,6 @@
 use rhebok::config::Config;
-use rhebok::project::{is_trusted_in, resolve_with, trust_in, Origin, Rule};
+use rhebok::project::{is_trusted_in, resolve_with, trust_in, Origin};
+use rhebok::shared::domain::project_rules::Rule;
 use std::path::Path;
 
 fn config(text: &str) -> Config {

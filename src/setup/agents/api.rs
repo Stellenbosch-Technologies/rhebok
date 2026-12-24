@@ -2,6 +2,7 @@ use super::files::Unparseable;
 use super::{
     Agent, AgentEnv, AgentError, AgentId, AgentMetadata, Change, ConnectOptions, Detected, Status,
 };
+use crate::shared::domain::agent_refusal::AgentRefusal;
 use serde_json::{json, Value};
 
 pub const PROBE_PANICKED: &str =
@@ -88,15 +89,6 @@ pub struct AgentRequest {
     pub instructions: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AgentRefusal {
-    UnknownAgent,
-    BadOption,
-    Unavailable,
-    Unparseable,
-    Failed,
-}
-
 impl AgentRefusal {
     fn of(e: &anyhow::Error) -> Self {
         if e.downcast_ref::<Unparseable>().is_some() {
@@ -172,7 +164,7 @@ pub(crate) fn disconnect_agent(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::setup::Paths;
+    use crate::shared::infrastructure::install_paths::Paths;
 
     struct PanickingProbe;
 

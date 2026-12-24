@@ -22,7 +22,7 @@ pub fn preview(cfg: &Config, pattern: &str) -> Result<IgnorePreview, DashboardEr
         }
     };
     let db = Config::db_path();
-    let skipped = if super::stats::no_index_yet(&db) {
+    let skipped = if crate::shared::infrastructure::index_paths::no_index_yet(&db) {
         Vec::new()
     } else {
         crate::store::Store::open_existing(&db, cfg.embed.dimensions)?

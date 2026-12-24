@@ -48,7 +48,7 @@ pub struct Hit {
     /// including every write-path `Hit` — which is the no-op value.
     pub lifecycle: crate::pack::status::Lifecycle,
     pub last_used: Option<i64>,
-    pub memory: Option<crate::memory::MemoryFacts>,
+    pub memory: Option<crate::shared::domain::memory_facts::MemoryFacts>,
     pub mount: Option<String>,
     pub superseded_by: Option<crate::pack::records::Successor>,
 }
@@ -187,7 +187,7 @@ struct PackDocument {
     uri: String,
     title: String,
     source_type: String,
-    memory: Option<crate::memory::MemoryFacts>,
+    memory: Option<crate::shared::domain::memory_facts::MemoryFacts>,
     superseded_by: Option<crate::pack::records::Successor>,
 }
 
@@ -436,7 +436,7 @@ impl Store {
     }
 
     pub fn counts_sessions_by_agent(&self) -> Result<std::collections::BTreeMap<String, u32>> {
-        use crate::loaders::transcript::SessionAgent;
+        use crate::shared::domain::session_agent::SessionAgent;
         let mut out: std::collections::BTreeMap<String, u32> = SessionAgent::ALL
             .iter()
             .map(|a| (a.id().to_string(), 0))
@@ -553,7 +553,9 @@ impl Store {
                 let agent = row
                     .get(3)
                     .and_then(as_string)
-                    .and_then(|uri| crate::loaders::transcript::SessionAgent::from_uri(&uri))
+                    .and_then(|uri| {
+                        crate::shared::domain::session_agent::SessionAgent::from_uri(&uri)
+                    })
                     .map(|a| a.id());
                 nodes.push(GraphNode {
                     chunks: chunk_counts.get(&id).copied().unwrap_or(0),
@@ -1013,8 +1015,10 @@ impl Store {
                     .and_then(as_string)
                     .and_then(|m| serde_json::from_str::<serde_json::Value>(&m).ok())
                     .and_then(|v| {
-                        serde_json::from_value::<crate::memory::MemoryFacts>(v["memory"].clone())
-                            .ok()
+                        serde_json::from_value::<crate::shared::domain::memory_facts::MemoryFacts>(
+                            v["memory"].clone(),
+                        )
+                        .ok()
                     })
             } else {
                 None
@@ -1334,7 +1338,7 @@ impl Store {
             .all_mentions_edges()?
             .into_iter()
             .filter(|(chunk, _, kind)| {
-                crate::entities::EXTRACTOR_KINDS.contains(&kind.as_str())
+                crate::shared::domain::entity_names::EXTRACTOR_KINDS.contains(&kind.as_str())
                     && eligible_chunks.contains(chunk.as_str())
             })
             .collect())
