@@ -59,6 +59,12 @@ navigation:
         path: ../docs/releasing.md
         slug: releasing
 navbar-links:
+  - type: minimal
+    text: About rhebok
+    href: https://stelltec.com/rhebok/
+  - type: minimal
+    text: Blog
+    href: https://stelltec.com/blog/
   - type: github
     value: https://github.com/Stellenbosch-Technologies/rhebok
 colors:
