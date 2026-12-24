@@ -50,6 +50,8 @@ pub struct Record {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory: Option<crate::shared::domain::memory_facts::MemoryFacts>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub superseded_by: Option<Successor>,
 }
 

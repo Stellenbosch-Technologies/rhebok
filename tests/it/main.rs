@@ -71,6 +71,7 @@ mod mcp_bundle;
 mod memory;
 mod memory_concurrency;
 mod memory_distill;
+mod memory_safety;
 mod migrate;
 mod pack;
 mod pack_graph;

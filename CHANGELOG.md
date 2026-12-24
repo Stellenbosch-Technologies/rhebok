@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Memories survive a rhebok that is killed while it writes them.** Stopping
+  rhebok during a memory write could damage the memory store for good, so that
+  saving, forgetting and exporting all failed. A write now goes to a copy that
+  replaces the store when it is complete, and a swap that was interrupted is
+  finished by the next write. `rhebok memory rebuild` recovers a store that is
+  already damaged from the last published copy.
+
+- **Memories no longer lose text, scope or each other.** A long memory with
+  headings is listed, edited and promoted whole. A new memory replaces a
+  similar one only within the same project, or among global memories. Updating
+  the oldest session summary when `max_memories` is reached no longer deletes
+  it. A memory that is only a heading can be listed and forgotten.
+
 - **An agent's search can return linked notes too.** With `follow_links` set to
   true, `rhebok_search_knowledge` adds up to three notes linked to the best
   results, in a separate "Connected notes" section. The results do not change.

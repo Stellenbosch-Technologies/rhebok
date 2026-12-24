@@ -369,10 +369,11 @@ pub fn restore(
 
     let memory_root = crate::contexts::memory::default_root();
     let live_memory = crate::contexts::memory::store_dir(&memory_root);
+    let has_local_memories = crate::contexts::memory::MemoryReader::at(&memory_root).has_a_store();
     let mut memory = None;
     stats.memory = match &m.memory {
         None => MemoryOutcome::NotInBackup,
-        Some(_) if live_memory.exists() && !opts.memories => MemoryOutcome::KeptLocal,
+        Some(_) if has_local_memories && !opts.memories => MemoryOutcome::KeptLocal,
         Some(entry) => match entry.incompatibility(&embed_in_effect_after(cfg, &pending)) {
             Some(reason) => MemoryOutcome::Incompatible(reason),
             None => {
@@ -383,7 +384,7 @@ pub fn restore(
                     entry,
                     &memory_root,
                 )?);
-                if live_memory.exists() {
+                if has_local_memories {
                     MemoryOutcome::Replaced {
                         previous: preserved_store_dir(&memory_root),
                     }

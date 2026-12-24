@@ -93,8 +93,13 @@ rhebok memory import <file>
 
 By default a memory is scoped to the current project directory — only
 sessions started there see it in `<rhebok-lessons>` — pass `--global` to apply
-it everywhere, or `--project <dir>` to name a directory explicitly. `rebuild`
-re-embeds every memory with the currently configured model and republishes;
+it everywhere, or `--project <dir>` to name a directory explicitly. A new
+lesson or fact that says nearly the same as an older one replaces it, but only
+within its own scope: a project memory never replaces a global one or one of
+another project, and a global memory replaces only global ones. `rebuild`
+re-embeds every memory with the currently configured model and republishes. If
+the memory store is damaged, it restores the memories from the last published
+copy and keeps the damaged store beside it;
 `export`/`import` move memories as JSON lines, for backup or for carrying them
 to another machine.
 

@@ -2,6 +2,12 @@ use super::import_memories::{Embedders, ImportMemories, ImportMemoriesHandler};
 use crate::config::Config;
 use crate::contexts::memory::infrastructure::memory_repository::MemoryRepository;
 use anyhow::Result;
+use std::path::PathBuf;
+
+pub struct Rebuilt {
+    pub memories: usize,
+    pub unreadable_store: Option<PathBuf>,
+}
 
 pub struct RebuildMemoriesHandler<'a> {
     repository: &'a MemoryRepository,
@@ -22,9 +28,10 @@ impl<'a> RebuildMemoriesHandler<'a> {
         }
     }
 
-    pub fn handle(&self) -> Result<usize> {
+    pub fn handle(&self) -> Result<Rebuilt> {
         let dims = self.cfg.embed.dimensions;
-        self.repository
+        let refilled = self
+            .repository
             .replace_with_a_refilled_store(dims, |rows, fresh| {
                 let exported = rows.len();
                 let (saved, skipped) = ImportMemoriesHandler::new(fresh, self.embedders, self.cfg)
@@ -46,6 +53,10 @@ impl<'a> RebuildMemoriesHandler<'a> {
                      the {exported} that were exported; the live memory store is untouched."
                 );
                 Ok(saved)
-            })
+            })?;
+        Ok(Rebuilt {
+            memories: refilled.outcome,
+            unreadable_store: refilled.unreadable_store,
+        })
     }
 }

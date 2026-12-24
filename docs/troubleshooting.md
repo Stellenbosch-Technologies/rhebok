@@ -35,6 +35,12 @@ once: it rebuilds the database from the stored rows, without the extension and
 without embedding anything again. If the message is about the memory store,
 run `rhebok memory rebuild`.
 
+**Saving a memory fails with `Corrupted wal file` or "the memory store could
+not be opened".** In 0.3.0 and older, stopping rhebok in the middle of a
+memory write could damage the memory store. Run `rhebok memory rebuild`: it
+restores your memories from the last published copy and prints where it keeps
+the damaged store. Newer versions write to a copy, so this no longer happens.
+
 **`store: UNAVAILABLE`, and the vector extension "is not installed".** rhebok
 0.3.0 and older downloaded that extension the first time they built an index,
 and the download no longer exists. Run `rhebok update`. The index you have

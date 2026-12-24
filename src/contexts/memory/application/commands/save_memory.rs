@@ -135,8 +135,12 @@ impl<'a> SaveMemoryHandler<'a> {
             self.load_the_model_then_embed(&text, document)?
         };
         let similarity = self.cfg.memory.duplicate_similarity;
-        let nearest_in =
-            |reader: &MemoryReader| reader.nearest_of_kind(&query, &model_id, r.kind, similarity);
+        let project = r.project.as_ref().map(|p| p.display().to_string());
+        let nearest_in = |reader: &MemoryReader| {
+            reader.nearest_of_kind(&query, &model_id, r.kind, similarity, |other| {
+                self.is_the_same_scope(project.as_deref(), other)
+            })
+        };
         let nearest = nearest_in(&self.repository.reader())?;
         if let Verdict::DuplicateOf(of) = judge(&existing, nearest, r.kind, &doc_id, &text) {
             return Ok(Outcome::Duplicate { of });
@@ -145,12 +149,14 @@ impl<'a> SaveMemoryHandler<'a> {
         self.repository.write(dims, |reader| {
             let existing = reader.list(&Filter::default())?;
             let nearest = nearest_in(reader)?;
-            let (previous, net_growth) = match judge(&existing, nearest, r.kind, &doc_id, &text) {
+            let previous = match judge(&existing, nearest, r.kind, &doc_id, &text) {
                 Verdict::DuplicateOf(of) => return Ok(Decision::Leave(Outcome::Duplicate { of })),
-                Verdict::Replaces(previous) => (Some(previous), 0),
-                Verdict::New => (None, 1),
+                Verdict::Replaces(previous) => Some(previous),
+                Verdict::New => None,
             };
-            let dropped = over_cap(&existing, net_growth, self.cfg.memory.max_memories);
+            let replaced = previous.as_ref().map(|m| m.doc_id.as_str());
+            let max = self.cfg.memory.max_memories;
+            let dropped = over_cap(&existing, &[&doc_id], replaced, max);
             let deleted = previous.iter().map(|m| m.doc_id.clone()).chain(dropped);
             let mut changes = vec![Change::Put(Box::new(embedded))];
             changes.extend(deleted.map(|doc_id| Change::Delete { doc_id }));
@@ -164,6 +170,24 @@ impl<'a> SaveMemoryHandler<'a> {
             };
             Ok(Decision::Apply { changes, outcome })
         })
+    }
+
+    fn is_the_same_scope(&self, one: Option<&str>, other: Option<&str>) -> bool {
+        match (one, other) {
+            (Some(one), Some(other)) => {
+                one == other || self.project_named_by(one) == self.project_named_by(other)
+            }
+            (one, other) => one == other,
+        }
+    }
+
+    fn project_named_by(&self, saved: &str) -> String {
+        let folder = Path::new(saved);
+        if !folder.is_absolute() {
+            return saved.to_string();
+        }
+        let resolution = crate::project::resolve(self.cfg, folder);
+        resolution.name().unwrap_or(saved).to_string()
     }
 
     fn fail_fast_then_embed(&self, text: &str, document: Document) -> Result<Embeddings> {

@@ -78,9 +78,11 @@ impl<'a> ImportMemoriesHandler<'a> {
                     saved += 1;
                 }
 
+                let arriving: Vec<&str> = docs.iter().map(|doc| doc.id.as_str()).collect();
+                let deleted = over_cap(&existing, &arriving, None, self.cfg.memory.max_memories);
                 let batch = Batch {
                     documents: docs,
-                    deleted: over_cap(&existing, saved, self.cfg.memory.max_memories),
+                    deleted,
                 };
                 Ok((batch, (saved, skipped)))
             })
@@ -115,7 +117,7 @@ fn imported(row: ExportRow) -> SaveMemory {
 mod tests {
     use super::*;
     use crate::contexts::memory::infrastructure::memory_reader::MemoryReader;
-    use crate::contexts::memory::infrastructure::memory_repository::PACK_PUBLISHES;
+    use crate::contexts::memory::infrastructure::store_draft::PACK_PUBLISHES;
     use crate::contexts::memory::infrastructure::test_support::{
         CountingEmbedder, PUBLISH_TEST_LOCK,
     };

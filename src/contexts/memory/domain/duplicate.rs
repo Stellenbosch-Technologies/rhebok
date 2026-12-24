@@ -1,5 +1,6 @@
 use super::memory::Memory;
 use crate::shared::domain::memory_facts::MemoryKind;
+use std::collections::HashSet;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
@@ -28,10 +29,20 @@ pub fn judge(
     }
 }
 
-pub fn over_cap(existing: &[Memory], net_growth: usize, max: usize) -> Vec<String> {
-    let excess = (existing.len() + net_growth).saturating_sub(max);
-    let mut episodes: Vec<&Memory> = existing
+pub fn over_cap(
+    existing: &[Memory],
+    arriving: &[&str],
+    replaced: Option<&str>,
+    max: usize,
+) -> Vec<String> {
+    let arriving: HashSet<&str> = arriving.iter().copied().collect();
+    let staying: Vec<&Memory> = existing
         .iter()
+        .filter(|m| !arriving.contains(m.doc_id.as_str()) && replaced != Some(m.doc_id.as_str()))
+        .collect();
+    let excess = (staying.len() + arriving.len()).saturating_sub(max);
+    let mut episodes: Vec<&Memory> = staying
+        .into_iter()
         .filter(|m| m.facts.kind == MemoryKind::Episode)
         .collect();
     episodes.sort_by_key(|m| m.facts.created);
@@ -114,8 +125,30 @@ mod tests {
             memory(MemoryKind::Episode, "newer", 3),
             memory(MemoryKind::Episode, "older", 2),
         ];
-        assert_eq!(over_cap(&all, 0, 3), Vec::<String>::new());
-        assert_eq!(over_cap(&all, 1, 3), ["doc-older"]);
-        assert_eq!(over_cap(&all[..1], 5, 1), Vec::<String>::new());
+        assert_eq!(over_cap(&all, &[], None, 3), Vec::<String>::new());
+        assert_eq!(over_cap(&all, &["doc-new"], None, 3), ["doc-older"]);
+        let arriving = ["doc-1", "doc-2"];
+        assert_eq!(
+            over_cap(&all[..1], &arriving, None, 1),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn a_memory_that_is_rewritten_or_replaced_makes_no_room_necessary() {
+        let all = [
+            memory(MemoryKind::Lesson, "lesson", 1),
+            memory(MemoryKind::Episode, "newer", 3),
+            memory(MemoryKind::Episode, "older", 2),
+        ];
+        assert_eq!(
+            over_cap(&all, &["doc-older"], None, 3),
+            Vec::<String>::new()
+        );
+        assert_eq!(over_cap(&all, &["doc-older"], None, 2), ["doc-newer"]);
+        assert_eq!(
+            over_cap(&all, &["doc-new"], Some("doc-lesson"), 3),
+            Vec::<String>::new()
+        );
     }
 }

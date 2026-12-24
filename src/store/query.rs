@@ -188,6 +188,7 @@ struct PackDocument {
     title: String,
     source_type: String,
     memory: Option<crate::shared::domain::memory_facts::MemoryFacts>,
+    memory_text: Option<String>,
     superseded_by: Option<crate::pack::records::Successor>,
 }
 
@@ -983,6 +984,7 @@ impl Store {
                     lifecycle: Default::default(),
                     last_used: None,
                     memory: document.memory.clone(),
+                    memory_text: document.memory_text.clone(),
                     superseded_by: document.superseded_by.clone(),
                 },
                 emb,
@@ -1010,19 +1012,15 @@ impl Store {
                 );
             };
             let source_type = row.get(3).and_then(as_string).unwrap_or_default();
-            let memory = if source_type == "memory" {
-                row.get(4)
-                    .and_then(as_string)
-                    .and_then(|m| serde_json::from_str::<serde_json::Value>(&m).ok())
-                    .and_then(|v| {
-                        serde_json::from_value::<crate::shared::domain::memory_facts::MemoryFacts>(
-                            v["memory"].clone(),
-                        )
-                        .ok()
-                    })
-            } else {
-                None
-            };
+            let stored = row
+                .get(4)
+                .filter(|_| source_type == "memory")
+                .and_then(as_string)
+                .and_then(|m| serde_json::from_str::<serde_json::Value>(&m).ok())
+                .map(|mut meta| meta["memory"].take())
+                .unwrap_or_default();
+            let memory_text = stored["text"].as_str().map(str::to_string);
+            let memory = serde_json::from_value(stored).ok();
             documents.insert(
                 id,
                 PackDocument {
@@ -1030,6 +1028,7 @@ impl Store {
                     title: row.get(2).and_then(as_string).unwrap_or_default(),
                     source_type,
                     memory,
+                    memory_text,
                     superseded_by: None,
                 },
             );

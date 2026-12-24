@@ -1,5 +1,6 @@
 use super::embedded_memory::EmbeddedMemory;
 use super::memory_reader::{default_root, pack_dir, store_dir, MemoryReader};
+use super::store_draft::{finish_an_interrupted_swap, publish_pack, republish_pack, StoreDraft};
 use crate::config::Config;
 use crate::contexts::memory::domain::error::MemoryBusy;
 use crate::contexts::memory::domain::memory::ExportRow;
@@ -7,11 +8,10 @@ use crate::embed::Embedder;
 use crate::index::{IndexLock, Indexer};
 use crate::model::Document;
 use crate::pack::manifest::Manifest;
-use crate::pack::Pack;
-use crate::shared::infrastructure::files::publish_shadow;
+use crate::shared::infrastructure::clock::now_secs;
+use crate::shared::infrastructure::files::{copy_dir, publish_shadow};
 use crate::store::Store;
 use anyhow::Result;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 const LOCK_RETRIES: u32 = 30;
@@ -31,6 +31,11 @@ pub enum Decision<T> {
 pub struct Batch {
     pub documents: Vec<Document>,
     pub deleted: Vec<String>,
+}
+
+pub struct Refilled<T> {
+    pub outcome: T,
+    pub unreadable_store: Option<PathBuf>,
 }
 
 pub struct MemoryRepository {
@@ -74,13 +79,17 @@ impl MemoryRepository {
         decide: impl FnOnce(&MemoryReader) -> Result<Decision<T>>,
     ) -> Result<T> {
         let _lock = acquire_lock(&self.root)?;
+        self.publish_whole_texts(dims)?;
         let (changes, outcome) = match decide(&self.reader())? {
             Decision::Leave(outcome) => return Ok(outcome),
             Decision::Apply { changes, outcome } => (changes, outcome),
         };
-        let store = Store::open(&store_dir(&self.root), dims)?;
+        let draft = StoreDraft::copied_from_the_live_store(&self.root)?;
+        let store = draft.open(dims)?;
         apply(&store, &changes)?;
-        publish_pack(&store, &self.root, dims)?;
+        draft.build_pack(&store, dims)?;
+        drop(store);
+        draft.replace_the_live_store()?;
         Ok(outcome)
     }
 
@@ -98,17 +107,20 @@ impl MemoryRepository {
         quiet_cfg.entities.enabled = false;
 
         let _lock = acquire_lock(&self.root)?;
+        self.publish_whole_texts(dims)?;
         let (batch, outcome) = decide(&self.reader())?;
         if batch.documents.is_empty() {
             return Ok(outcome);
         }
-        let store = Store::open(&store_dir(&self.root), dims)?;
-        let idx = Indexer::new(store, embedder, quiet_cfg).silent();
+        let draft = StoreDraft::copied_from_the_live_store(&self.root)?;
+        let idx = Indexer::new(draft.open(dims)?, embedder, quiet_cfg).silent();
         idx.index_documents(&batch.documents)?;
         for doc_id in &batch.deleted {
             idx.store().delete_document(doc_id)?;
         }
-        publish_pack(idx.store(), &self.root, dims)?;
+        draft.build_pack(idx.store(), dims)?;
+        drop(idx);
+        draft.replace_the_live_store()?;
         Ok(outcome)
     }
 
@@ -116,37 +128,59 @@ impl MemoryRepository {
         &self,
         dims: usize,
         refill: impl FnOnce(Vec<ExportRow>, &MemoryRepository) -> Result<T>,
-    ) -> Result<T> {
+    ) -> Result<Refilled<T>> {
         let _lock = acquire_lock(&self.root)?;
-        let rows = self.reader().export_rows(dims)?;
+        let (rows, unreadable) = match self.reader().export_rows(dims) {
+            Ok(rows) => (rows, false),
+            Err(e) => match self.reader().published_rows() {
+                Ok(rows) if !rows.is_empty() => (rows, true),
+                _ => return Err(e),
+            },
+        };
         let fresh_root = self.root.join("fresh");
         let _ = std::fs::remove_dir_all(&fresh_root);
         let fresh = MemoryRepository::at(&fresh_root);
         let outcome = refill(rows, &fresh)?;
+        let mut unreadable_store = None;
         if fresh.reader().has_a_store() {
+            if unreadable {
+                unreadable_store = Some(self.keep_a_copy_of_the_unreadable_store()?);
+            }
             self.take_over(&fresh)?;
         }
         let _ = std::fs::remove_dir_all(&fresh_root);
-        Ok(outcome)
+        Ok(Refilled {
+            outcome,
+            unreadable_store,
+        })
     }
 
     fn take_over(&self, fresh: &MemoryRepository) -> Result<()> {
         publish_shadow(&store_dir(&self.root), &store_dir(&fresh.root))?;
-        if pack_dir(&fresh.root).exists() {
-            publish_shadow(&pack_dir(&self.root), &pack_dir(&fresh.root))?;
-        } else {
-            let _ = std::fs::remove_dir_all(pack_dir(&self.root));
+        publish_pack(&self.root, &pack_dir(&fresh.root))
+    }
+
+    fn keep_a_copy_of_the_unreadable_store(&self) -> Result<PathBuf> {
+        let kept = self.root.join(format!("db.unreadable-{}", now_secs()));
+        copy_dir(&store_dir(&self.root), &kept)?;
+        Ok(kept)
+    }
+
+    fn publish_whole_texts(&self, dims: usize) -> Result<()> {
+        if self.reader().lists_whole_texts() {
+            return Ok(());
         }
-        Ok(())
+        republish_pack(&self.root, dims)
     }
 
     pub fn republish_a_pack_from_an_older_version(&self, dims: usize) -> Result<bool> {
-        if !Manifest::was_written_by_an_older_pack_builder(&pack_dir(&self.root)) {
+        let up_to_date = !Manifest::was_written_by_an_older_pack_builder(&pack_dir(&self.root))
+            && self.reader().lists_whole_texts();
+        if up_to_date {
             return Ok(false);
         }
         let _lock = acquire_lock(&self.root)?;
-        let store = Store::open(&store_dir(&self.root), dims)?;
-        publish_pack(&store, &self.root, dims)?;
+        republish_pack(&self.root, dims)?;
         Ok(true)
     }
 }
@@ -160,14 +194,12 @@ fn apply(store: &Store, changes: &[Change]) -> Result<()> {
     })
 }
 
-#[cfg(test)]
-pub static PACK_PUBLISHES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
 pub(crate) fn acquire_lock(root: &Path) -> Result<IndexLock> {
     std::fs::create_dir_all(root)?;
     let db = store_dir(root);
     for _ in 0..LOCK_RETRIES {
         if let Some(lock) = IndexLock::acquire(&db) {
+            finish_an_interrupted_swap(root)?;
             return Ok(lock);
         }
         std::thread::sleep(LOCK_RETRY);
@@ -175,32 +207,9 @@ pub(crate) fn acquire_lock(root: &Path) -> Result<IndexLock> {
     Err(MemoryBusy.into())
 }
 
-fn publish_pack(store: &Store, root: &Path, dims: usize) -> Result<()> {
-    #[cfg(test)]
-    PACK_PUBLISHES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    let model_id = store.get_meta("embed_model")?.unwrap_or_default();
-    let rows = store.all_rows_for_pack()?;
-    let live = pack_dir(root);
-    if rows.is_empty() {
-        let _ = std::fs::remove_dir_all(&live);
-        return Ok(());
-    }
-    let shadow = root.join("pack.new");
-    let _ = std::fs::remove_dir_all(&shadow);
-    std::fs::create_dir_all(&shadow)?;
-    Pack::build(
-        &shadow,
-        &model_id,
-        dims,
-        rows,
-        &HashMap::new(),
-        &HashMap::new(),
-    )?;
-    publish_shadow(&live, &shadow)
-}
-
 #[cfg(test)]
 mod tests {
+    use super::super::store_draft::PACK_PUBLISHES;
     use super::super::test_support::{CountingEmbedder, PUBLISH_TEST_LOCK};
     use super::*;
     use crate::model::{Document, SourceType};
