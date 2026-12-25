@@ -1,10 +1,10 @@
 use crate::common;
 
 use assert_cmd::Command;
-use rhebok::config::{Config, EmbedConfig};
-use rhebok::embed::Embedder;
-use rhebok::enrich::Enricher;
-use rhebok::index::Indexer;
+use rhebok::contexts::corpus::enrich::Enricher;
+use rhebok::contexts::corpus::Indexer;
+use rhebok::contexts::embedding::Embedder;
+use rhebok::shared::domain::config::{Config, EmbedConfig};
 use rhebok::shared::domain::model::{Chunk, Document, SourceType};
 use rhebok::shared::infrastructure::store::IndexWriter;
 use std::io::{Read, Write};
@@ -512,7 +512,7 @@ fn a_paused_indexer_leaves_a_file_that_waits_for_its_summary_alone() {
 fn the_chat_model_is_required_when_long_files_are_summarized() {
     let mut cfg = Config::default();
     cfg.embed.summarize_long_documents = true;
-    let models = rhebok::setup::ollama::ollama_models(&cfg);
+    let models = rhebok::contexts::installation::ollama::ollama_models(&cfg);
     assert!(
         models.required.contains(&cfg.embed.enrich_model),
         "{:?}",
@@ -528,7 +528,7 @@ fn the_chat_model_is_required_when_long_files_are_summarized() {
     );
 
     cfg.embed.contextual = true;
-    let both = rhebok::setup::ollama::ollama_models(&cfg);
+    let both = rhebok::contexts::installation::ollama::ollama_models(&cfg);
     assert_eq!(
         both.required
             .iter()
@@ -813,7 +813,7 @@ impl Sandbox {
     }
 
     fn failure_mark(&self) -> std::path::PathBuf {
-        rhebok::index::summary_retry_path(&self.db())
+        rhebok::contexts::corpus::summary_retry_path(&self.db())
     }
 
     fn a_day_passes(&self) {

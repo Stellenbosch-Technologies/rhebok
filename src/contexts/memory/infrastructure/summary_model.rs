@@ -1,6 +1,6 @@
-use crate::config::Config;
+use crate::contexts::embedding::chat::{generate_reply, GenerateOpts};
 use crate::contexts::memory::domain::error::DistillModelMissing;
-use crate::enrich::{generate_reply, GenerateOpts};
+use crate::shared::domain::config::Config;
 use anyhow::{bail, Context, Result};
 
 const NUM_CTX: u32 = 8192;

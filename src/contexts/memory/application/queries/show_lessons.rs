@@ -1,9 +1,9 @@
-use crate::config::MemoryConfig;
-use crate::contexts::memory::domain::confidence::{meets_confidence_floor, saved_by};
-use crate::contexts::memory::domain::memory::{ymd, Filter, Memory};
+use crate::contexts::memory::domain::confidence::meets_confidence_floor;
+use crate::contexts::memory::domain::memory::{Filter, Memory};
 use crate::contexts::memory::infrastructure::memory_reader::MemoryReader;
-use crate::project::MemoryFilter;
-use crate::shared::domain::memory_facts::MemoryKind;
+use crate::contexts::projects::MemoryFilter;
+use crate::shared::domain::config::MemoryConfig;
+use crate::shared::domain::memory_facts::{saved_by, ymd, MemoryKind};
 use crate::shared::domain::text::{escape_reserved_tags, one_line};
 use anyhow::Result;
 

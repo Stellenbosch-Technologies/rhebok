@@ -1,3 +1,12 @@
+pub mod agents;
+#[cfg(feature = "backup")]
+pub mod backup;
+pub mod corpus;
+pub mod diagnostics;
 pub mod embedding;
+pub mod evaluation;
+pub mod installation;
 pub mod memory;
+pub mod projects;
 pub mod retrieval;
+pub mod settings;

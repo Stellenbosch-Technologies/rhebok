@@ -1,4 +1,4 @@
-use rhebok::backup::crypto::{open_bytes, seal_bytes, Key};
+use rhebok::contexts::backup::crypto::{open_bytes, seal_bytes, Key};
 use std::io::{Cursor, Read};
 
 const CHUNK: usize = 1024 * 1024;
@@ -142,11 +142,13 @@ fn a_payload_larger_than_one_chunk_round_trips_through_multi_frame_streaming() {
     let plain = multi_frame_plaintext();
     let h = hash_of(&plain);
     let mut sealed = Vec::new();
-    rhebok::backup::crypto::seal_stream(&key, &h, &mut Cursor::new(&plain), &mut sealed).unwrap();
+    rhebok::contexts::backup::crypto::seal_stream(&key, &h, &mut Cursor::new(&plain), &mut sealed)
+        .unwrap();
     let frames = plain.len().div_ceil(CHUNK);
     assert_eq!(sealed.len(), 4 + plain.len() + frames * 16);
     let mut out = Vec::new();
-    rhebok::backup::crypto::open_stream(&key, &h, &mut Cursor::new(&sealed), &mut out).unwrap();
+    rhebok::contexts::backup::crypto::open_stream(&key, &h, &mut Cursor::new(&sealed), &mut out)
+        .unwrap();
     assert_eq!(out, plain);
 }
 
@@ -166,12 +168,17 @@ fn truncating_to_exactly_one_whole_sealed_frame_is_still_rejected() {
     let plain = multi_frame_plaintext();
     let h = hash_of(&plain);
     let mut sealed = Vec::new();
-    rhebok::backup::crypto::seal_stream(&key, &h, &mut Cursor::new(&plain), &mut sealed).unwrap();
+    rhebok::contexts::backup::crypto::seal_stream(&key, &h, &mut Cursor::new(&plain), &mut sealed)
+        .unwrap();
     sealed.truncate(4 + (CHUNK + 16));
     let mut out = Vec::new();
-    assert!(
-        rhebok::backup::crypto::open_stream(&key, &h, &mut Cursor::new(&sealed), &mut out).is_err()
-    );
+    assert!(rhebok::contexts::backup::crypto::open_stream(
+        &key,
+        &h,
+        &mut Cursor::new(&sealed),
+        &mut out
+    )
+    .is_err());
 }
 
 #[test]
@@ -180,13 +187,18 @@ fn flipping_a_bit_mid_stream_is_rejected() {
     let plain = multi_frame_plaintext();
     let h = hash_of(&plain);
     let mut sealed = Vec::new();
-    rhebok::backup::crypto::seal_stream(&key, &h, &mut Cursor::new(&plain), &mut sealed).unwrap();
+    rhebok::contexts::backup::crypto::seal_stream(&key, &h, &mut Cursor::new(&plain), &mut sealed)
+        .unwrap();
     let mid = sealed.len() / 2;
     sealed[mid] ^= 0x01;
     let mut out = Vec::new();
-    assert!(
-        rhebok::backup::crypto::open_stream(&key, &h, &mut Cursor::new(&sealed), &mut out).is_err()
-    );
+    assert!(rhebok::contexts::backup::crypto::open_stream(
+        &key,
+        &h,
+        &mut Cursor::new(&sealed),
+        &mut out
+    )
+    .is_err());
 }
 
 struct ShortReader<R> {
@@ -214,7 +226,7 @@ fn sealing_a_source_that_short_reads_matches_sealing_the_same_bytes_from_a_curso
     let h = hash_of(&plain);
 
     let mut sealed_from_cursor = Vec::new();
-    rhebok::backup::crypto::seal_stream(
+    rhebok::contexts::backup::crypto::seal_stream(
         &key,
         &h,
         &mut Cursor::new(&plain),
@@ -228,8 +240,13 @@ fn sealing_a_source_that_short_reads_matches_sealing_the_same_bytes_from_a_curso
         interrupt_next: false,
     };
     let mut sealed_from_short_reads = Vec::new();
-    rhebok::backup::crypto::seal_stream(&key, &h, &mut short_reader, &mut sealed_from_short_reads)
-        .unwrap();
+    rhebok::contexts::backup::crypto::seal_stream(
+        &key,
+        &h,
+        &mut short_reader,
+        &mut sealed_from_short_reads,
+    )
+    .unwrap();
 
     assert_eq!(sealed_from_cursor, sealed_from_short_reads);
 }
@@ -241,7 +258,7 @@ fn sealing_a_source_that_returns_interrupted_matches_sealing_the_same_bytes_from
     let h = hash_of(&plain);
 
     let mut sealed_from_cursor = Vec::new();
-    rhebok::backup::crypto::seal_stream(
+    rhebok::contexts::backup::crypto::seal_stream(
         &key,
         &h,
         &mut Cursor::new(&plain),
@@ -255,7 +272,7 @@ fn sealing_a_source_that_returns_interrupted_matches_sealing_the_same_bytes_from
         interrupt_next: true,
     };
     let mut sealed_from_interrupts = Vec::new();
-    rhebok::backup::crypto::seal_stream(
+    rhebok::contexts::backup::crypto::seal_stream(
         &key,
         &h,
         &mut interrupting_reader,

@@ -1,7 +1,7 @@
 use assert_cmd::Command;
 use predicates::str::contains;
-use rhebok::config::check::check;
-use rhebok::config::edit::{self, Outcome};
+use rhebok::contexts::settings::check::check;
+use rhebok::contexts::settings::edit::{self, Outcome};
 use rhebok::shared::domain::config_patch::Patch;
 use rhebok::shared::domain::field_error::FieldError;
 
@@ -221,7 +221,9 @@ fn a_file_the_hook_reads_is_one_check_accepts_and_edit_can_patch() {
     let path = t.path().join("config.toml");
     std::fs::write(&path, toml_1_1).unwrap();
     assert_eq!(
-        rhebok::config::Config::load_from(&path).hook.threshold,
+        rhebok::shared::domain::config::Config::load_from(&path)
+            .hook
+            .threshold,
         0.61
     );
     assert_eq!(check(toml_1_1), []);
@@ -229,7 +231,7 @@ fn a_file_the_hook_reads_is_one_check_accepts_and_edit_can_patch() {
         .unwrap_or_else(|errors| panic!("{errors:?}"));
     let patched = t.path().join("patched.toml");
     std::fs::write(&patched, out).unwrap();
-    let cfg = rhebok::config::Config::load_from(&patched);
+    let cfg = rhebok::shared::domain::config::Config::load_from(&patched);
     assert_eq!(cfg.hook.threshold, 0.61);
     assert_eq!(cfg.hook.quality, Some(2));
 }
@@ -279,15 +281,20 @@ fn an_update_creates_a_missing_file_and_its_directory() {
 
 #[test]
 fn no_config_key_is_mistaken_for_a_secret() {
-    let leaves = rhebok::config::schema::config_schema().leaf_paths();
+    let leaves = rhebok::contexts::settings::schema::config_schema().leaf_paths();
     assert!(leaves.len() > 40, "{leaves:?}");
     for leaf in leaves {
         for segment in leaf.split('.') {
-            assert!(!rhebok::config::view::looks_secret(segment), "{leaf}");
+            assert!(
+                !rhebok::contexts::settings::view::looks_secret(segment),
+                "{leaf}"
+            );
         }
     }
-    assert!(rhebok::config::view::looks_secret("token"));
-    assert!(rhebok::config::view::looks_secret("aws_secret_access_key"));
+    assert!(rhebok::contexts::settings::view::looks_secret("token"));
+    assert!(rhebok::contexts::settings::view::looks_secret(
+        "aws_secret_access_key"
+    ));
 }
 
 #[test]
@@ -428,7 +435,7 @@ fn entities_can_be_switched_off_while_match_is_on_and_check_still_reports_it() {
     let written = std::fs::read_to_string(&path).unwrap();
     assert!(written.contains("enabled = false"), "{written}");
     assert_eq!(
-        paths(&rhebok::config::check::check(&written)),
+        paths(&rhebok::contexts::settings::check::check(&written)),
         ["entities.match"]
     );
 }

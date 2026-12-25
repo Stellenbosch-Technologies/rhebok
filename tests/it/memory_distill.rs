@@ -1,12 +1,12 @@
 use crate::common;
 use rhebok::shared::domain::session_agent::SessionAgent;
 
-use rhebok::config::Config;
-use rhebok::loaders::transcript::SessionRoots;
+use rhebok::contexts::corpus::loaders::transcript::SessionRoots;
 use rhebok::memory::distill::{
     build_prompt, candidates, distill_input, distill_pending_at, distill_session_at, Known,
 };
 use rhebok::memory::{list_at, Filter, MemoryKind, Outcome};
+use rhebok::shared::domain::config::Config;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -187,7 +187,7 @@ fn a_fresh_query_marker_skips_the_automatic_run_and_a_dead_ollama_latches() {
     let root = dir.path().join("memory");
     let db = dir.path().join("db");
     std::fs::create_dir_all(&db).unwrap();
-    let marker = rhebok::index::QueryPriority::announce(&db);
+    let marker = rhebok::contexts::corpus::QueryPriority::announce(&db);
     let mut c = cfg("http://127.0.0.1:1");
     c.memory.distill_idle_secs = 60;
     let report =
@@ -310,7 +310,7 @@ fn a_distill_model_that_was_never_pulled_stops_the_run_with_the_fix() {
 
 #[test]
 fn the_distill_model_is_optional_and_wanted_only_when_distillation_runs() {
-    use rhebok::setup::ollama::ollama_models;
+    use rhebok::contexts::installation::ollama::ollama_models;
     let on = Config::default();
     let wanted = ollama_models(&on);
     assert_eq!(

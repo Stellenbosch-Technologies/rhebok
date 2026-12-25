@@ -1,5 +1,5 @@
 use super::memory::{MAX_TEXT_CHARS, MIN_TEXT_CHARS};
-use crate::config::Config;
+use crate::shared::domain::config::Config;
 use crate::shared::domain::memory_facts::Origin;
 
 pub const DISABLED: &str = "memory is disabled in config ([memory] enabled = false)";
@@ -31,12 +31,4 @@ pub fn accepted_text(
         ));
     }
     Ok(text)
-}
-
-pub fn saved_by(origin: Origin) -> &'static str {
-    match origin {
-        Origin::User => "saved by the user",
-        Origin::Claude => "saved by Claude",
-        Origin::Distill => "distilled from a session",
-    }
 }

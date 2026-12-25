@@ -1,10 +1,10 @@
 use super::save_memory::{document_for, SaveMemory};
-use crate::config::Config;
+use crate::contexts::embedding::{bulk, Embedder};
 use crate::contexts::memory::domain::confidence::accepted_text;
 use crate::contexts::memory::domain::duplicate::over_cap;
 use crate::contexts::memory::domain::memory::{ExportRow, Filter};
 use crate::contexts::memory::infrastructure::memory_repository::{Batch, MemoryRepository};
-use crate::embed::Embedder;
+use crate::shared::domain::config::Config;
 use crate::shared::domain::model::Document;
 use anyhow::Result;
 use std::path::PathBuf;
@@ -12,8 +12,7 @@ use std::path::PathBuf;
 pub type Embedders<'a> = &'a dyn Fn() -> Result<Box<dyn Embedder>>;
 
 pub fn shared_bulk_embedder(cfg: &Config) -> Result<impl Fn() -> Result<Box<dyn Embedder>>> {
-    let shared: std::sync::Arc<dyn Embedder> =
-        std::sync::Arc::from(crate::embed::bulk::for_bulk(cfg)?.embedder);
+    let shared: std::sync::Arc<dyn Embedder> = std::sync::Arc::from(bulk::for_bulk(cfg)?.embedder);
     Ok(move || Ok(Box::new(shared.clone()) as Box<dyn Embedder>))
 }
 

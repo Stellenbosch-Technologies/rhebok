@@ -1,8 +1,8 @@
-use rhebok::backup::remote::drive::{
+use rhebok::contexts::backup::remote::drive::{
     explain_auth_error, keys_under, quoted_query_literal, DriveRemote,
 };
-use rhebok::backup::remote::Remote;
-use rhebok::config::DriveConfig;
+use rhebok::contexts::backup::remote::Remote;
+use rhebok::shared::domain::config::DriveConfig;
 
 const CLIENT_SECRET: &str = r#"{"installed":{"client_id":"x","client_secret":"y","auth_uri":"https://accounts.google.com/o/oauth2/auth","token_uri":"https://oauth2.googleapis.com/token","redirect_uris":["http://localhost"]}}"#;
 
@@ -66,13 +66,15 @@ fn a_configured_remote_builds_offline_alongside_the_s3_client() {
     let dir = tempfile::tempdir().unwrap();
     let token = dir.path().join("token.json");
     std::fs::write(&token, "[]").unwrap();
-    let s3 = rhebok::backup::remote::s3::S3Remote::new(&rhebok::config::S3Config {
-        bucket: "b".into(),
-        region: "eu-west-1".into(),
-        prefix: "rhebok/".into(),
-        profile: "default".into(),
-        storage_class: "STANDARD".into(),
-    })
+    let s3 = rhebok::contexts::backup::remote::s3::S3Remote::new(
+        &rhebok::shared::domain::config::S3Config {
+            bucket: "b".into(),
+            region: "eu-west-1".into(),
+            prefix: "rhebok/".into(),
+            profile: "default".into(),
+            storage_class: "STANDARD".into(),
+        },
+    )
     .unwrap();
     let drive = DriveRemote::new(&configured(dir.path(), "1AbC"), &token).unwrap();
     assert_eq!(s3.name(), "s3");

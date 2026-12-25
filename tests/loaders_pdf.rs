@@ -1,5 +1,5 @@
-use rhebok::config::{OcrEngineChoice, OcrMode, PdfConfig};
-use rhebok::loaders::pdf::PdfLoader;
+use rhebok::contexts::corpus::loaders::pdf::PdfLoader;
+use rhebok::shared::domain::config::{OcrEngineChoice, OcrMode, PdfConfig};
 use rhebok::shared::domain::pdf_error::PdfError;
 
 static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -38,15 +38,15 @@ fn ocr_ready_with(ocr_engine: OcrEngineChoice) -> PdfConfig {
         ocr_engine,
         ..PdfConfig::default()
     };
-    rhebok::loaders::pdf::resolve_ocr_libraries();
-    rhebok::onnx::resolve_runtime_path(&with_pdf(cfg.clone()));
+    rhebok::contexts::corpus::loaders::pdf::resolve_ocr_libraries();
+    rhebok::contexts::embedding::onnx::resolve_runtime_path(&with_pdf(cfg.clone()));
     cfg
 }
 
-fn with_pdf(pdf: PdfConfig) -> rhebok::config::Config {
-    rhebok::config::Config {
+fn with_pdf(pdf: PdfConfig) -> rhebok::shared::domain::config::Config {
+    rhebok::shared::domain::config::Config {
         pdf,
-        ..rhebok::config::Config::default()
+        ..rhebok::shared::domain::config::Config::default()
     }
 }
 
@@ -266,21 +266,21 @@ fn resolve_ocr_libraries_sets_only_what_is_unset() {
     // Unset: the explicit config path must win and be written.
     std::env::remove_var("ORT_DYLIB_PATH");
     std::env::remove_var("OAR_HOME");
-    let cfg = with_pdf(rhebok::config::PdfConfig {
+    let cfg = with_pdf(rhebok::shared::domain::config::PdfConfig {
         ocr_engine: OcrEngineChoice::Oar,
         ort_dylib_path: Some(fake.clone()),
-        ..rhebok::config::PdfConfig::default()
+        ..rhebok::shared::domain::config::PdfConfig::default()
     });
-    rhebok::loaders::pdf::resolve_ocr_libraries();
-    rhebok::onnx::resolve_runtime_path(&cfg);
+    rhebok::contexts::corpus::loaders::pdf::resolve_ocr_libraries();
+    rhebok::contexts::embedding::onnx::resolve_runtime_path(&cfg);
     let wrote = std::env::var_os("ORT_DYLIB_PATH");
     let models = std::env::var_os("OAR_HOME");
 
     // Already set: an existing value must never be overwritten.
     std::env::set_var("ORT_DYLIB_PATH", "/set/by/the/user.dylib");
     std::env::set_var("OAR_HOME", "/set/by/the/user/models");
-    rhebok::loaders::pdf::resolve_ocr_libraries();
-    rhebok::onnx::resolve_runtime_path(&cfg);
+    rhebok::contexts::corpus::loaders::pdf::resolve_ocr_libraries();
+    rhebok::contexts::embedding::onnx::resolve_runtime_path(&cfg);
     let kept = std::env::var_os("ORT_DYLIB_PATH");
     let kept_models = std::env::var_os("OAR_HOME");
 
@@ -298,7 +298,7 @@ fn resolve_ocr_libraries_sets_only_what_is_unset() {
     );
     assert_eq!(
         models.as_deref(),
-        Some(rhebok::loaders::pdf::ocr_model_cache().as_os_str()),
+        Some(rhebok::contexts::corpus::loaders::pdf::ocr_model_cache().as_os_str()),
         "the model cache defaults to rhebok's own data folder"
     );
     assert_eq!(
@@ -319,23 +319,27 @@ fn resolve_runtime_path_sets_the_variable_only_when_a_runtime_is_wanted() {
     let fake = dir.path().join("libonnxruntime.dylib");
     std::fs::write(&fake, b"x").unwrap();
     let prior = std::env::var_os("ORT_DYLIB_PATH");
-    let config = |backend| rhebok::config::Config {
-        pdf: rhebok::config::PdfConfig {
+    let config = |backend| rhebok::shared::domain::config::Config {
+        pdf: rhebok::shared::domain::config::PdfConfig {
             ocr_engine: OcrEngineChoice::Vision,
             ort_dylib_path: Some(fake.clone()),
-            ..rhebok::config::PdfConfig::default()
+            ..rhebok::shared::domain::config::PdfConfig::default()
         },
-        embed: rhebok::config::EmbedConfig {
+        embed: rhebok::shared::domain::config::EmbedConfig {
             backend,
-            ..rhebok::config::Config::default().embed
+            ..rhebok::shared::domain::config::Config::default().embed
         },
-        ..rhebok::config::Config::default()
+        ..rhebok::shared::domain::config::Config::default()
     };
 
     std::env::remove_var("ORT_DYLIB_PATH");
-    rhebok::onnx::resolve_runtime_path(&config(rhebok::config::EmbedBackend::Ollama));
+    rhebok::contexts::embedding::onnx::resolve_runtime_path(&config(
+        rhebok::shared::domain::config::EmbedBackend::Ollama,
+    ));
     let unwanted = std::env::var_os("ORT_DYLIB_PATH");
-    rhebok::onnx::resolve_runtime_path(&config(rhebok::config::EmbedBackend::Local));
+    rhebok::contexts::embedding::onnx::resolve_runtime_path(&config(
+        rhebok::shared::domain::config::EmbedBackend::Local,
+    ));
     let wanted = std::env::var_os("ORT_DYLIB_PATH");
 
     match prior {
@@ -353,7 +357,7 @@ fn resolve_runtime_path_sets_the_variable_only_when_a_runtime_is_wanted() {
 #[test]
 fn load_file_reporting_names_the_pages_that_still_need_ocr() {
     // `mixed.pdf` has a text layer on some pages and a scan on another.
-    let mixed = rhebok::loaders::pdf::PdfLoader::load_file_reporting(
+    let mixed = rhebok::contexts::corpus::loaders::pdf::PdfLoader::load_file_reporting(
         std::path::Path::new("tests/fixtures/corpus/mixed.pdf"),
         &no_ocr(),
     )
@@ -368,7 +372,7 @@ fn load_file_reporting_names_the_pages_that_still_need_ocr() {
     );
 
     // A clean text PDF owes nothing.
-    let clean = rhebok::loaders::pdf::PdfLoader::load_file_reporting(
+    let clean = rhebok::contexts::corpus::loaders::pdf::PdfLoader::load_file_reporting(
         std::path::Path::new("tests/fixtures/corpus/paper.pdf"),
         &no_ocr(),
     )

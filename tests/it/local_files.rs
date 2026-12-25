@@ -1,4 +1,4 @@
-use rhebok::local::files::{
+use rhebok::contexts::embedding::local_model::files::{
     download_from, download_within, verify_against, FileSpec, FilesProblem,
 };
 use sha2::{Digest, Sha256};
@@ -74,8 +74,8 @@ fn route(remote: &str, body: &[u8]) -> (String, Vec<u8>) {
     (
         format!(
             "/{}/resolve/{}/{}",
-            rhebok::local::files::REPO,
-            rhebok::local::files::REVISION,
+            rhebok::contexts::embedding::local_model::files::REPO,
+            rhebok::contexts::embedding::local_model::files::REVISION,
             remote
         ),
         body.to_vec(),

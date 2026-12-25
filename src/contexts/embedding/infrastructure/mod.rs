@@ -1,1 +1,12 @@
+pub mod autostart;
+pub mod bulk;
+pub mod chat;
+pub mod choose_backend;
 pub mod detached_process;
+pub mod failures;
+pub mod local;
+pub mod local_model;
+pub mod ollama;
+pub mod onnx;
+pub mod openai;
+pub mod probe;

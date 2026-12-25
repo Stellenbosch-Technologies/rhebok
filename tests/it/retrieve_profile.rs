@@ -1,5 +1,5 @@
 use crate::common;
-use rhebok::config::Profile;
+use rhebok::shared::domain::config::Profile;
 
 /// A token budget no fixture in this file can exhaust, for the tests that are
 /// about the GATE rather than about the injection budget. `search_explained`
@@ -106,9 +106,9 @@ fn a_blown_budget_still_returns_results_and_reports_degradation() {
 /// run must skip it rather than overrun the budget.
 ///
 /// Despite its former name (`a_degraded_retrieval_is_reported_on_stderr`),
-/// this test never touches `src/hook.rs` and never observes stderr — it only
+/// this test never touches `src/interfaces/hook/prompt.rs` and never observes stderr — it only
 /// asserts on the `StageReport` `search_with_report` returns in-process, so
-/// deleting the `eprintln!` in `hook.rs`'s `run_prompt` would leave it green.
+/// deleting the `eprintln!` in its `run_prompt` would leave it green.
 /// That `eprintln!` — the hook's only observable trace of a pipeline that
 /// quietly stopped running BM25, since the hook exits 0 whatever happens and
 /// a degraded run then looks identical to an honest no-match — is covered
@@ -120,7 +120,7 @@ fn a_blown_budget_still_returns_results_and_reports_degradation() {
 #[test]
 fn a_blown_budget_at_tier_1_skips_bm25_when_the_deadline_trips() {
     let (_d, r) = common::retriever_with_slow_query_embed(SLOWER_THAN_THE_BUDGET);
-    let mut p = rhebok::config::Profile::tier(1);
+    let mut p = rhebok::shared::domain::config::Profile::tier(1);
     p.budget_ms = 1;
 
     let (_hits, report) = r.search_with_report("pooling", &p).unwrap();
@@ -172,11 +172,13 @@ fn tier_1_without_a_pack_refuses_rather_than_falling_back_to_the_store() {
     drop(idx); // release the write connection before reopening it read-only
 
     let store = rhebok::shared::infrastructure::store::IndexWriter::open(dir.path(), 4).unwrap();
-    let r = rhebok::retrieve::Retriever::new(
+    let r = rhebok::contexts::retrieval::Retriever::from_store(
         store,
         Box::new(common::FakeEmbedder::default()),
         "http://127.0.0.1:1".into(),
-    );
+    )
+    .build()
+    .unwrap();
     // No `.with_pack(..)` — this is the packless path, which now refuses.
 
     let err = r
@@ -196,7 +198,7 @@ fn tier_1_without_a_pack_refuses_rather_than_falling_back_to_the_store() {
 }
 
 struct FailingEmbedder;
-impl rhebok::embed::Embedder for FailingEmbedder {
+impl rhebok::contexts::embedding::Embedder for FailingEmbedder {
     fn embed_documents(&self, _texts: &[String]) -> anyhow::Result<Vec<Vec<f32>>> {
         anyhow::bail!("embedder must not be called")
     }
@@ -227,11 +229,13 @@ fn a_packless_retriever_refuses_before_it_ever_calls_the_embedder() {
     drop(idx); // release the write connection before reopening it read-only
 
     let store = rhebok::shared::infrastructure::store::IndexWriter::open(dir.path(), 4).unwrap();
-    let r = rhebok::retrieve::Retriever::new(
+    let r = rhebok::contexts::retrieval::Retriever::from_store(
         store,
         Box::new(FailingEmbedder),
         "http://127.0.0.1:1".into(),
-    );
+    )
+    .build()
+    .unwrap();
 
     let err = r
         .search_with_report("pooling", &gating_profile(1))
@@ -285,13 +289,13 @@ fn hits_no_vector_search_measured_still_get_a_real_similarity() {
     assert!(hits.len() > 1, "BM25 must have contributed a second chunk");
     for h in &hits {
         assert!(
-            h.relevance > 0.0,
+            h.relevance.value() > 0.0,
             "every hit must carry a measured similarity; {} had {}",
             h.chunk_id,
             h.relevance
         );
         assert!(
-            h.relevance <= 1.0,
+            h.relevance.value() <= 1.0,
             "relevance must stay a [0,1] similarity, got {}",
             h.relevance
         );
@@ -380,7 +384,7 @@ fn search_explained_traces_stages_and_gates_like_the_hook() {
         // 1200, not 200: raised so the dashboard's "why this matched" panel
         // shows the text that actually caused a match instead of cutting a
         // keyword hit off before the word that mattered (see
-        // `retrieve::EXCERPT_CHARS`). +1 allows for the appended ellipsis
+        // `search_report::EXCERPT_CHARS`). +1 allows for the appended ellipsis
         // when the source chunk is longer than the cap.
         assert!(
             h.excerpt.chars().count() <= 1201,
@@ -412,7 +416,7 @@ fn search_explained_traces_stages_and_gates_like_the_hook() {
 /// only needs to be fixed and known; nothing here depends on what text an
 /// embedder would actually produce.
 struct FixedEmbedder(Vec<f32>);
-impl rhebok::embed::Embedder for FixedEmbedder {
+impl rhebok::contexts::embedding::Embedder for FixedEmbedder {
     fn embed_documents(&self, texts: &[String]) -> anyhow::Result<Vec<Vec<f32>>> {
         Ok(texts.iter().map(|_| self.0.clone()).collect())
     }
@@ -445,12 +449,12 @@ impl rhebok::embed::Embedder for FixedEmbedder {
 /// more than `MAX_RESULTS` (10), so MMR must actually choose which to drop.
 fn mmr_eviction_corpus() -> (
     tempfile::TempDir,
-    rhebok::retrieve::Retriever,
-    rhebok::config::Profile,
+    rhebok::contexts::retrieval::Retriever,
+    rhebok::shared::domain::config::Profile,
     String,
     String,
 ) {
-    use rhebok::embed::normalize;
+    use rhebok::contexts::embedding::normalize;
     use rhebok::shared::domain::model::{Chunk, Document, SourceType};
     use rhebok::shared::infrastructure::store::IndexWriter;
 
@@ -508,19 +512,19 @@ fn mmr_eviction_corpus() -> (
     let rows = store.all_rows_for_pack().unwrap();
     let pack_dir = dir.path().join("pack");
     std::fs::create_dir_all(&pack_dir).unwrap();
-    rhebok::shared::infrastructure::pack::Pack::build(
-        &pack_dir,
-        "fixed@4",
-        4,
-        rows,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
+    rhebok::shared::infrastructure::pack::PackBuilder::new(&pack_dir, "fixed@4", 4)
+        .rows(rows)
+        .build()
+        .unwrap();
     let pack = rhebok::shared::infrastructure::pack::Pack::open(&pack_dir, "fixed@4", 4).unwrap();
-    let retriever =
-        rhebok::retrieve::Retriever::new(store, Box::new(FixedEmbedder(qv)), "unused".into())
-            .with_pack(Some(pack));
+    let retriever = rhebok::contexts::retrieval::Retriever::from_store(
+        store,
+        Box::new(FixedEmbedder(qv)),
+        "unused".into(),
+    )
+    .with_pack(Some(pack))
+    .build()
+    .unwrap();
 
     // No graph, no rerank: isolate the fusion+MMR interaction the finding is
     // about. `bm25: true` only to make `wants_more` true so the pipeline
@@ -529,7 +533,7 @@ fn mmr_eviction_corpus() -> (
     // text contains ("zzz-no-fts-match-zzz" below), so it contributes nothing
     // to `lists` — the pack's bm25 arm not erroring the way the deleted
     // store fallback did is exactly why this fixture needs the pack at all.
-    let profile = rhebok::config::Profile {
+    let profile = rhebok::shared::domain::config::Profile {
         name: "mmr-eviction-fixture",
         candidates_k: 50,
         efs: 100, // must be >= candidates_k; not otherwise load-bearing for this fixture
@@ -562,7 +566,7 @@ fn search_explained_injected_matches_search_gated_even_when_mmr_must_evict() {
     // Calibrate the threshold from the fixture itself rather than guessing a
     // magic number: `search_explained(.., 0.0)`'s gate is a no-op, so the new
     // "fused" stage it records — captured in `run` BEFORE the gate, see
-    // `src/retrieve/mod.rs` — carries the full pre-gate, pre-eviction pool,
+    // `src/contexts/retrieval/infrastructure/retriever/mod.rs` — carries the full pre-gate, pre-eviction pool,
     // sorted by relevance. It must contain all 15 candidates, with the
     // "relevant" group entirely ahead of the "distractor" group.
     let calibration = r
@@ -618,7 +622,7 @@ fn search_explained_injected_matches_search_gated_even_when_mmr_must_evict() {
     // must not let a single below-threshold "distractor" chunk through.
     assert_eq!(
         gated_ids.len(),
-        rhebok::retrieve::MAX_RESULTS,
+        rhebok::contexts::retrieval::MAX_RESULTS,
         "12 above-threshold candidates for 10 slots must fill every slot"
     );
     for h in &gated {
@@ -632,7 +636,7 @@ fn search_explained_injected_matches_search_gated_even_when_mmr_must_evict() {
         // assertion above already implies and which therefore could never
         // fail on its own.)
         assert!(
-            h.relevance >= threshold,
+            h.relevance.value() >= threshold,
             "{} reached the payload at {}, below the {threshold} gate",
             h.chunk_id,
             h.relevance
@@ -654,8 +658,12 @@ fn search_explained_injected_matches_search_gated_even_when_mmr_must_evict() {
 /// The transcript weight is what the test turns on: at 0.45 those chunks are
 /// worth 0.45 effective relevance, under the hook's default 0.70 gate, while
 /// their raw cosine is over it.
-fn deadline_corpus() -> (tempfile::TempDir, rhebok::retrieve::Retriever, String) {
-    use rhebok::embed::normalize;
+fn deadline_corpus() -> (
+    tempfile::TempDir,
+    rhebok::contexts::retrieval::Retriever,
+    String,
+) {
+    use rhebok::contexts::embedding::normalize;
     use rhebok::shared::domain::model::{Chunk, Document, SourceType};
     use rhebok::shared::infrastructure::store::IndexWriter;
 
@@ -712,17 +720,12 @@ fn deadline_corpus() -> (tempfile::TempDir, rhebok::retrieve::Retriever, String)
     let rows = store.all_rows_for_pack().unwrap();
     let pack_dir = dir.path().join("pack");
     std::fs::create_dir_all(&pack_dir).unwrap();
-    rhebok::shared::infrastructure::pack::Pack::build(
-        &pack_dir,
-        "fixed@4",
-        4,
-        rows,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
+    rhebok::shared::infrastructure::pack::PackBuilder::new(&pack_dir, "fixed@4", 4)
+        .rows(rows)
+        .build()
+        .unwrap();
     let pack = rhebok::shared::infrastructure::pack::Pack::open(&pack_dir, "fixed@4", 4).unwrap();
-    let weights = rhebok::config::Weights {
+    let weights = rhebok::shared::domain::config::Weights {
         markdown: 1.0,
         pdf: 1.0,
         web: 1.0,
@@ -736,10 +739,15 @@ fn deadline_corpus() -> (tempfile::TempDir, rhebok::retrieve::Retriever, String)
         superseded: 1.0,
         decay: Default::default(),
     };
-    let retriever =
-        rhebok::retrieve::Retriever::new(store, Box::new(FixedEmbedder(qv)), "x".into())
-            .with_weights(weights)
-            .with_pack(Some(pack));
+    let retriever = rhebok::contexts::retrieval::Retriever::from_store(
+        store,
+        Box::new(FixedEmbedder(qv)),
+        "x".into(),
+    )
+    .with_weights(weights)
+    .with_pack(Some(pack))
+    .build()
+    .unwrap();
     (dir, retriever, transcript.id)
 }
 
@@ -768,7 +776,7 @@ fn the_pre_fusion_deadline_return_gates_and_traces_weighted_relevance() {
     // of passing vacuously.
     let (_d, r, transcript_id) = deadline_corpus();
     let query = vec!["pooling pgbouncer transaction"; 60_000].join(" ");
-    let profile = rhebok::config::Profile {
+    let profile = rhebok::shared::domain::config::Profile {
         name: "pre-fusion-deadline-fixture",
         candidates_k: 2,
         efs: 32, // must be >= candidates_k; not otherwise load-bearing for this fixture
@@ -786,16 +794,17 @@ fn the_pre_fusion_deadline_return_gates_and_traces_weighted_relevance() {
         .search_explained(&query, &profile, threshold, AMPLE_TOKENS)
         .unwrap();
 
-    let hits_of = |name: &str| -> Vec<rhebok::retrieve::HitSummary> {
+    let hits_of = |name: &str| -> Vec<rhebok::contexts::retrieval::HitSummary> {
         ex.stages
             .iter()
             .find(|s| s.name == name)
             .map(|s| s.hits.clone())
             .unwrap_or_default()
     };
-    let ids = |hs: &[rhebok::retrieve::HitSummary]| -> std::collections::BTreeSet<String> {
-        hs.iter().map(|h| h.chunk_id.clone()).collect()
-    };
+    let ids =
+        |hs: &[rhebok::contexts::retrieval::HitSummary]| -> std::collections::BTreeSet<String> {
+            hs.iter().map(|h| h.chunk_id.clone()).collect()
+        };
 
     let vector = hits_of("vector");
     let bm25 = hits_of("bm25");
@@ -887,7 +896,7 @@ fn injected_stops_at_the_token_budget_like_the_hook_does() {
     );
 
     // Small enough to admit some but not all of them.
-    let max_tokens = 30 + rhebok::budget::framing_bytes().div_ceil(4);
+    let max_tokens = 30 + rhebok::contexts::retrieval::budget::framing_bytes().div_ceil(4);
     let ex = r
         .search_explained("anything", &profile, 0.0, max_tokens)
         .unwrap();
@@ -905,7 +914,7 @@ fn injected_stops_at_the_token_budget_like_the_hook_does() {
 
     // The claim in full: the injected set is exactly the chunks whose text
     // the hook's own prompt block contains.
-    let ctx = rhebok::context::build_context(&gated, max_tokens).unwrap();
+    let ctx = rhebok::contexts::retrieval::context::build_context(&gated, max_tokens).unwrap();
     for h in &ex.fused {
         let injected = ex.injected.contains(&h.chunk_id);
         let in_prompt = ctx.contains(h.excerpt.trim());
@@ -1031,7 +1040,7 @@ fn fusion_is_sane_when_no_chunk_has_a_vector() {
     // `tier_1_without_a_pack_refuses_rather_than_falling_back_to_the_store`
     // above: `common::setup()` gives a store-backed `Indexer` with a
     // network-free `FakeEmbedder`, indexed here, then read back through
-    // `all_rows_for_pack` to build a pack exactly as `reindex_swap` would.
+    // `all_rows_for_pack` to build a pack exactly as `reindex` would.
     let (_d, idx, _calls) = common::setup();
     idx.index_documents(&[
         rhebok::shared::domain::model::Document::new(
@@ -1051,15 +1060,10 @@ fn fusion_is_sane_when_no_chunk_has_a_vector() {
     let rows = idx.store().all_rows_for_pack().unwrap();
 
     let dir = tempfile::tempdir().unwrap();
-    rhebok::shared::infrastructure::pack::Pack::build(
-        dir.path(),
-        "fake@4",
-        4,
-        rows,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
+    rhebok::shared::infrastructure::pack::PackBuilder::new(dir.path(), "fake@4", 4)
+        .rows(rows)
+        .build()
+        .unwrap();
 
     // Strip the vectors, exactly as phase 1 publishes.
     std::fs::remove_file(
@@ -1081,18 +1085,20 @@ fn fusion_is_sane_when_no_chunk_has_a_vector() {
     let store_dir = tempfile::tempdir().unwrap();
     let store =
         rhebok::shared::infrastructure::store::IndexWriter::open(store_dir.path(), 4).unwrap();
-    let r = rhebok::retrieve::Retriever::new(
+    let r = rhebok::contexts::retrieval::Retriever::from_store(
         store,
         Box::new(common::FakeEmbedder::default()),
         "http://127.0.0.1:1".into(),
     )
-    .with_pack(Some(pack));
+    .with_pack(Some(pack))
+    .build()
+    .unwrap();
 
     let p = gating_profile(1);
     let (hits, report) = r.search_with_report("pooling", &p).unwrap();
 
     assert!(
-        !report.stages_run.contains(&"vector") || hits.iter().all(|h| h.relevance == 0.0),
+        !report.stages_run.contains(&"vector") || hits.iter().all(|h| h.relevance.value() == 0.0),
         "a vectorless pack must not produce a measured relevance"
     );
     assert!(
@@ -1107,7 +1113,8 @@ fn fusion_is_sane_when_no_chunk_has_a_vector() {
     );
     for h in &hits {
         assert_eq!(
-            h.relevance, 0.0,
+            h.relevance.value(),
+            0.0,
             "chunk {} has no vector, so it can have no similarity — a fabricated \
              value here would clear the injection gate on nothing",
             h.chunk_id
@@ -1124,7 +1131,7 @@ fn fusion_is_sane_when_no_chunk_has_a_vector() {
 
 #[test]
 fn a_graph_expanded_transcript_chunk_decays_with_its_document() {
-    use rhebok::embed::normalize;
+    use rhebok::contexts::embedding::normalize;
     use rhebok::shared::domain::model::{Chunk, Document, SourceType};
     use rhebok::shared::infrastructure::store::IndexWriter;
 
@@ -1167,31 +1174,32 @@ fn a_graph_expanded_transcript_chunk_decays_with_its_document() {
     )]
     .into_iter()
     .collect();
-    rhebok::shared::infrastructure::pack::Pack::build_with_usage(
-        &pack_dir,
-        "fixed@4",
-        4,
-        store.all_rows_for_pack().unwrap(),
-        &Default::default(),
-        &Default::default(),
-        &usage,
-    )
-    .unwrap();
+    rhebok::shared::infrastructure::pack::PackBuilder::new(&pack_dir, "fixed@4", 4)
+        .rows(store.all_rows_for_pack().unwrap())
+        .usage(usage)
+        .build()
+        .unwrap();
     let pack = rhebok::shared::infrastructure::pack::Pack::open(&pack_dir, "fixed@4", 4).unwrap();
 
-    let mut weights = rhebok::config::Config::default().weights;
+    let mut weights = rhebok::shared::domain::config::Config::default().weights;
     weights.decay.enabled = true;
     let expected_weight = weights.for_source("transcript") * weights.decay.floor;
-    let r = rhebok::retrieve::Retriever::new(store, Box::new(FixedEmbedder(qv)), "x".into())
-        .with_weights(weights)
-        .with_pack(Some(pack));
+    let r = rhebok::contexts::retrieval::Retriever::from_store(
+        store,
+        Box::new(FixedEmbedder(qv)),
+        "x".into(),
+    )
+    .with_weights(weights)
+    .with_pack(Some(pack))
+    .build()
+    .unwrap();
 
     let profile = Profile {
         name: "graph-decay-fixture",
         candidates_k: 1,
         efs: 32,
         bm25: false,
-        graph: Some(rhebok::config::GraphExpansion {
+        graph: Some(rhebok::shared::domain::config::GraphExpansion {
             hops: 1,
             max_neighbors: 5,
         }),

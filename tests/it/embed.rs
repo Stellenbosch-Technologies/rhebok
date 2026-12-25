@@ -1,5 +1,5 @@
-use rhebok::config::EmbedConfig;
-use rhebok::embed::{Embedder, OllamaEmbedder};
+use rhebok::contexts::embedding::{Embedder, OllamaEmbedder};
+use rhebok::shared::domain::config::EmbedConfig;
 use std::io::{Read, Write};
 
 fn cfg() -> EmbedConfig {
@@ -72,7 +72,7 @@ fn model_id_is_independent_of_url_normalization() {
 
 #[test]
 fn each_model_family_gets_the_prefix_scheme_it_was_trained_on() {
-    use rhebok::embed::ollama::PrefixScheme;
+    use rhebok::contexts::embedding::ollama::PrefixScheme;
 
     // The default model is Qwen3, which was NOT trained on Nomic's
     // `search_document:` / `search_query:` markers. Applying them anyway put
@@ -124,20 +124,20 @@ fn changing_the_prefix_scheme_invalidates_the_index() {
 
 #[test]
 fn vectors_are_l2_normalized_for_cosine_similarity() {
-    let v = rhebok::embed::normalize(vec![3.0, 4.0]);
+    let v = rhebok::contexts::embedding::normalize(vec![3.0, 4.0]);
     assert!((v[0] - 0.6).abs() < 1e-6);
     assert!((v[1] - 0.8).abs() < 1e-6);
 }
 
 #[test]
 fn normalize_leaves_a_zero_vector_alone_rather_than_producing_nan() {
-    let v = rhebok::embed::normalize(vec![0.0, 0.0]);
+    let v = rhebok::contexts::embedding::normalize(vec![0.0, 0.0]);
     assert_eq!(v, vec![0.0, 0.0]);
 }
 
 #[test]
 fn truncation_to_matryoshka_dimensions_then_renormalizes() {
-    let v = rhebok::embed::fit_dimensions(vec![1.0, 1.0, 1.0, 1.0], 2);
+    let v = rhebok::contexts::embedding::fit_dimensions(vec![1.0, 1.0, 1.0, 1.0], 2);
     assert_eq!(v.len(), 2);
     let norm: f32 = v.iter().map(|x| x * x).sum::<f32>().sqrt();
     assert!((norm - 1.0).abs() < 1e-5);
@@ -148,7 +148,7 @@ fn a_zero_vector_stays_zero_and_never_becomes_nan() {
     // This is the shape a zero-padded placeholder would take. `normalize` must
     // pass it through rather than divide by zero — which is exactly why an empty
     // embedding has to be rejected upstream instead of padded.
-    let z = rhebok::embed::normalize(vec![0.0; 4]);
+    let z = rhebok::contexts::embedding::normalize(vec![0.0; 4]);
     assert!(z.iter().all(|x| *x == 0.0));
     assert!(z.iter().all(|x| !x.is_nan()));
 }
@@ -164,8 +164,8 @@ fn live_embedding_returns_configured_dimensions() {
 #[test]
 #[ignore = "requires a running ollama with the model pulled"]
 fn the_built_in_pairs_put_qwen3_back_on_its_own_gates() {
-    let e = rhebok::embed::calibrate::measure(&OllamaEmbedder::new(&cfg())).unwrap();
-    let qwen3 = rhebok::embed::choice::QWEN3;
+    let e = rhebok::contexts::embedding::calibrate::measure(&OllamaEmbedder::new(&cfg())).unwrap();
+    let qwen3 = rhebok::contexts::embedding::choice::QWEN3;
     assert_eq!(
         (e.hook, e.mcp),
         (qwen3.hook_threshold, qwen3.mcp_threshold),
@@ -212,7 +212,7 @@ fn an_embedding_outage_names_its_cause_once() {
         .context("http://host:1234 did not answer in time");
     let err = format!(
         "{:#}",
-        anyhow::Error::new(rhebok::embed::EmbedUnavailable(inner))
+        anyhow::Error::new(rhebok::contexts::embedding::EmbedUnavailable(inner))
     );
     assert_eq!(err.matches("did not answer in time").count(), 1, "{err}");
     assert_eq!(err.matches("operation timed out").count(), 1, "{err}");
@@ -305,7 +305,10 @@ fn a_bulk_embed_that_stays_unavailable_gives_up_with_todays_error() {
         narrow(url).embed_documents(&["a".into()]).unwrap_err()
     );
     assert!(err.contains("ollama answered 503"), "{err}");
-    assert_eq!(requests(&seen), rhebok::embed::BULK_ATTEMPTS as usize);
+    assert_eq!(
+        requests(&seen),
+        rhebok::contexts::embedding::BULK_ATTEMPTS as usize
+    );
 }
 
 #[test]
@@ -355,7 +358,7 @@ fn a_refused_connection_is_transient() {
     let url = format!("http://{}", listener.local_addr().unwrap());
     drop(listener);
     let err = narrow(url).embed_query("q").unwrap_err();
-    assert!(rhebok::embed::transient(&err), "{err:#}");
+    assert!(rhebok::contexts::embedding::transient(&err), "{err:#}");
 }
 
 #[test]
@@ -364,6 +367,9 @@ fn a_url_that_cannot_be_sent_to_is_not_transient() {
         let err = narrow(url.into())
             .embed_documents(&["a".into()])
             .unwrap_err();
-        assert!(!rhebok::embed::transient(&err), "{url}: {err:#}");
+        assert!(
+            !rhebok::contexts::embedding::transient(&err),
+            "{url}: {err:#}"
+        );
     }
 }

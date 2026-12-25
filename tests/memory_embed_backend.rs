@@ -1,5 +1,5 @@
-use rhebok::config::Config;
 use rhebok::memory::{MemoryKind, Origin, Remember};
+use rhebok::shared::domain::config::Config;
 
 fn lesson(text: &str) -> Remember {
     Remember {

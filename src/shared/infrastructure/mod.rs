@@ -1,5 +1,6 @@
 pub mod clock;
 pub mod codex_home;
+pub mod config_file;
 pub mod env_file;
 pub mod files;
 pub mod index_paths;

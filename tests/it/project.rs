@@ -1,5 +1,5 @@
-use rhebok::config::Config;
-use rhebok::project::{is_trusted_in, resolve_with, trust_in, Origin};
+use rhebok::contexts::projects::{is_trusted_in, resolve_with, trust_in, Origin};
+use rhebok::shared::domain::config::Config;
 use rhebok::shared::domain::project_rules::Rule;
 use std::path::Path;
 
@@ -112,7 +112,7 @@ fn rules_parse_by_their_prefix() {
 
 #[test]
 fn config_check_names_every_project_problem() {
-    let errors = rhebok::config::check::check(
+    let errors = rhebok::contexts::settings::check::check(
         "[projects.brain]\nroots = []\ninclude = [\"notes/**\"]\nimports = [\"vault:adr\"]\ncolour = \"red\"\n\n[projects.brain.slices.adr]\ninclude = [\"tag:adr\"]\nbogus = 1\n",
     );
     let text: Vec<String> = errors.iter().map(|e| e.to_string()).collect();
@@ -141,7 +141,7 @@ fn config_check_names_every_project_problem() {
 
 #[test]
 fn a_valid_project_passes_config_check() {
-    let errors = rhebok::config::check::check(
+    let errors = rhebok::contexts::settings::check::check(
         "[projects.brain]\nroots = [\"/tmp\"]\ninclude = [\"tag:rust\", \"file:///notes/**\"]\nimports = [\"brain:adr\"]\n\n[projects.brain.slices.adr]\ninclude = [\"tag:adr\"]\n",
     );
     assert!(errors.is_empty(), "{errors:?}");
@@ -150,11 +150,11 @@ fn a_valid_project_passes_config_check() {
 #[test]
 fn chat_instructions_name_the_tool_and_the_root_that_selects_the_project() {
     let cfg = config("[projects.api]\nroots = [\"/work/api\"]\n");
-    let text = rhebok::project::chat_instructions(&cfg, "api").unwrap();
+    let text = rhebok::contexts::projects::chat_instructions(&cfg, "api").unwrap();
     assert!(text.contains("`rhebok_get_context`"), "{text}");
     assert!(text.contains("`cwd` set to \"/work/api\""), "{text}");
     assert!(text.contains("project `api`"), "{text}");
-    assert!(rhebok::project::chat_instructions(&cfg, "nope").is_err());
+    assert!(rhebok::contexts::projects::chat_instructions(&cfg, "nope").is_err());
 }
 
 #[test]

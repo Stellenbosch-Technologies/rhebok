@@ -1,5 +1,5 @@
-use rhebok::config::EmbedConfig;
-use rhebok::embed::{Embedder, OpenAiEmbedder};
+use rhebok::contexts::embedding::{Embedder, OpenAiEmbedder};
+use rhebok::shared::domain::config::EmbedConfig;
 use rhebok::shared::infrastructure::env_file::RemoteEmbed;
 use std::io::{Read, Write};
 
@@ -24,7 +24,7 @@ fn stub(status: &'static str, body: &'static str) -> (String, std::sync::mpsc::R
 }
 
 fn cfg() -> EmbedConfig {
-    let mut c = rhebok::config::Config::default().embed;
+    let mut c = rhebok::shared::domain::config::Config::default().embed;
     c.model = "qwen3-embedding:0.6b".into();
     c.dimensions = 2;
     c
@@ -164,7 +164,7 @@ fn warming_a_remote_that_never_answers_gives_up_on_the_query_timeout() {
 #[test]
 fn for_config_picks_ollama_when_no_remote_is_set() {
     let c = cfg();
-    let e = rhebok::embed::for_config(&c).unwrap();
+    let e = rhebok::contexts::embedding::for_config(&c).unwrap();
     assert_eq!(e.model_id(), "qwen3-embedding:0.6b@2+qwen3");
 }
 
@@ -172,7 +172,7 @@ fn for_config_picks_ollama_when_no_remote_is_set() {
 fn for_config_refuses_when_the_env_file_was_broken() {
     let mut c = cfg();
     c.remote_error = Some("RHEBOK_EMBED_TOKEN is not set".into());
-    let Err(err) = rhebok::embed::for_config(&c) else {
+    let Err(err) = rhebok::contexts::embedding::for_config(&c) else {
         panic!("a broken env file must refuse, not fall back to ollama");
     };
     let err = err.to_string();
@@ -184,7 +184,7 @@ fn for_config_sends_to_the_remote_when_one_is_set() {
     let (url, rx) = stub("200 OK", r#"{"data":[{"index":0,"embedding":[1.0,0.0]}]}"#);
     let mut c = cfg();
     c.remote = Some(remote(&url));
-    let e = rhebok::embed::for_config(&c).unwrap();
+    let e = rhebok::contexts::embedding::for_config(&c).unwrap();
     let _ = e.embed_query("q");
     let req = rx
         .recv_timeout(std::time::Duration::from_secs(10))
@@ -202,7 +202,7 @@ fn a_query_the_endpoint_never_answers_is_recognised_as_a_timeout() {
     });
     let e = OpenAiEmbedder::new(&cfg(), &remote(&url));
     let err = e.embed_query("q").unwrap_err();
-    assert!(rhebok::embed::timed_out(&err), "{err:#}");
+    assert!(rhebok::contexts::embedding::timed_out(&err), "{err:#}");
 }
 
 #[test]
@@ -212,7 +212,7 @@ fn a_refused_connection_is_not_mistaken_for_a_timeout() {
     drop(listener);
     let e = OpenAiEmbedder::new(&cfg(), &remote(&url));
     let err = e.embed_query("q").unwrap_err();
-    assert!(!rhebok::embed::timed_out(&err), "{err:#}");
+    assert!(!rhebok::contexts::embedding::timed_out(&err), "{err:#}");
 }
 
 #[test]
@@ -352,7 +352,10 @@ fn a_bulk_embed_that_stays_unavailable_gives_up_with_todays_error() {
         )),
         "{err}"
     );
-    assert_eq!(requests(&seen), rhebok::embed::BULK_ATTEMPTS as usize);
+    assert_eq!(
+        requests(&seen),
+        rhebok::contexts::embedding::BULK_ATTEMPTS as usize
+    );
 }
 
 #[test]
@@ -411,5 +414,5 @@ fn a_timeout_is_not_transient() {
     });
     let e = OpenAiEmbedder::new(&cfg(), &remote(&url));
     let err = e.embed_query("q").unwrap_err();
-    assert!(!rhebok::embed::transient(&err), "{err:#}");
+    assert!(!rhebok::contexts::embedding::transient(&err), "{err:#}");
 }

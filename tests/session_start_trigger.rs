@@ -20,7 +20,7 @@
 //! killed that rule, and `a_compaction_is_rate_limited_like_every_other_source`
 //! for what replaced it.
 
-use rhebok::hook::{session_start_decision, SessionStart};
+use rhebok::interfaces::hook::{session_start_decision, SessionStart};
 use std::io::Write;
 use std::time::Duration;
 
@@ -191,7 +191,7 @@ fn a_rate_limited_skip_says_which_source_and_how_long_ago() {
 struct Scratch {
     // Declared first so it drops first: the guard removes its own lock file,
     // which has to happen while the directory still exists.
-    _lock: rhebok::index::IndexLock,
+    _lock: rhebok::contexts::corpus::IndexLock,
     _dir: tempfile::TempDir,
     db: std::path::PathBuf,
     cfg: std::path::PathBuf,
@@ -214,7 +214,8 @@ fn scratch() -> Scratch {
     // with the `TempDir`, which is exactly the state guard 2 has to survive.
     let home = dir.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
-    let lock = rhebok::index::IndexLock::acquire(&db).expect("a fresh scratch lock must be free");
+    let lock = rhebok::contexts::corpus::IndexLock::acquire(&db)
+        .expect("a fresh scratch lock must be free");
     Scratch {
         _lock: lock,
         _dir: dir,
@@ -286,7 +287,7 @@ fn indexer_was_spawned(db: &std::path::Path, within: Duration) -> bool {
     }
 }
 
-/// Backdate `db.stamps` so `index::last_index_age` reads `age`.
+/// Backdate `db.stamps` so `corpus::last_index_age` reads `age`.
 ///
 /// The rate limit's only input. Writing the file with a real timestamp is what
 /// lets the binary tests below exercise the interval without waiting.
@@ -638,15 +639,10 @@ fn seed_lesson(s: &Scratch, id: &str, text: &str, project: Option<&str>) {
     rows.sort_by(|a, b| a.0.chunk_id.cmp(&b.0.chunk_id));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    rhebok::shared::infrastructure::pack::Pack::build(
-        &dir,
-        "fake@4",
-        4,
-        rows,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
+    rhebok::shared::infrastructure::pack::PackBuilder::new(&dir, "fake@4", 4)
+        .rows(rows)
+        .build()
+        .unwrap();
 }
 
 #[test]
@@ -680,11 +676,11 @@ fn session_start_prints_applicable_lessons_as_plain_text() {
 fn a_newer_release_is_cached(s: &Scratch) {
     let root = s.db.parent().unwrap();
     std::fs::create_dir_all(root.join("plugin")).unwrap();
-    rhebok::update::UpdateCheck {
+    rhebok::contexts::installation::update::UpdateCheck {
         installed: env!("CARGO_PKG_VERSION").into(),
         latest: Some("99.0.0".into()),
         url: None,
-        checked_at: rhebok::update::now(),
+        checked_at: rhebok::contexts::installation::update::now(),
         error: None,
     }
     .write(&root.join("update.json"))

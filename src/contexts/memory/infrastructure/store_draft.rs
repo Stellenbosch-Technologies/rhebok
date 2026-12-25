@@ -2,10 +2,9 @@ use super::memory_reader::{pack_dir, store_dir};
 use crate::shared::infrastructure::files::{
     copy_dir, publish_shadow, set_aside, shadow_of, sync_files_in,
 };
-use crate::shared::infrastructure::pack::Pack;
+use crate::shared::infrastructure::pack::PackBuilder;
 use crate::shared::infrastructure::store::{IndexReader, IndexWriter};
 use anyhow::{Context, Result};
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 const UNREADABLE: &str = "the memory store could not be opened; if it is damaged, `rhebok memory \
@@ -109,7 +108,7 @@ fn build_pack(store: &IndexReader, dir: &Path, dims: usize) -> Result<()> {
         return Ok(());
     }
     std::fs::create_dir_all(dir)?;
-    Pack::build(dir, &model_id, dims, rows, &HashMap::new(), &HashMap::new())
+    PackBuilder::new(dir, &model_id, dims).rows(rows).build()
 }
 
 #[cfg(test)]

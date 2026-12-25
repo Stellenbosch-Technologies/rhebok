@@ -1,4 +1,4 @@
-use crate::embed::Embedder;
+use crate::contexts::embedding::{self, Embedder};
 use anyhow::Result;
 
 pub static PUBLISH_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -27,5 +27,5 @@ fn fake_vec(s: &str) -> Vec<f32> {
     let v: Vec<f32> = (0..4)
         .map(|i| b.iter().skip(i).step_by(4).map(|x| *x as f32).sum())
         .collect();
-    crate::embed::normalize(v)
+    embedding::normalize(v)
 }

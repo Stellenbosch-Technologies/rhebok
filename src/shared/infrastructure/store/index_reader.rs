@@ -113,7 +113,7 @@ pub struct SummaryFlag {
 impl IndexReader {
     /// Open an index that already exists, creating nothing.
     ///
-    /// Every reader must use this. `reindex_swap` renames the live directory
+    /// Every reader must use this. `reindex` renames the live directory
     /// away and back, and in that window `IndexWriter::open`'s `create_dir_all` left
     /// an empty database at the live path — which then made the swap's second
     /// rename fail with ENOTEMPTY, aborting it and leaving that empty database
@@ -121,7 +121,7 @@ impl IndexReader {
     /// results, which is what the hook already does with one.
     ///
     /// The existence check narrows the window rather than closing it outright;
-    /// `reindex_swap` retries the rename to cover whatever still loses the race.
+    /// `reindex` retries the rename to cover whatever still loses the race.
     ///
     /// This deliberately does NOT call `IndexWriter::open`. A reader has no business running
     /// `create_dir_all`, `INSTALL`, or the 12 `CREATE ... IF NOT EXISTS`

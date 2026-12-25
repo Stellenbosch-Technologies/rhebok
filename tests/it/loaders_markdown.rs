@@ -1,4 +1,4 @@
-use rhebok::loaders::markdown::{extract_wikilinks, MarkdownLoader};
+use rhebok::contexts::corpus::loaders::markdown::{extract_wikilinks, MarkdownLoader};
 use rhebok::shared::domain::model::SourceType;
 
 #[test]
@@ -238,7 +238,7 @@ fn with_ignore_excludes_matching_files_from_load_all() {
     assert_eq!(unfiltered.load_all().unwrap().len(), 2);
 }
 
-use rhebok::loaders::markdown::MarkdownLoader as ML;
+use rhebok::contexts::corpus::loaders::markdown::MarkdownLoader as ML;
 
 /// Decision 4: lifecycle frontmatter rides in `Document.meta`, the carrier that
 /// already turns `domain` into a Source node and `project` into an Entity.

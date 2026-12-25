@@ -1,4 +1,4 @@
-use rhebok::chunk::Chunker;
+use rhebok::contexts::corpus::chunk::Chunker;
 use rhebok::shared::domain::model::{Document, SourceType};
 
 #[ignore = "manual timing probe"]

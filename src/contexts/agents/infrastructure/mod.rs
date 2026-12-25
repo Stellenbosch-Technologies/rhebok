@@ -1,0 +1,16 @@
+pub mod api;
+pub mod claude;
+pub mod claude_code;
+pub mod claude_desktop;
+pub mod claude_registration;
+pub mod codex;
+pub mod cursor;
+pub mod files;
+pub mod gemini;
+pub mod hermes;
+pub mod hermes_plugin;
+pub mod json_config;
+pub mod lmstudio_plugin;
+pub mod plugin;
+pub mod prehook;
+pub mod registry;

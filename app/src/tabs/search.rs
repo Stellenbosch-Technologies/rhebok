@@ -3,8 +3,8 @@ use std::collections::{HashMap, HashSet};
 use gpui_kit::base::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use rhebok::contexts::retrieval::{Explain, HitSummary};
 use rhebok::dashboard::core::search::{SearchOutcome, SearchQuery};
-use rhebok::retrieve::{Explain, HitSummary};
 
 use crate::backend::{describe, run_backend};
 use crate::shell::Shell;
