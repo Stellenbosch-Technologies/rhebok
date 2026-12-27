@@ -1,5 +1,5 @@
 use predicates::str::contains;
-use rhebok::update::{version_line, Status, UpdateCheck};
+use rhebok::contexts::installation::update::{version_line, Status, UpdateCheck};
 
 fn chk(installed: &str, latest: Option<&str>, checked_at: u64, error: Option<&str>) -> UpdateCheck {
     UpdateCheck {
@@ -120,7 +120,7 @@ fn status_names_an_available_update() {
     chk(
         env!("CARGO_PKG_VERSION"),
         Some("99.0.0"),
-        rhebok::update::now(),
+        rhebok::contexts::installation::update::now(),
         None,
     )
     .write(&t.path().join("root/update.json"))
@@ -142,7 +142,7 @@ fn healthy_install(
     dir: &std::path::Path,
 ) -> (
     rhebok::shared::infrastructure::install_paths::Paths,
-    rhebok::setup::claude::ClaudeCli,
+    rhebok::contexts::agents::claude::ClaudeCli,
 ) {
     let root = dir.join("root");
     let linkdir = dir.join("link");
@@ -191,21 +191,24 @@ fn healthy_install(
         vec![linkdir],
         dir.join("cache"),
     );
-    (paths, rhebok::setup::claude::ClaudeCli::at(&claude))
+    (
+        paths,
+        rhebok::contexts::agents::claude::ClaudeCli::at(&claude),
+    )
 }
 
 static PATH_GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn checks_with_path(
     paths: &rhebok::shared::infrastructure::install_paths::Paths,
-    cli: &rhebok::setup::claude::ClaudeCli,
+    cli: &rhebok::contexts::agents::claude::ClaudeCli,
     linkdir: &std::path::Path,
-) -> Vec<rhebok::setup::install::InstallCheck> {
+) -> Vec<rhebok::contexts::agents::InstallCheck> {
     let _serial = PATH_GUARD.lock().unwrap_or_else(|e| e.into_inner());
     let previous = std::env::var_os("PATH");
     unsafe { std::env::set_var("PATH", format!("{}:/usr/bin:/bin", linkdir.display())) };
     let checks =
-        rhebok::setup::install::install_checks(paths, cli, env!("CARGO_PKG_VERSION"), &paths.bin);
+        rhebok::contexts::agents::install_checks(paths, cli, env!("CARGO_PKG_VERSION"), &paths.bin);
     match previous {
         Some(p) => unsafe { std::env::set_var("PATH", p) },
         None => unsafe { std::env::remove_var("PATH") },

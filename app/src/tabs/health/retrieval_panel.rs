@@ -1,7 +1,7 @@
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use rhebok::bench::BenchTier;
+use rhebok::contexts::evaluation::bench::BenchTier;
 use rhebok::dashboard::core::stats::Stats;
 
 use super::Health;

@@ -1,9 +1,10 @@
 use super::save_memory::{SaveMemory, SaveMemoryHandler};
-use crate::config::Config;
 use crate::contexts::memory::domain::memory::Outcome;
 use crate::contexts::memory::domain::session_digest::{build_prompt, clip_summary, distill_input};
 use crate::contexts::memory::infrastructure::memory_repository::MemoryRepository;
 use crate::contexts::memory::infrastructure::summary_model::SummaryModel;
+use crate::contexts::{corpus, embedding};
+use crate::shared::domain::config::Config;
 use crate::shared::domain::memory_facts::{MemoryKind, Origin};
 use crate::shared::domain::session_agent::SessionAgent;
 use anyhow::Result;
@@ -28,7 +29,7 @@ impl<'a> DistillSessionHandler<'a> {
 
     pub fn handle(&self, distill: DistillSession) -> Result<Outcome> {
         let doc = distill.agent.load_session(&distill.path)?;
-        let source_stamp = crate::index::stamp(&distill.path);
+        let source_stamp = corpus::stamp(&distill.path);
         let input = distill_input(&doc.text);
         let reply = SummaryModel::new(self.cfg).reply(&build_prompt(&input))?;
         let summary = clip_summary(&reply);
@@ -57,7 +58,7 @@ impl<'a> DistillSessionHandler<'a> {
         } else {
             format!("{name} session, {started}")
         };
-        let embedder = crate::embed::for_config(&self.cfg.embed)?;
+        let embedder = embedding::for_config(&self.cfg.embed)?;
         let episode = SaveMemory::builder(MemoryKind::Episode, summary, Origin::Distill)
             .title(title)
             .project(project)

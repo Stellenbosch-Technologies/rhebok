@@ -1,10 +1,11 @@
 use super::{as_f32_vec, as_f64, as_i64, as_string, string_pairs, IndexReader};
-use crate::shared::domain::hit::Hit;
-use crate::shared::domain::hit::Successor;
+pub use crate::shared::domain::document_detail::DocumentDetail;
+use crate::shared::domain::hit::{Hit, Successor};
 use crate::shared::domain::memory_facts::MemoryFacts;
-use crate::shared::domain::model::Chunk;
-use crate::shared::domain::model::SourceType;
-use crate::shared::domain::skip::Skip;
+use crate::shared::domain::model::{Chunk, SourceType};
+use crate::shared::domain::scores::{FusionScore, Relevance};
+use crate::shared::domain::skip::{self, Skip};
+use crate::shared::domain::{entity_names, lifecycle, session_agent};
 use crate::shared::infrastructure::pack;
 use anyhow::Result;
 use std::collections::{HashMap, HashSet};
@@ -59,26 +60,6 @@ pub struct GraphSnapshot {
     pub entities: Vec<GraphEntity>,
     pub tags: Vec<String>,
     pub edges: Vec<GraphEdge>,
-}
-
-/// One document's facts for the dashboard's detail panels — everything
-/// `/api/graph` deliberately leaves off because that payload is every
-/// document in the vault and a detail panel shows exactly one.
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct DocumentDetail {
-    pub id: String,
-    pub uri: String,
-    pub title: String,
-    pub source_type: String,
-    pub indexed_at: i64,
-    pub chunks: u32,
-    pub inbound: u32,
-    /// The vault's own free-text `status:`, or `None`. Kept RAW and beside
-    /// the derived rung: a panel that shows only `Investigating` cannot tell
-    /// a note that said `investigating` from a `proposed` note promoted by an
-    /// inbound link, and those are different facts about the document.
-    pub status: Option<String>,
-    pub lifecycle: crate::shared::domain::lifecycle::Lifecycle,
 }
 
 /// What both `rhebok status` and `/api/stats` report about an index.
@@ -284,8 +265,7 @@ impl IndexReader {
     pub fn all_lifecycles(
         &self,
         inbound: &std::collections::HashMap<String, u32>,
-    ) -> Result<std::collections::HashMap<String, crate::shared::domain::lifecycle::Lifecycle>>
-    {
+    ) -> Result<std::collections::HashMap<String, lifecycle::Lifecycle>> {
         use crate::shared::domain::lifecycle::Lifecycle;
         let mut out = std::collections::HashMap::new();
         for row in self.exec("MATCH (d:Document) RETURN d.id, d.meta", vec![])? {
@@ -387,10 +367,7 @@ impl IndexReader {
             indexed_at,
             chunks: chunks.max(0) as u32,
             inbound: inbound.max(0) as u32,
-            lifecycle: crate::shared::domain::lifecycle::Lifecycle::from_status(
-                status.as_deref(),
-                inbound > 0,
-            ),
+            lifecycle: lifecycle::Lifecycle::from_status(status.as_deref(), inbound > 0),
             status,
         }))
     }
@@ -439,7 +416,7 @@ impl IndexReader {
                 .get_meta("skipped")
                 .ok()
                 .flatten()
-                .map(|j| crate::shared::domain::skip::decode(&j))
+                .map(|j| skip::decode(&j))
                 .unwrap_or_default(),
             ocr_pending: self
                 .get_meta("ocr_pending")
@@ -513,9 +490,7 @@ impl IndexReader {
                 let agent = row
                     .get(3)
                     .and_then(as_string)
-                    .and_then(|uri| {
-                        crate::shared::domain::session_agent::SessionAgent::from_uri(&uri)
-                    })
+                    .and_then(|uri| session_agent::SessionAgent::from_uri(&uri))
                     .map(|a| a.id());
                 nodes.push(GraphNode {
                     chunks: chunk_counts.get(&id).copied().unwrap_or(0),
@@ -692,7 +667,7 @@ impl IndexReader {
     /// which is this project's house failure mode. A caller reaching this —
     /// the store-fallback path taken when no pack is available — must
     /// degrade to vector-only LOUDLY, not silently drop BM25's contribution.
-    /// See `retrieve::Retriever::run`'s BM25 stage, which catches this error
+    /// See `Retriever::run`'s BM25 stage, which catches this error
     /// and reports it on stderr instead of failing the whole query.
     pub fn fts_search(&self, _query: &str, _k: usize) -> Result<Vec<Hit>> {
         anyhow::bail!(
@@ -1292,7 +1267,7 @@ impl IndexReader {
             .all_mentions_edges()?
             .into_iter()
             .filter(|(chunk, _, kind)| {
-                crate::shared::domain::entity_names::EXTRACTOR_KINDS.contains(&kind.as_str())
+                entity_names::EXTRACTOR_KINDS.contains(&kind.as_str())
                     && eligible_chunks.contains(chunk.as_str())
             })
             .collect())
@@ -1421,8 +1396,8 @@ fn hit_from_row(row: &[Value]) -> Option<Hit> {
         uri: as_string(row.get(4)?)?,
         title: row.get(5).and_then(as_string).unwrap_or_default(),
         page_no: if page < 0 { None } else { Some(page) },
-        score: raw,
-        relevance: 0.0,
+        score: FusionScore::new(raw),
+        relevance: Relevance::UNMEASURED,
         source_type: row.get(7).and_then(as_string).unwrap_or_default(),
         // The store path weights by its own `inbound_link_counts`
         // map, which covers graph-expanded hits too. See `Hit.inbound`.

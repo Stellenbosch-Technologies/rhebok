@@ -13,7 +13,7 @@ fn the_audit_counts_rhebok_injections_and_splits_them_by_source() {
     )
     .unwrap();
 
-    let a = rhebok::audit::audit(dir.path()).unwrap();
+    let a = rhebok::contexts::evaluation::audit::audit(dir.path()).unwrap();
 
     assert_eq!(
         a.injections, 2,
@@ -43,7 +43,7 @@ fn a_content_array_is_parsed_not_skipped() {
         "{\"attachment\":{\"type\":\"hook_additional_context\",\"hookEvent\":\"UserPromptSubmit\",\"content\":[\"<rhebok-context>\\n[T](file:///a.md)\\nbody\\n\"]}}\n",
     )
     .unwrap();
-    let a = rhebok::audit::audit(dir.path()).unwrap();
+    let a = rhebok::contexts::evaluation::audit::audit(dir.path()).unwrap();
     assert_eq!(a.injections, 1, "an array-valued content field must parse");
 }
 
@@ -52,7 +52,7 @@ fn a_nonexistent_root_is_an_error_not_an_empty_ledger() {
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("definitely-not-real");
 
-    let err = rhebok::audit::audit(&missing).unwrap_err();
+    let err = rhebok::contexts::evaluation::audit::audit(&missing).unwrap_err();
 
     assert!(
         err.to_string().contains("no transcript directory"),
@@ -72,7 +72,7 @@ fn a_marker_elsewhere_on_the_line_does_not_make_another_hooks_block_an_injection
     )
     .unwrap();
 
-    let a = rhebok::audit::audit(dir.path()).unwrap();
+    let a = rhebok::contexts::evaluation::audit::audit(dir.path()).unwrap();
 
     assert_eq!(
         a.injections, 2,

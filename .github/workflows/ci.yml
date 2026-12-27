@@ -137,7 +137,7 @@ jobs:
           echo "sha=$MERGE_BASE" >> "$GITHUB_OUTPUT"
           echo "perf: merge base is $MERGE_BASE"
           git worktree add "$RUNNER_TEMP/perf-base" "$MERGE_BASE"
-          if grep -rqs 'fn run_reuse' "$RUNNER_TEMP/perf-base/src/bench"; then
+          if grep -rqs 'fn run_reuse' "$RUNNER_TEMP/perf-base/src"; then
             echo "comparable=true" >> "$GITHUB_OUTPUT"
           else
             echo "perf: the merge base has no bench --synthetic --reuse, so there is nothing to compare against; skipping both builds"

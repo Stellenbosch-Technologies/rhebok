@@ -235,7 +235,10 @@ fn expand_probe_seed() -> String {
     Chunk::id(&Document::new_id("file:///seed.md"), 0)
 }
 
-fn write_a_seed_beside_unrelated_documents(idx: &rhebok::index::Indexer, chunk_bytes: usize) {
+fn write_a_seed_beside_unrelated_documents(
+    idx: &rhebok::contexts::corpus::Indexer,
+    chunk_bytes: usize,
+) {
     let mut seed = Document::new(
         SourceType::Markdown,
         "file:///seed.md",
@@ -337,9 +340,9 @@ fn expand_footprint_probe() {
     let store =
         rhebok::shared::infrastructure::store::IndexReader::open(std::path::Path::new(&dir), 4)
             .unwrap();
-    let before = rhebok::bench::synthetic::peak_rss_bytes();
+    let before = rhebok::contexts::evaluation::synthetic::peak_rss_bytes();
     let hits = store.expand(&[expand_probe_seed()], 2, 12).unwrap();
-    let grown = rhebok::bench::synthetic::peak_rss_bytes().saturating_sub(before);
+    let grown = rhebok::contexts::evaluation::synthetic::peak_rss_bytes().saturating_sub(before);
     let reached: std::collections::HashSet<String> = hits.iter().map(|h| h.uri.clone()).collect();
     assert!(
         reached.contains("file:///target.md") && !reached.iter().any(|u| u.contains("bulky")),
@@ -530,7 +533,7 @@ fn the_entity_arm_is_one_hop_whatever_hops_is() {
 
 struct EntityCorpus {
     _dir: tempfile::TempDir,
-    idx: rhebok::index::Indexer,
+    idx: rhebok::contexts::corpus::Indexer,
     pack_dir: tempfile::TempDir,
     a: Document,
     b: Document,
@@ -608,15 +611,10 @@ fn entity_corpus() -> EntityCorpus {
     let pack_dir = tempfile::tempdir().unwrap();
     let rows = store.all_rows_for_pack().unwrap();
     let ids: Vec<String> = rows.iter().map(|(r, _)| r.chunk_id.clone()).collect();
-    rhebok::shared::infrastructure::pack::Pack::build(
-        pack_dir.path(),
-        "fake@4",
-        4,
-        rows,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
+    rhebok::shared::infrastructure::pack::PackBuilder::new(pack_dir.path(), "fake@4", 4)
+        .rows(rows)
+        .build()
+        .unwrap();
     rhebok::shared::infrastructure::pack::graph::write(
         pack_dir.path(),
         &ids,
@@ -713,7 +711,7 @@ fn link_off_expands_exactly_as_before() {
 
 struct FixedQuery;
 
-impl rhebok::embed::Embedder for FixedQuery {
+impl rhebok::contexts::embedding::Embedder for FixedQuery {
     fn embed_documents(&self, texts: &[String]) -> anyhow::Result<Vec<Vec<f32>>> {
         Ok(texts.iter().map(|_| vec![1.0, 0.0, 0.0, 0.0]).collect())
     }
@@ -789,15 +787,10 @@ fn ranking_pack(dir: &std::path::Path) {
             (ranking_record(id), vector)
         })
         .collect();
-    rhebok::shared::infrastructure::pack::Pack::build(
-        dir,
-        "fake@4",
-        4,
-        rows,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
+    rhebok::shared::infrastructure::pack::PackBuilder::new(dir, "fake@4", 4)
+        .rows(rows)
+        .build()
+        .unwrap();
     rhebok::shared::infrastructure::pack::graph::write(dir, &ids, &source).unwrap();
 }
 
@@ -808,17 +801,23 @@ fn an_entity_linked_hit_is_ranked_by_relevance_like_any_graph_hit() {
     let pack = std::sync::Arc::new(
         rhebok::shared::infrastructure::pack::Pack::open(dir.path(), "fake@4", 4).unwrap(),
     );
-    let profile = rhebok::config::Profile::tier(4);
+    let profile = rhebok::shared::domain::config::Profile::tier(4);
     let linked = row_chunk(LINKED_DOC, 0);
     let high = row_chunk(HIGH_DOC, 0);
 
     let search = |follow: bool| {
-        rhebok::retrieve::Retriever::packed(pack.clone(), Box::new(FixedQuery), String::new())
-            .with_entity_links(follow)
-            .search_explained("pooling rollout", &profile, 0.0, 1_000_000)
-            .unwrap()
+        rhebok::contexts::retrieval::Retriever::packed(
+            pack.clone(),
+            Box::new(FixedQuery),
+            String::new(),
+        )
+        .with_entity_links(follow)
+        .build()
+        .unwrap()
+        .search_explained("pooling rollout", &profile, 0.0, 1_000_000)
+        .unwrap()
     };
-    let graph_hits = |e: &rhebok::retrieve::Explain| -> Vec<String> {
+    let graph_hits = |e: &rhebok::contexts::retrieval::Explain| -> Vec<String> {
         e.stages
             .iter()
             .find(|s| s.name == "graph")
@@ -879,21 +878,23 @@ fn entity_links_are_followed_only_when_entities_and_link_are_both_on() {
     let pack = std::sync::Arc::new(
         rhebok::shared::infrastructure::pack::Pack::open(dir.path(), "fake@4", 4).unwrap(),
     );
-    let profile = rhebok::config::Profile::tier(4);
+    let profile = rhebok::shared::domain::config::Profile::tier(4);
     let linked = row_chunk(LINKED_DOC, 0);
 
     let reaches_linked = |enabled: bool, link: bool| {
-        let mut cfg = rhebok::config::Config::default();
+        let mut cfg = rhebok::shared::domain::config::Config::default();
         cfg.entities.enabled = enabled;
         cfg.entities.link = link;
-        let retriever = rhebok::contexts::retrieval::retrieve_from_opened(
+        let retriever = rhebok::contexts::retrieval::configured_from_opened(
             &cfg,
-            rhebok::config::Surface::Hook,
+            cfg.weights_for(rhebok::shared::domain::config::Surface::Hook),
             &profile,
             Box::new(FixedQuery),
             Some(pack.clone()),
             Ok(None),
         )
+        .unwrap()
+        .build()
         .unwrap();
         assert!(retriever.store().is_none());
         retriever

@@ -1,14 +1,13 @@
 use crate::common;
 
-use rhebok::config::{MemoryConfig, Profile};
-use rhebok::index::Indexer;
+use rhebok::contexts::corpus::Indexer;
+use rhebok::contexts::retrieval::Retriever;
 use rhebok::memory::{MemoryFacts, MemoryKind, Origin};
-use rhebok::retrieve::Retriever;
+use rhebok::shared::domain::config::{MemoryConfig, Profile};
 use rhebok::shared::domain::model::{Document, SourceType};
 use rhebok::shared::infrastructure::pack::records::Record;
-use rhebok::shared::infrastructure::pack::Pack;
+use rhebok::shared::infrastructure::pack::{Pack, PackBuilder};
 use rhebok::shared::infrastructure::store::IndexWriter;
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -46,7 +45,10 @@ fn memory_record(n: usize, text: &str, kind: MemoryKind, created: i64) -> Record
 
 fn build_pack(dir: &std::path::Path, rows: Vec<(Record, Vec<f32>)>) -> Pack {
     std::fs::create_dir_all(dir).unwrap();
-    Pack::build(dir, "fake@4", 4, rows, &HashMap::new(), &HashMap::new()).unwrap();
+    PackBuilder::new(dir, "fake@4", 4)
+        .rows(rows)
+        .build()
+        .unwrap();
     Pack::open(dir, "fake@4", 4).unwrap()
 }
 
@@ -56,7 +58,7 @@ fn main_store_and_pack(dir: &std::path::Path, docs: &[Document]) -> (IndexWriter
         let idx = Indexer::new(
             store,
             Box::new(common::FakeEmbedder::default()),
-            rhebok::config::Config::default(),
+            rhebok::shared::domain::config::Config::default(),
         );
         idx.index_documents(docs).unwrap();
     }
@@ -106,13 +108,15 @@ fn a_memory_found_only_by_keyword_gets_its_cosine_from_the_memory_pack() {
         ),
     ];
     let mem = build_pack(&dir.path().join("memory-pack"), rows);
-    let r = Retriever::new(
+    let r = Retriever::from_store(
         store,
         Box::new(common::FakeEmbedder::default()),
         "http://localhost:11434".into(),
     )
     .with_pack(Some(main))
-    .with_memory(Ok(Some(mem)), MemoryConfig::default());
+    .with_memory(Ok(Some(mem)), MemoryConfig::default())
+    .build()
+    .unwrap();
     let mut one_candidate = Profile::tier(1);
     one_candidate.candidates_k = 1;
     let (hits, report) = r.search_with_report(query, &one_candidate).unwrap();
@@ -121,7 +125,7 @@ fn a_memory_found_only_by_keyword_gets_its_cosine_from_the_memory_pack() {
         .find(|h| h.doc_id == "mem2")
         .expect("the memory must be retrievable by its rare keyword");
     assert!(
-        m.relevance > 0.0,
+        m.relevance.value() > 0.0,
         "relevance must be measured from the memory pack, got {}",
         m.relevance
     );
@@ -138,21 +142,23 @@ fn with_no_memory_pack_results_are_identical_to_before() {
     let dir = tempfile::tempdir().unwrap();
     let before: Vec<(String, f32)> = {
         let (store, main) = main_store_and_pack(dir.path(), &two_docs());
-        let plain = Retriever::new(
+        let plain = Retriever::from_store(
             store,
             Box::new(common::FakeEmbedder::default()),
             "http://localhost:11434".into(),
         )
-        .with_pack(Some(main));
+        .with_pack(Some(main))
+        .build()
+        .unwrap();
         plain
             .search("transaction mode", &Profile::tier(1))
             .unwrap()
             .into_iter()
-            .map(|h| (h.chunk_id, h.relevance))
+            .map(|h| (h.chunk_id, h.relevance.value()))
             .collect()
     };
     let (store, main) = main_store_and_pack(dir.path(), &two_docs());
-    let with = Retriever::new(
+    let with = Retriever::from_store(
         store,
         Box::new(common::FakeEmbedder::default()),
         "http://localhost:11434".into(),
@@ -161,11 +167,13 @@ fn with_no_memory_pack_results_are_identical_to_before() {
     .with_memory(
         Ok(None::<rhebok::shared::infrastructure::pack::Pack>),
         MemoryConfig::default(),
-    );
+    )
+    .build()
+    .unwrap();
     let hits = with.search("transaction mode", &Profile::tier(1)).unwrap();
     let after: Vec<(String, f32)> = hits
         .iter()
-        .map(|h| (h.chunk_id.clone(), h.relevance))
+        .map(|h| (h.chunk_id.clone(), h.relevance.value()))
         .collect();
     assert_eq!(before, after);
     let top = hits.first().expect("the fixture must retrieve something");
@@ -173,7 +181,7 @@ fn with_no_memory_pack_results_are_identical_to_before() {
         top.uri, "file:///a.md",
         "the pooling note answers `transaction mode` and must rank first"
     );
-    assert!(top.relevance > 0.0);
+    assert!(top.relevance.value() > 0.0);
     assert!(hits.iter().all(|h| h.memory.is_none()));
 }
 
@@ -201,9 +209,11 @@ fn a_vectorless_main_pack_beside_a_vectored_memory_pack_still_embeds_the_query()
         calls: Arc::new(AtomicUsize::new(0)),
         queries: queries.clone(),
     });
-    let r = Retriever::new(store, emb, "http://localhost:11434".into())
+    let r = Retriever::from_store(store, emb, "http://localhost:11434".into())
         .with_pack(Some(main))
-        .with_memory(Ok(Some(mem)), MemoryConfig::default());
+        .with_memory(Ok(Some(mem)), MemoryConfig::default())
+        .build()
+        .unwrap();
     let hits = r.search("zorblax flag", &Profile::tier(1)).unwrap();
     assert_eq!(
         queries.load(Ordering::SeqCst),
@@ -212,7 +222,7 @@ fn a_vectorless_main_pack_beside_a_vectored_memory_pack_still_embeds_the_query()
     );
     assert!(hits
         .iter()
-        .any(|h| h.source_type == "memory" && h.relevance > 0.0));
+        .any(|h| h.source_type == "memory" && h.relevance.value() > 0.0));
 }
 
 #[test]
@@ -244,13 +254,15 @@ fn graph_expansion_seeds_from_main_hits_even_when_memories_outrank_them() {
         })
         .collect();
     let mem = build_pack(&dir.path().join("mem"), rows);
-    let r = Retriever::new(
+    let r = Retriever::from_store(
         store,
         Box::new(common::FakeEmbedder::default()),
         "http://localhost:11434".into(),
     )
     .with_pack(Some(main))
-    .with_memory(Ok(Some(mem)), MemoryConfig::default());
+    .with_memory(Ok(Some(mem)), MemoryConfig::default())
+    .build()
+    .unwrap();
     let explain = r
         .search_explained(query, &Profile::tier(2), 0.0, 4000)
         .unwrap();
@@ -297,13 +309,15 @@ fn episodes_decay_and_lessons_do_not() {
         episode_half_life_days: 30.0,
         ..MemoryConfig::default()
     };
-    let r = Retriever::new(
+    let r = Retriever::from_store(
         store,
         Box::new(common::FakeEmbedder::default()),
         "http://localhost:11434".into(),
     )
     .with_pack(Some(main))
-    .with_memory(Ok(Some(mem)), cfg);
+    .with_memory(Ok(Some(mem)), cfg)
+    .build()
+    .unwrap();
     let hits = r.search(text, &Profile::tier(1)).unwrap();
     let ep = hits.iter().find(|h| h.doc_id == "mem1").unwrap();
     let ls = hits.iter().find(|h| h.doc_id == "mem2").unwrap();
@@ -313,14 +327,14 @@ fn episodes_decay_and_lessons_do_not() {
         ep.relevance,
         ls.relevance
     );
-    assert!((ep.relevance / ls.relevance - 0.5).abs() < 0.01);
+    assert!((ep.relevance.value() / ls.relevance.value() - 0.5).abs() < 0.01);
 }
 
 #[test]
 fn an_unusable_memory_pack_is_reported_and_the_main_query_still_answers() {
     let dir = tempfile::tempdir().unwrap();
     let (store, main) = main_store_and_pack(dir.path(), &two_docs());
-    let r = Retriever::new(
+    let r = Retriever::from_store(
         store,
         Box::new(common::FakeEmbedder::default()),
         "http://localhost:11434".into(),
@@ -331,7 +345,9 @@ fn an_unusable_memory_pack_is_reported_and_the_main_query_still_answers() {
             "model mismatch"
         )),
         MemoryConfig::default(),
-    );
+    )
+    .build()
+    .unwrap();
     let (hits, report) = r
         .search_with_report("transaction mode", &Profile::tier(1))
         .unwrap();
@@ -380,13 +396,15 @@ fn the_vector_stage_breaks_a_main_memory_relevance_tie_on_chunk_id() {
 
     let store_dir = tempfile::tempdir().unwrap();
     let store = IndexWriter::open(store_dir.path(), 4).unwrap();
-    let r = Retriever::new(
+    let r = Retriever::from_store(
         store,
         Box::new(common::FakeEmbedder::default()),
         "http://localhost:11434".into(),
     )
     .with_pack(Some(main))
-    .with_memory(Ok(Some(memory_pack)), MemoryConfig::default());
+    .with_memory(Ok(Some(memory_pack)), MemoryConfig::default())
+    .build()
+    .unwrap();
 
     let explain = r
         .search_explained(query, &Profile::tier(1), 0.0, 100_000)
@@ -447,7 +465,7 @@ fn a_memory_claude_saved_below_the_confidence_floor_is_not_retrieved() {
         saved(4, Origin::Distill, 10),
     ];
     let mem = build_pack(&dir.path().join("mem"), rows);
-    let r = Retriever::new(
+    let r = Retriever::from_store(
         store,
         Box::new(common::FakeEmbedder::default()),
         "http://localhost:11434".into(),
@@ -459,7 +477,9 @@ fn a_memory_claude_saved_below_the_confidence_floor_is_not_retrieved() {
             min_confidence: 80,
             ..MemoryConfig::default()
         },
-    );
+    )
+    .build()
+    .unwrap();
     let hits = r.search(query, &Profile::tier(1)).unwrap();
     let mut memories: Vec<&str> = hits
         .iter()

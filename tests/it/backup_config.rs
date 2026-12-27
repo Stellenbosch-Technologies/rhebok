@@ -1,4 +1,4 @@
-use rhebok::config::Config;
+use rhebok::shared::domain::config::Config;
 
 #[test]
 fn an_absent_backup_table_means_not_configured() {
@@ -59,7 +59,7 @@ fn key_and_token_paths_sit_beside_the_database() {
 
 #[test]
 fn a_drive_table_without_a_folder_id_parses_so_auth_can_create_one() {
-    let cfg: rhebok::config::Config = toml::from_str(
+    let cfg: rhebok::shared::domain::config::Config = toml::from_str(
         "[backup]\nenabled = true\ntargets = [\"drive\"]\n[backup.drive]\nclient_secret_file = \"~/c.json\"\n",
     )
     .unwrap();

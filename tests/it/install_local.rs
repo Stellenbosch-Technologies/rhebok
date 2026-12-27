@@ -1,9 +1,9 @@
-use rhebok::config::{Config, EmbedBackend};
-use rhebok::embed::choice::{GEMMA, QWEN3};
-use rhebok::embed::source::ModelSource;
-use rhebok::local::files::FileSpec;
-use rhebok::setup::install::{InstallReport, STARTER_CONFIG};
-use rhebok::setup::local;
+use rhebok::contexts::embedding::choice::{GEMMA, QWEN3};
+use rhebok::contexts::embedding::local_model::files::FileSpec;
+use rhebok::contexts::embedding::source::ModelSource;
+use rhebok::contexts::installation::install::{InstallReport, STARTER_CONFIG};
+use rhebok::contexts::installation::local;
+use rhebok::shared::domain::config::{Config, EmbedBackend};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -95,7 +95,7 @@ fn short_socket() -> PathBuf {
 
 fn long_socket() -> PathBuf {
     PathBuf::from("/tmp")
-        .join("d".repeat(rhebok::local::socket::MAX_SOCKET_PATH))
+        .join("d".repeat(rhebok::contexts::embedding::local_model::socket::MAX_SOCKET_PATH))
         .join("db.embed.sock")
 }
 
@@ -110,7 +110,10 @@ fn install_local_without_onnx_runtime_stops_before_downloading() {
     let out = s.install(&["--embed-backend", "local", "--yes"]);
     assert!(!out.status.success(), "{}", stderr(&out));
     let err = stderr(&out);
-    assert!(err.contains(rhebok::onnx::RUNTIME_INSTALL), "{err}");
+    assert!(
+        err.contains(rhebok::contexts::embedding::onnx::RUNTIME_INSTALL),
+        "{err}"
+    );
     assert!(err.contains(local::RUNTIME_NEEDED), "{err}");
     s.assert_nothing_was_touched();
 }
@@ -125,7 +128,10 @@ fn install_local_refuses_a_broken_remote_endpoint_before_anything() {
     );
     assert!(!out.status.success(), "{}", stderr(&out));
     let err = stderr(&out);
-    assert!(err.contains(rhebok::embed::LOCAL_REMOTE_CONFLICT), "{err}");
+    assert!(
+        err.contains(rhebok::contexts::embedding::LOCAL_REMOTE_CONFLICT),
+        "{err}"
+    );
     assert!(!err.contains("onnxruntime"), "{err}");
     s.assert_nothing_was_touched();
 }
@@ -184,13 +190,19 @@ fn the_checks_refuse_in_order_and_name_the_fix() {
     }
 
     let err = local::check(true, Some(&gemma), &short_socket(), no_runtime_needed).unwrap_err();
-    assert_eq!(err.to_string(), rhebok::embed::LOCAL_REMOTE_CONFLICT);
+    assert_eq!(
+        err.to_string(),
+        rhebok::contexts::embedding::LOCAL_REMOTE_CONFLICT
+    );
 
     let err = local::check(false, Some(&gemma), &long_socket(), || {
         panic!("the runtime is not checked once the socket path is refused")
     })
     .unwrap_err();
-    assert_eq!(err.to_string(), rhebok::local::socket::SOCKET_PATH_TOO_LONG);
+    assert_eq!(
+        err.to_string(),
+        rhebok::contexts::embedding::local_model::socket::SOCKET_PATH_TOO_LONG
+    );
 
     let err = local::check(false, Some(&gemma), &short_socket(), || {
         anyhow::bail!("dlopen failed")
@@ -279,8 +291,8 @@ fn route(remote: &str, body: Vec<u8>) -> (String, Vec<u8>) {
     (
         format!(
             "/{}/resolve/{}/{}",
-            rhebok::local::files::REPO,
-            rhebok::local::files::REVISION,
+            rhebok::contexts::embedding::local_model::files::REPO,
+            rhebok::contexts::embedding::local_model::files::REVISION,
             remote
         ),
         body,
@@ -335,7 +347,7 @@ fn fetching_the_model_shows_progress_verifies_and_skips_a_second_time() {
         progress_lines(&out, "model.onnx").last().unwrap(),
         "model.onnx 5 / 5 bytes"
     );
-    rhebok::local::files::verify_against(&dir, &specs).unwrap();
+    rhebok::contexts::embedding::local_model::files::verify_against(&dir, &specs).unwrap();
 
     let mut again = Vec::new();
     let line = local::fetch_model(&base, &dir, &specs, &mut again).unwrap();
@@ -420,9 +432,9 @@ fn the_local_config_is_exactly_the_gemma_preset_plus_the_backend() {
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.starts_with(STARTER_CONFIG), "{text}");
     assert!(
-        rhebok::config::check::check(&text).is_empty(),
+        rhebok::contexts::settings::check::check(&text).is_empty(),
         "{:?}",
-        rhebok::config::check::check(&text)
+        rhebok::contexts::settings::check::check(&text)
     );
     assert!(
         r.lines.iter().any(|l| l.starts_with("embed:")
@@ -439,7 +451,7 @@ fn the_local_config_is_exactly_the_gemma_preset_plus_the_backend() {
 
     let preset = tmp.path().join("preset.toml");
     write_starter(&preset);
-    rhebok::config::edit::update(&preset, None, &GEMMA.patch()).unwrap();
+    rhebok::contexts::settings::edit::update(&preset, None, &GEMMA.patch()).unwrap();
     let from_preset = Config::load_from(&preset);
     assert_eq!(from_preset.embed.model, cfg.embed.model);
     assert_eq!(from_preset.embed.dimensions, cfg.embed.dimensions);
@@ -458,7 +470,7 @@ fn the_local_backend_is_never_written_beside_a_model_it_cannot_run() {
     assert!(
         r.warnings
             .iter()
-            .any(|w| w.contains(rhebok::embed::LOCAL_GEMMA_ONLY)),
+            .any(|w| w.contains(rhebok::contexts::embedding::LOCAL_GEMMA_ONLY)),
         "{:?}",
         r.warnings
     );
@@ -497,11 +509,11 @@ fn a_config_already_local_is_not_rewritten() {
     write_gemma_starter(&path);
     assert!(local::write_config(&path, &mut InstallReport::default()));
     let before = std::fs::read_to_string(&path).unwrap();
-    std::fs::remove_file(rhebok::config::edit::backup_path(&path)).unwrap();
+    std::fs::remove_file(rhebok::contexts::settings::edit::backup_path(&path)).unwrap();
     let mut r = InstallReport::default();
     assert!(local::write_config(&path, &mut r));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
-    assert!(!rhebok::config::edit::backup_path(&path).exists());
+    assert!(!rhebok::contexts::settings::edit::backup_path(&path).exists());
     assert!(r.lines.iter().any(|l| l.contains("local")), "{:?}", r.lines);
 }
 
@@ -570,7 +582,7 @@ fn serve_tags(body: &'static str) -> String {
 
 #[test]
 fn the_report_says_where_indexing_will_run() {
-    use rhebok::config::IndexBackend;
+    use rhebok::shared::domain::config::IndexBackend;
     assert!(local::indexing_line(UNREACHABLE, IndexBackend::Auto).ends_with(local::INDEXES_ON_CPU));
 
     let with_gemma = serve_tags(r#"{"models":[{"name":"embeddinggemma-2:270m-bf16-text"}]}"#);
@@ -589,14 +601,14 @@ fn a_local_backend_asks_ollama_for_no_embedding_model() {
     let mut cfg = Config::default();
     cfg.embed.model = GEMMA.model.into();
     cfg.embed.backend = EmbedBackend::Local;
-    let models = rhebok::setup::ollama::ollama_models(&cfg);
+    let models = rhebok::contexts::installation::ollama::ollama_models(&cfg);
     assert!(
         !models.required.contains(&GEMMA.model.to_string()),
         "{models:?}"
     );
 
     cfg.embed.backend = EmbedBackend::Ollama;
-    let models = rhebok::setup::ollama::ollama_models(&cfg);
+    let models = rhebok::contexts::installation::ollama::ollama_models(&cfg);
     assert!(
         models.required.contains(&GEMMA.model.to_string()),
         "{models:?}"
@@ -638,7 +650,10 @@ fn embed_setup_without_onnx_runtime_stops_before_anything_and_names_the_fix() {
     assert!(!out.status.success(), "{}", stderr(&out));
     let err = stderr(&out);
     assert!(err.contains(local::RUNTIME_NEEDED), "{err}");
-    assert!(err.contains(rhebok::onnx::RUNTIME_INSTALL), "{err}");
+    assert!(
+        err.contains(rhebok::contexts::embedding::onnx::RUNTIME_INSTALL),
+        "{err}"
+    );
     s.assert_nothing_was_touched();
     assert!(!s.path().join("home/.claude").exists());
     assert!(!s.path().join("codex/config.toml").exists());
@@ -685,7 +700,7 @@ fn set_up_writes_the_model_files_and_the_local_embed_config_and_nothing_else() {
     assert_eq!(cfg.embed.model, GEMMA.model);
     assert_eq!(cfg.embed.dimensions, GEMMA.dimensions);
     assert_eq!(cfg.hook.threshold, GEMMA.hook_threshold as f32);
-    rhebok::local::files::verify_against(&models, &specs).unwrap();
+    rhebok::contexts::embedding::local_model::files::verify_against(&models, &specs).unwrap();
     assert!(
         r.lines.iter().any(|l| l.starts_with("model:")),
         "{:?}",
@@ -793,7 +808,10 @@ fn set_up_refuses_before_fetching_and_never_writes_the_backend_when_a_step_fails
         &mut Vec::new(),
     )
     .unwrap_err();
-    assert_eq!(err.to_string(), rhebok::embed::LOCAL_REMOTE_CONFLICT);
+    assert_eq!(
+        err.to_string(),
+        rhebok::contexts::embedding::LOCAL_REMOTE_CONFLICT
+    );
 
     let err = local::set_up(
         &path,
@@ -804,7 +822,10 @@ fn set_up_refuses_before_fetching_and_never_writes_the_backend_when_a_step_fails
         &mut Vec::new(),
     )
     .unwrap_err();
-    assert_eq!(err.to_string(), rhebok::local::socket::SOCKET_PATH_TOO_LONG);
+    assert_eq!(
+        err.to_string(),
+        rhebok::contexts::embedding::local_model::socket::SOCKET_PATH_TOO_LONG
+    );
     assert_eq!(std::fs::read_to_string(&path).unwrap(), EXISTING_CONFIG);
 
     let err = local::set_up(
@@ -855,7 +876,7 @@ fn real_model_files() -> PathBuf {
 #[ignore = "needs RHEBOK_EG2_FILES: a folder with the pinned EmbeddingGemma-2 ONNX files, outside the repo"]
 fn the_pinned_files_download_verify_and_are_not_fetched_twice() {
     let source = real_model_files();
-    let routes = rhebok::local::files::FILES
+    let routes = rhebok::contexts::embedding::local_model::files::FILES
         .iter()
         .map(|f| route(f.remote, std::fs::read(source.join(f.remote)).unwrap()))
         .collect();
@@ -865,7 +886,13 @@ fn the_pinned_files_download_verify_and_are_not_fetched_twice() {
 
     let started = std::time::Instant::now();
     let mut out = Vec::new();
-    let line = local::fetch_model(&base, &dir, &rhebok::local::files::FILES, &mut out).unwrap();
+    let line = local::fetch_model(
+        &base,
+        &dir,
+        &rhebok::contexts::embedding::local_model::files::FILES,
+        &mut out,
+    )
+    .unwrap();
     eprint!("{}", String::from_utf8_lossy(&out));
     eprintln!("{line} ({:.1}s)", started.elapsed().as_secs_f64());
     assert_eq!(hits.load(Ordering::SeqCst), 3);
@@ -881,12 +908,18 @@ fn the_pinned_files_download_verify_and_are_not_fetched_twice() {
         progress_lines(&out, "model.onnx").last().unwrap(),
         "model.onnx 421 / 421 KB"
     );
-    rhebok::local::files::verify_hashing(&dir).unwrap();
-    assert!(rhebok::local::files::first_problem_by_stat(&dir).is_none());
+    rhebok::contexts::embedding::local_model::files::verify_hashing(&dir).unwrap();
+    assert!(rhebok::contexts::embedding::local_model::files::first_problem_by_stat(&dir).is_none());
 
     let started = std::time::Instant::now();
     let mut again = Vec::new();
-    let line = local::fetch_model(&base, &dir, &rhebok::local::files::FILES, &mut again).unwrap();
+    let line = local::fetch_model(
+        &base,
+        &dir,
+        &rhebok::contexts::embedding::local_model::files::FILES,
+        &mut again,
+    )
+    .unwrap();
     eprintln!("{line} ({:.1}s)", started.elapsed().as_secs_f64());
     assert_eq!(hits.load(Ordering::SeqCst), 3);
     assert!(again.is_empty());
@@ -913,7 +946,10 @@ fn set_up_refuses_a_saved_model_that_is_not_gemma_and_leaves_the_config_alone() 
         &mut Vec::new(),
     )
     .unwrap_err();
-    assert_eq!(err.to_string(), rhebok::embed::LOCAL_GEMMA_ONLY);
+    assert_eq!(
+        err.to_string(),
+        rhebok::contexts::embedding::LOCAL_GEMMA_ONLY
+    );
     assert_eq!(std::fs::read_to_string(&path).unwrap(), qwen);
     assert!(!tmp.path().join("config.toml.bak").exists());
 }
@@ -936,7 +972,10 @@ fn set_up_refuses_a_config_that_runs_the_default_model_and_leaves_it_byte_identi
         &mut Vec::new(),
     )
     .unwrap_err();
-    assert_eq!(err.to_string(), rhebok::embed::LOCAL_GEMMA_ONLY);
+    assert_eq!(
+        err.to_string(),
+        rhebok::contexts::embedding::LOCAL_GEMMA_ONLY
+    );
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         DEFAULT_MODEL_CONFIG
@@ -974,7 +1013,10 @@ fn embed_setup_on_a_config_that_runs_the_default_model_refuses_and_changes_nothi
     let out = s.embed_setup();
     assert!(!out.status.success(), "{}", stderr(&out));
     let err = stderr(&out);
-    assert!(err.contains(rhebok::embed::LOCAL_GEMMA_ONLY), "{err}");
+    assert!(
+        err.contains(rhebok::contexts::embedding::LOCAL_GEMMA_ONLY),
+        "{err}"
+    );
     assert_eq!(
         std::fs::read_to_string(s.config()).unwrap(),
         DEFAULT_MODEL_CONFIG
@@ -995,7 +1037,10 @@ fn embed_setup_on_a_qwen_config_refuses_and_changes_nothing() {
     let out = s.embed_setup();
     assert!(!out.status.success(), "{}", stderr(&out));
     let err = stderr(&out);
-    assert!(err.contains(rhebok::embed::LOCAL_GEMMA_ONLY), "{err}");
+    assert!(
+        err.contains(rhebok::contexts::embedding::LOCAL_GEMMA_ONLY),
+        "{err}"
+    );
     assert_eq!(std::fs::read_to_string(s.config()).unwrap(), qwen);
     assert!(!s.data().join("models").exists());
     assert!(!s.path().join("cfg/config.toml.bak").exists());
@@ -1024,7 +1069,7 @@ fn install_local_refuses_a_data_folder_too_deep_for_the_socket_before_downloadin
     let s = Scratch::new();
     let deep = s
         .data()
-        .join("d".repeat(rhebok::local::socket::MAX_SOCKET_PATH))
+        .join("d".repeat(rhebok::contexts::embedding::local_model::socket::MAX_SOCKET_PATH))
         .join("db");
     let out = s.install_with_env(
         &["--embed-backend", "local", "--yes"],
@@ -1033,7 +1078,7 @@ fn install_local_refuses_a_data_folder_too_deep_for_the_socket_before_downloadin
     assert!(!out.status.success(), "{}", stderr(&out));
     let err = stderr(&out);
     assert!(
-        err.contains(rhebok::local::socket::SOCKET_PATH_TOO_LONG),
+        err.contains(rhebok::contexts::embedding::local_model::socket::SOCKET_PATH_TOO_LONG),
         "{err}"
     );
     s.assert_nothing_was_touched();

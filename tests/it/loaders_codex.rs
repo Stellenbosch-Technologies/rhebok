@@ -1,12 +1,12 @@
 use crate::common;
 use rhebok::shared::domain::session_agent::SessionAgent;
 
-use rhebok::config::Config;
-use rhebok::index::{discover_stat_first_at, Deferral, Discovered, OcrPass};
-use rhebok::loaders::codex::{is_injected_context, CodexSessionLoader};
-use rhebok::loaders::transcript::SessionRoots;
+use rhebok::contexts::corpus::loaders::codex::{is_injected_context, CodexSessionLoader};
+use rhebok::contexts::corpus::loaders::transcript::SessionRoots;
+use rhebok::contexts::corpus::{discover_stat_first_at, Deferral, Discovered, OcrPass};
 use rhebok::memory::distill::{candidates, distill_input, distill_pending_at};
 use rhebok::memory::{list_at, Filter, MemoryKind};
+use rhebok::shared::domain::config::Config;
 use rhebok::shared::domain::model::SourceType;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -430,7 +430,7 @@ fn a_finished_rollout_is_distilled_into_an_episode_keyed_by_its_session() {
 fn the_graph_names_the_agent_a_session_came_from() {
     let dir = tempfile::tempdir().unwrap();
     let store = rhebok::shared::infrastructure::store::IndexWriter::open(dir.path(), 4).unwrap();
-    let idx = rhebok::index::Indexer::new(
+    let idx = rhebok::contexts::corpus::Indexer::new(
         store,
         Box::new(common::FakeEmbedder {
             calls: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),

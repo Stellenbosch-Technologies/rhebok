@@ -1,4 +1,4 @@
-use rhebok::loaders::transcript::TranscriptLoader;
+use rhebok::contexts::corpus::loaders::transcript::TranscriptLoader;
 use rhebok::shared::domain::model::SourceType;
 
 #[test]

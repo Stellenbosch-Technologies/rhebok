@@ -1,8 +1,8 @@
-use crate::config::Config;
-use crate::contexts::memory::domain::memory::{id_from_uri, ExportRow, Filter, Memory, MemoryMeta};
-use crate::shared::domain::memory_facts::{MemoryFacts, MemoryKind};
+use crate::contexts::memory::domain::memory::{ExportRow, Filter, Memory, MemoryMeta};
+use crate::shared::domain::config::Config;
+use crate::shared::domain::memory_facts::{id_from_uri, MemoryFacts, MemoryKind};
 use crate::shared::infrastructure::files::set_aside;
-use crate::shared::infrastructure::pack::{records, Pack};
+use crate::shared::infrastructure::pack::{self, records, Pack};
 use crate::shared::infrastructure::store::IndexReader;
 use anyhow::Result;
 use std::collections::BTreeMap;
@@ -46,7 +46,7 @@ pub fn open_pack(cfg: &Config, model_id: &str) -> Result<Option<Pack>> {
     if !cfg.memory.enabled {
         return Ok(None);
     }
-    crate::shared::infrastructure::pack::open_pack_beside(
+    pack::open_pack_beside(
         &readable_pack(&default_root()),
         model_id,
         cfg.embed.dimensions,
@@ -156,11 +156,7 @@ impl MemoryReader {
     }
 
     pub fn has_vectors(&self, model_id: &str, dims: usize) -> Result<bool> {
-        let pack = crate::shared::infrastructure::pack::open_pack_beside(
-            &readable_pack(&self.root),
-            model_id,
-            dims,
-        )?;
+        let pack = pack::open_pack_beside(&readable_pack(&self.root), model_id, dims)?;
         Ok(pack.is_some_and(|pack| pack.has_vectors()))
     }
 
@@ -173,9 +169,7 @@ impl MemoryReader {
         in_scope: impl Fn(Option<&str>) -> bool,
     ) -> Result<Option<Memory>> {
         let dir = readable_pack(&self.root);
-        let Some(pack) =
-            crate::shared::infrastructure::pack::open_pack_beside(&dir, model_id, query.len())?
-        else {
+        let Some(pack) = pack::open_pack_beside(&dir, model_id, query.len())? else {
             return Ok(None);
         };
         if !pack.has_vectors() {

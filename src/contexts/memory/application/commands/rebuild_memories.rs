@@ -1,6 +1,6 @@
 use super::import_memories::{Embedders, ImportMemories, ImportMemoriesHandler};
-use crate::config::Config;
 use crate::contexts::memory::infrastructure::memory_repository::MemoryRepository;
+use crate::shared::domain::config::Config;
 use anyhow::Result;
 use std::path::PathBuf;
 

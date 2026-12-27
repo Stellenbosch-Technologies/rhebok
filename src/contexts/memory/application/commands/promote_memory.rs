@@ -1,9 +1,9 @@
 use super::edit_memory::Rewrite;
 use super::save_memory::SaveMemory;
-use crate::config::Config;
+use crate::contexts::embedding::Embedder;
 use crate::contexts::memory::domain::memory::{Memory, Outcome};
 use crate::contexts::memory::infrastructure::memory_repository::MemoryRepository;
-use crate::embed::Embedder;
+use crate::shared::domain::config::Config;
 use crate::shared::domain::memory_facts::MemoryFacts;
 use anyhow::Result;
 

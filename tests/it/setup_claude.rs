@@ -1,4 +1,4 @@
-use rhebok::setup::claude::ClaudeCli;
+use rhebok::contexts::agents::claude::ClaudeCli;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -115,7 +115,7 @@ fn an_app_started_without_homebrew_on_its_path_still_searches_homebrew() {
     let launched_from_finder =
         std::env::join_paths(["/usr/bin", "/bin", "/usr/sbin", "/sbin"]).ok();
     assert_eq!(
-        rhebok::setup::agents::search_path_from(launched_from_finder),
+        rhebok::contexts::agents::search_path_from(launched_from_finder),
         [
             "/usr/bin",
             "/bin",
@@ -133,7 +133,7 @@ fn an_app_started_without_homebrew_on_its_path_still_searches_homebrew() {
 fn a_shell_path_keeps_its_order_and_gains_no_duplicate() {
     let shell = std::env::join_paths(["/usr/local/bin", "/Users/x/bin", "/opt/homebrew/bin"]).ok();
     assert_eq!(
-        rhebok::setup::agents::search_path_from(shell),
+        rhebok::contexts::agents::search_path_from(shell),
         [
             "/usr/local/bin",
             "/Users/x/bin",
@@ -143,7 +143,7 @@ fn a_shell_path_keeps_its_order_and_gains_no_duplicate() {
         .map(PathBuf::from)
     );
     assert_eq!(
-        rhebok::setup::agents::search_path_from(None),
+        rhebok::contexts::agents::search_path_from(None),
         [
             "/opt/homebrew/bin",
             "/usr/local/bin",

@@ -94,3 +94,7 @@ pub fn quote_lines(text: &str) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
+
+pub fn install_command(exe: &std::path::Path) -> String {
+    format!("\"{}\" install", exe.display())
+}

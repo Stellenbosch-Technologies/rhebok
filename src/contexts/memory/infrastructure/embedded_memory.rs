@@ -1,7 +1,7 @@
-use crate::chunk::Chunker;
-use crate::config::Config;
-use crate::embed::Embedder;
-use crate::index::ensure_model_matches;
+use crate::contexts::corpus::chunk::Chunker;
+use crate::contexts::corpus::ensure_model_matches;
+use crate::contexts::embedding::Embedder;
+use crate::shared::domain::config::Config;
 use crate::shared::domain::model::{Chunk, Document};
 use crate::shared::infrastructure::store::IndexWriter;
 use anyhow::Result;

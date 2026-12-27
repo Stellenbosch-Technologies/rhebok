@@ -2,7 +2,7 @@ use crate::common;
 use rhebok::shared::domain::lifecycle::Lifecycle;
 use rhebok::shared::domain::model::{Document, SourceType};
 
-fn seeded() -> (tempfile::TempDir, rhebok::index::Indexer) {
+fn seeded() -> (tempfile::TempDir, rhebok::contexts::corpus::Indexer) {
     let (d, idx, _calls) = common::setup();
     let docs = vec![
         Document::new(
@@ -65,15 +65,10 @@ fn retriever_reads_vector_hits_from_the_pack_when_one_is_present() {
     let rows = idx.store().all_rows_for_pack().unwrap();
 
     let pack_dir = tempfile::tempdir().unwrap();
-    rhebok::shared::infrastructure::pack::Pack::build(
-        pack_dir.path(),
-        "fake@4",
-        4,
-        rows,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
+    rhebok::shared::infrastructure::pack::PackBuilder::new(pack_dir.path(), "fake@4", 4)
+        .rows(rows)
+        .build()
+        .unwrap();
     let pack =
         rhebok::shared::infrastructure::pack::Pack::open(pack_dir.path(), "fake@4", 4).unwrap();
 
@@ -81,7 +76,7 @@ fn retriever_reads_vector_hits_from_the_pack_when_one_is_present() {
     let empty_store =
         rhebok::shared::infrastructure::store::IndexWriter::open(empty_dir.path(), 4).unwrap();
 
-    let retriever = rhebok::retrieve::Retriever::new(
+    let retriever = rhebok::contexts::retrieval::Retriever::from_store(
         empty_store,
         Box::new(common::FakeEmbedder {
             calls: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -89,9 +84,11 @@ fn retriever_reads_vector_hits_from_the_pack_when_one_is_present() {
         }),
         "http://localhost:11434".into(),
     )
-    .with_pack(Some(pack));
+    .with_pack(Some(pack))
+    .build()
+    .unwrap();
 
-    let profile = rhebok::config::Profile {
+    let profile = rhebok::shared::domain::config::Profile {
         name: "pack-arm-test",
         candidates_k: 2,
         efs: 32,
@@ -159,19 +156,14 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
 #[test]
 fn pack_vector_search_and_pack_measure_agree_on_the_same_chunk() {
     let (_d, idx) = seeded();
-    let qv = rhebok::embed::normalize(vec![1.0, 0.0, 0.0, 0.0]);
+    let qv = rhebok::contexts::embedding::normalize(vec![1.0, 0.0, 0.0, 0.0]);
     let rows = idx.store().all_rows_for_pack().unwrap();
 
     let dir = tempfile::tempdir().unwrap();
-    rhebok::shared::infrastructure::pack::Pack::build(
-        dir.path(),
-        "fake@4",
-        4,
-        rows,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
+    rhebok::shared::infrastructure::pack::PackBuilder::new(dir.path(), "fake@4", 4)
+        .rows(rows)
+        .build()
+        .unwrap();
     let p = rhebok::shared::infrastructure::pack::Pack::open(dir.path(), "fake@4", 4).unwrap();
 
     let hits = p.search(&qv, 2, 64).unwrap();
@@ -201,21 +193,16 @@ fn tier_1_answers_from_the_pack_without_the_store() {
     let (_d, idx) = seeded();
     let rows = idx.store().all_rows_for_pack().unwrap();
     let packdir = tempfile::tempdir().unwrap();
-    rhebok::shared::infrastructure::pack::Pack::build(
-        packdir.path(),
-        "fake@4+plain",
-        4,
-        rows,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
+    rhebok::shared::infrastructure::pack::PackBuilder::new(packdir.path(), "fake@4+plain", 4)
+        .rows(rows)
+        .build()
+        .unwrap();
     let pack = rhebok::shared::infrastructure::pack::Pack::open(packdir.path(), "fake@4+plain", 4)
         .unwrap();
 
     let empty = tempfile::tempdir().unwrap();
     let store = rhebok::shared::infrastructure::store::IndexWriter::open(empty.path(), 4).unwrap();
-    let r = rhebok::retrieve::Retriever::new(
+    let r = rhebok::contexts::retrieval::Retriever::from_store(
         store,
         Box::new(common::FakeEmbedder {
             calls: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -223,10 +210,12 @@ fn tier_1_answers_from_the_pack_without_the_store() {
         }),
         "http://127.0.0.1:1".into(),
     )
-    .with_pack(Some(pack));
+    .with_pack(Some(pack))
+    .build()
+    .unwrap();
 
     let (hits, report) = r
-        .search_with_report("pooling", &rhebok::config::Profile::tier(1))
+        .search_with_report("pooling", &rhebok::shared::domain::config::Profile::tier(1))
         .unwrap();
     assert!(
         !hits.is_empty(),
@@ -261,15 +250,10 @@ fn tier_1_bm25_and_measure_never_see_a_document_that_only_the_store_holds() {
     let (_d, idx) = seeded();
     let rows = idx.store().all_rows_for_pack().unwrap();
     let packdir = tempfile::tempdir().unwrap();
-    rhebok::shared::infrastructure::pack::Pack::build(
-        packdir.path(),
-        "fake@4+plain",
-        4,
-        rows,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
+    rhebok::shared::infrastructure::pack::PackBuilder::new(packdir.path(), "fake@4+plain", 4)
+        .rows(rows)
+        .build()
+        .unwrap();
     let pack = rhebok::shared::infrastructure::pack::Pack::open(packdir.path(), "fake@4+plain", 4)
         .unwrap();
 
@@ -288,7 +272,7 @@ fn tier_1_bm25_and_measure_never_see_a_document_that_only_the_store_holds() {
     let rogue_store =
         rhebok::shared::infrastructure::store::IndexWriter::open(rogue_dir.path(), 4).unwrap();
 
-    let r = rhebok::retrieve::Retriever::new(
+    let r = rhebok::contexts::retrieval::Retriever::from_store(
         rogue_store,
         Box::new(common::FakeEmbedder {
             calls: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -296,10 +280,15 @@ fn tier_1_bm25_and_measure_never_see_a_document_that_only_the_store_holds() {
         }),
         "http://127.0.0.1:1".into(),
     )
-    .with_pack(Some(pack));
+    .with_pack(Some(pack))
+    .build()
+    .unwrap();
 
     let (hits, report) = r
-        .search_with_report("zzyzxquokka", &rhebok::config::Profile::tier(1))
+        .search_with_report(
+            "zzyzxquokka",
+            &rhebok::shared::domain::config::Profile::tier(1),
+        )
         .unwrap();
     assert!(
         report.stages_run.contains(&"bm25"),
@@ -331,21 +320,16 @@ fn tier_1_bm25_stage_hits_carry_zero_relevance_before_measure() {
     let (_d, idx) = seeded();
     let rows = idx.store().all_rows_for_pack().unwrap();
     let packdir = tempfile::tempdir().unwrap();
-    rhebok::shared::infrastructure::pack::Pack::build(
-        packdir.path(),
-        "fake@4+plain",
-        4,
-        rows,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
+    rhebok::shared::infrastructure::pack::PackBuilder::new(packdir.path(), "fake@4+plain", 4)
+        .rows(rows)
+        .build()
+        .unwrap();
     let pack = rhebok::shared::infrastructure::pack::Pack::open(packdir.path(), "fake@4+plain", 4)
         .unwrap();
 
     let empty = tempfile::tempdir().unwrap();
     let store = rhebok::shared::infrastructure::store::IndexWriter::open(empty.path(), 4).unwrap();
-    let r = rhebok::retrieve::Retriever::new(
+    let r = rhebok::contexts::retrieval::Retriever::from_store(
         store,
         Box::new(common::FakeEmbedder {
             calls: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -353,10 +337,17 @@ fn tier_1_bm25_stage_hits_carry_zero_relevance_before_measure() {
         }),
         "http://127.0.0.1:1".into(),
     )
-    .with_pack(Some(pack));
+    .with_pack(Some(pack))
+    .build()
+    .unwrap();
 
     let explain = r
-        .search_explained("pooling", &rhebok::config::Profile::tier(1), 0.0, 100_000)
+        .search_explained(
+            "pooling",
+            &rhebok::shared::domain::config::Profile::tier(1),
+            0.0,
+            100_000,
+        )
         .unwrap();
     let bm25_stage = explain
         .stages
@@ -384,32 +375,29 @@ fn a_storeless_retriever_serves_tier_1_and_refuses_tier_2() {
     let (_d, idx) = seeded();
     let rows = idx.store().all_rows_for_pack().unwrap();
     let packdir = tempfile::tempdir().unwrap();
-    rhebok::shared::infrastructure::pack::Pack::build(
-        packdir.path(),
-        "fake@4+plain",
-        4,
-        rows,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
+    rhebok::shared::infrastructure::pack::PackBuilder::new(packdir.path(), "fake@4+plain", 4)
+        .rows(rows)
+        .build()
+        .unwrap();
     let pack = rhebok::shared::infrastructure::pack::Pack::open(packdir.path(), "fake@4+plain", 4)
         .unwrap();
 
-    let r = rhebok::retrieve::Retriever::packed(
+    let r = rhebok::contexts::retrieval::Retriever::packed(
         pack,
         Box::new(common::FakeEmbedder::default()),
         "http://127.0.0.1:1".into(),
-    );
+    )
+    .build()
+    .unwrap();
 
     assert!(
-        !r.search("pooling", &rhebok::config::Profile::tier(1))
+        !r.search("pooling", &rhebok::shared::domain::config::Profile::tier(1))
             .unwrap()
             .is_empty(),
         "tier 1 needs no store"
     );
     assert!(
-        r.search("pooling", &rhebok::config::Profile::tier(2))
+        r.search("pooling", &rhebok::shared::domain::config::Profile::tier(2))
             .is_err(),
         "tier 2 needs graph expansion and must say so, not panic or return empty"
     );
@@ -437,7 +425,7 @@ fn the_store_says_bm25_moved_rather_than_returning_nothing() {
 /// since success is silent either way. `rhebok index --no-embed` publishes
 /// exactly the pack shape this test builds: postings and no vectors at all.
 struct AlwaysFailsEmbedder;
-impl rhebok::embed::Embedder for AlwaysFailsEmbedder {
+impl rhebok::contexts::embedding::Embedder for AlwaysFailsEmbedder {
     fn embed_documents(&self, _texts: &[String]) -> anyhow::Result<Vec<Vec<f32>>> {
         anyhow::bail!("embedder must never be called on a vectorless pack")
     }
@@ -479,27 +467,24 @@ fn a_vectorless_pack_answers_bm25_with_no_embedder_available_at_all() {
         .map(|(rec, _v)| (rec, Vec::new()))
         .collect();
     let packdir = tempfile::tempdir().unwrap();
-    rhebok::shared::infrastructure::pack::Pack::build(
-        packdir.path(),
-        "fake@4+plain",
-        4,
-        vectorless_rows,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
+    rhebok::shared::infrastructure::pack::PackBuilder::new(packdir.path(), "fake@4+plain", 4)
+        .rows(vectorless_rows)
+        .build()
+        .unwrap();
     let pack = rhebok::shared::infrastructure::pack::Pack::open(packdir.path(), "fake@4+plain", 4)
         .unwrap();
     assert!(!pack.has_vectors(), "fixture must actually be vectorless");
 
-    let r = rhebok::retrieve::Retriever::packed(
+    let r = rhebok::contexts::retrieval::Retriever::packed(
         pack,
         Box::new(AlwaysFailsEmbedder),
         "http://127.0.0.1:1".into(),
-    );
+    )
+    .build()
+    .unwrap();
 
     let hits = r
-        .search("pooling", &rhebok::config::Profile::tier(1))
+        .search("pooling", &rhebok::shared::domain::config::Profile::tier(1))
         .expect("a vectorless pack must answer from bm25 without ever calling the embedder");
     assert!(
         !hits.is_empty(),
@@ -516,7 +501,7 @@ fn a_vectorless_pack_answers_bm25_with_no_embedder_available_at_all() {
 /// `Document::new` never parses wikilinks out of `text` — only the markdown
 /// loader does, over a real file — so `.links` is set by hand, exactly as
 /// every other wikilink test in this crate does.
-fn seeded_with_links() -> (tempfile::TempDir, rhebok::index::Indexer) {
+fn seeded_with_links() -> (tempfile::TempDir, rhebok::contexts::corpus::Indexer) {
     let (d, idx, _calls) = common::setup();
     let mut alpha = Document::new(
         SourceType::Markdown,
@@ -574,15 +559,11 @@ fn pack_link_counts_match_the_store() {
 
     let dir = tempfile::tempdir().unwrap();
     let rows = idx.store().all_rows_for_pack().unwrap();
-    rhebok::shared::infrastructure::pack::Pack::build(
-        dir.path(),
-        "fake@4+plain",
-        4,
-        rows,
-        &from_store,
-        &Default::default(),
-    )
-    .unwrap();
+    rhebok::shared::infrastructure::pack::PackBuilder::new(dir.path(), "fake@4+plain", 4)
+        .rows(rows)
+        .inbound_links(from_store.clone())
+        .build()
+        .unwrap();
     let p =
         rhebok::shared::infrastructure::pack::Pack::open(dir.path(), "fake@4+plain", 4).unwrap();
 
@@ -593,7 +574,7 @@ fn pack_link_counts_match_the_store() {
     );
 
     // Every row in the pack, reached the way the prompt path reaches them.
-    let qv = rhebok::embed::normalize(vec![1.0, 0.0, 0.0, 0.0]);
+    let qv = rhebok::contexts::embedding::normalize(vec![1.0, 0.0, 0.0, 0.0]);
     let hits = p.search(&qv, p.rows(), 64).unwrap();
     assert_eq!(hits.len(), p.rows(), "the fixture must cover every row");
     for (rec, _) in &hits {
@@ -626,26 +607,23 @@ fn authority_lifts_a_packed_hit_with_no_store_open() {
     let from_store = idx.store().inbound_link_counts().unwrap();
     let dir = tempfile::tempdir().unwrap();
     let rows = idx.store().all_rows_for_pack().unwrap();
-    rhebok::shared::infrastructure::pack::Pack::build(
-        dir.path(),
-        "fake@4+plain",
-        4,
-        rows,
-        &from_store,
-        &Default::default(),
-    )
-    .unwrap();
+    rhebok::shared::infrastructure::pack::PackBuilder::new(dir.path(), "fake@4+plain", 4)
+        .rows(rows)
+        .inbound_links(from_store)
+        .build()
+        .unwrap();
 
-    let profile = rhebok::config::Config::default().profile_for(rhebok::config::Surface::Hook);
+    let profile = rhebok::shared::domain::config::Config::default()
+        .profile_for(rhebok::shared::domain::config::Surface::Hook);
 
     let run = |authority: f32| -> Vec<rhebok::shared::domain::hit::Hit> {
         let pack = rhebok::shared::infrastructure::pack::Pack::open(dir.path(), "fake@4+plain", 4)
             .unwrap();
-        let weights = rhebok::config::Weights {
+        let weights = rhebok::shared::domain::config::Weights {
             authority,
-            ..rhebok::config::Config::default().weights
+            ..rhebok::shared::domain::config::Config::default().weights
         };
-        let r = rhebok::retrieve::Retriever::packed(
+        let r = rhebok::contexts::retrieval::Retriever::packed(
             pack,
             Box::new(common::FakeEmbedder {
                 calls: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -653,7 +631,9 @@ fn authority_lifts_a_packed_hit_with_no_store_open() {
             }),
             "http://localhost:11434".into(),
         )
-        .with_weights(weights);
+        .with_weights(weights)
+        .build()
+        .unwrap();
         assert!(
             r.store().is_none(),
             "this test is meaningless if a store is open"
@@ -673,6 +653,7 @@ fn authority_lifts_a_packed_hit_with_no_store_open() {
             .find(|h| h.doc_id == doc)
             .unwrap_or_else(|| panic!("{doc} must be among the hits"))
             .relevance
+            .value()
     };
 
     // Beta has the most inbound links in this corpus, so it is the one the
@@ -698,7 +679,7 @@ fn authority_lifts_a_packed_hit_with_no_store_open() {
 /// `Weights::superseded` for the gemma measurement behind that.
 #[test]
 fn every_lifecycle_multiplier_ships_inert() {
-    let w = rhebok::config::Config::default().weights;
+    let w = rhebok::shared::domain::config::Config::default().weights;
     assert_eq!(w.lifecycle_weight(Lifecycle::Current), 1.0);
     assert_eq!(w.lifecycle_weight(Lifecycle::Investigating), 1.0);
     assert_eq!(
@@ -717,7 +698,7 @@ fn every_lifecycle_multiplier_ships_inert() {
 /// Setting the dial moves exactly one position.
 #[test]
 fn setting_superseded_leaves_the_other_three_alone() {
-    let mut w = rhebok::config::Config::default().weights;
+    let mut w = rhebok::shared::domain::config::Config::default().weights;
     w.superseded = 0.95;
     assert_eq!(w.lifecycle_weight(Lifecycle::Superseded), 0.95);
     assert_eq!(w.lifecycle_weight(Lifecycle::Current), 1.0);
@@ -731,7 +712,7 @@ fn at_cosine(q: &[f32], cos: f32) -> Vec<f32> {
         .unwrap();
     let mut u: Vec<f32> = q.iter().map(|x| -q[axis] * x).collect();
     u[axis] += 1.0;
-    let u = rhebok::embed::normalize(u);
+    let u = rhebok::contexts::embedding::normalize(u);
     let sin = (1.0 - cos * cos).sqrt();
     q.iter().zip(&u).map(|(a, b)| cos * a + sin * b).collect()
 }
@@ -791,30 +772,27 @@ fn a_name_query_finds_the_chunk_that_names_it() {
     ));
     rows.sort_by(|a, b| a.0.chunk_id.cmp(&b.0.chunk_id));
     let dir = tempfile::tempdir().unwrap();
-    rhebok::shared::infrastructure::pack::Pack::build(
-        dir.path(),
-        "fake@4",
-        4,
-        rows,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
+    rhebok::shared::infrastructure::pack::PackBuilder::new(dir.path(), "fake@4", 4)
+        .rows(rows)
+        .build()
+        .unwrap();
 
     let retriever = |rare_word: f32| {
         let pack =
             rhebok::shared::infrastructure::pack::Pack::open(dir.path(), "fake@4", 4).unwrap();
-        rhebok::retrieve::Retriever::packed(
+        rhebok::contexts::retrieval::Retriever::packed(
             pack,
             Box::new(common::FakeEmbedder::default()),
             "http://127.0.0.1:1".into(),
         )
-        .with_weights(rhebok::config::Weights {
+        .with_weights(rhebok::shared::domain::config::Weights {
             rare_word,
-            ..rhebok::config::Config::default().weights
+            ..rhebok::shared::domain::config::Config::default().weights
         })
+        .build()
+        .unwrap()
     };
-    let tier1 = rhebok::config::Profile::tier(1);
+    let tier1 = rhebok::shared::domain::config::Profile::tier(1);
     let gate = 0.82;
 
     let off = retriever(0.0);
@@ -824,7 +802,10 @@ fn a_name_query_finds_the_chunk_that_names_it() {
         "the fixture must let the look-alikes outrank the naming chunk without the boost"
     );
     let naming = hits.iter().find(|h| h.chunk_id == "naming:0").unwrap();
-    assert!(naming.relevance < gate, "unboosted it sits below the gate");
+    assert!(
+        naming.relevance.value() < gate,
+        "unboosted it sits below the gate"
+    );
     let gated = off.search_gated(query, &tier1, gate).unwrap();
     assert!(gated.iter().all(|h| h.chunk_id != "naming:0"));
 
@@ -894,15 +875,10 @@ fn entity_query_pack(dir: &std::path::Path) {
             .collect(),
         eligible_documents: documents,
     };
-    rhebok::shared::infrastructure::pack::Pack::build(
-        dir,
-        "fake@4",
-        4,
-        rows,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
+    rhebok::shared::infrastructure::pack::PackBuilder::new(dir, "fake@4", 4)
+        .rows(rows)
+        .build()
+        .unwrap();
     rhebok::shared::infrastructure::pack::graph::write(dir, &ids, &source).unwrap();
 }
 
@@ -911,20 +887,22 @@ fn entity_search(
     enabled: bool,
     matching: bool,
     rare_word: f32,
-) -> rhebok::retrieve::Explain {
-    let tier1 = rhebok::config::Profile::tier(1);
-    let mut cfg = rhebok::config::Config::default();
+) -> rhebok::contexts::retrieval::Explain {
+    let tier1 = rhebok::shared::domain::config::Profile::tier(1);
+    let mut cfg = rhebok::shared::domain::config::Config::default();
     cfg.entities.enabled = enabled;
     cfg.entities.match_query = matching;
     cfg.weights.rare_word = rare_word;
-    let retriever = rhebok::contexts::retrieval::retrieve_from_opened(
+    let retriever = rhebok::contexts::retrieval::configured_from_opened(
         &cfg,
-        rhebok::config::Surface::Hook,
+        cfg.weights_for(rhebok::shared::domain::config::Surface::Hook),
         &tier1,
         Box::new(common::FakeEmbedder::default()),
         Some(pack.clone()),
         Ok(None),
     )
+    .unwrap()
+    .build()
     .unwrap();
     assert!(retriever.store().is_none(), "tier 1 opens no database");
     retriever
@@ -932,7 +910,7 @@ fn entity_search(
         .unwrap()
 }
 
-fn stage_holds(e: &rhebok::retrieve::Explain, stage: &str, chunk_id: &str) -> bool {
+fn stage_holds(e: &rhebok::contexts::retrieval::Explain, stage: &str, chunk_id: &str) -> bool {
     e.stages
         .iter()
         .find(|s| s.name == stage)
@@ -1048,15 +1026,17 @@ fn match_is_off_unless_entities_and_match_are_both_on() {
 fn a_row_outside_the_scope_is_not_a_candidate_through_an_entity() {
     let (_dir, pack) = opened_entity_pack();
     let row = pack.row_of(UNSPOKEN).unwrap();
-    let tier1 = rhebok::config::Profile::tier(1);
+    let tier1 = rhebok::shared::domain::config::Profile::tier(1);
     let search = |excluded: std::collections::BTreeSet<usize>| {
-        rhebok::retrieve::Retriever::packed(
+        rhebok::contexts::retrieval::Retriever::packed(
             pack.clone(),
             Box::new(common::FakeEmbedder::default()),
             String::new(),
         )
         .with_entity_matches(true)
         .excluding_rows(&excluded)
+        .build()
+        .unwrap()
         .search_explained(ENTITY_QUERY, &tier1, 0.0, 1_000_000)
         .unwrap()
     };
@@ -1118,15 +1098,10 @@ fn crowded_entity_pack(dir: &std::path::Path) {
         mentions,
         eligible_documents: documents,
     };
-    rhebok::shared::infrastructure::pack::Pack::build(
-        dir,
-        "fake@4",
-        4,
-        rows,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
+    rhebok::shared::infrastructure::pack::PackBuilder::new(dir, "fake@4", 4)
+        .rows(rows)
+        .build()
+        .unwrap();
     rhebok::shared::infrastructure::pack::graph::write(dir, &ids, &source).unwrap();
 }
 
@@ -1143,13 +1118,15 @@ fn a_query_naming_six_entities_uses_only_the_four_rarest() {
     }
     let query = "compare Perrin Vale, Quillon Marsh, Lucan Dray, Ottoline Brake, \
                  Maribel Thorne and Hestia Corbin";
-    let tier1 = rhebok::config::Profile::tier(1);
-    let explained = rhebok::retrieve::Retriever::packed(
+    let tier1 = rhebok::shared::domain::config::Profile::tier(1);
+    let explained = rhebok::contexts::retrieval::Retriever::packed(
         pack.clone(),
         Box::new(common::FakeEmbedder::default()),
         String::new(),
     )
     .with_entity_matches(true)
+    .build()
+    .unwrap()
     .search_explained(query, &tier1, 0.0, 1_000_000)
     .unwrap();
     assert_eq!(

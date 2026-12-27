@@ -1,5 +1,5 @@
 use super::save_memory::{session_id, SaveMemory};
-use crate::config::Config;
+use crate::contexts::embedding::Embedder;
 use crate::contexts::memory::domain::confidence::accepted_text;
 use crate::contexts::memory::domain::error::{MemoryBusy, MemoryNotFound};
 use crate::contexts::memory::domain::memory::{
@@ -9,7 +9,7 @@ use crate::contexts::memory::infrastructure::embedded_memory::{EmbeddedMemory, M
 use crate::contexts::memory::infrastructure::memory_repository::{
     Change, Decision, MemoryRepository,
 };
-use crate::embed::Embedder;
+use crate::shared::domain::config::Config;
 use crate::shared::domain::memory_facts::{MemoryFacts, MemoryKind};
 use crate::shared::domain::model::Document;
 use anyhow::Result;

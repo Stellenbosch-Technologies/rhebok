@@ -1,6 +1,6 @@
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use rhebok::bench::BenchTier;
+use rhebok::contexts::evaluation::bench::BenchTier;
 use serde_json::Value as Json;
 
 use super::fields::{
@@ -243,7 +243,7 @@ pub fn retrieval_section(ctx: &Ctx, bench: Option<&[BenchTier]>, cx: &App) -> Ve
 
 #[cfg(test)]
 mod tests {
-    use rhebok::bench::BenchTier;
+    use rhebok::contexts::evaluation::bench::BenchTier;
 
     use super::bench_line;
 

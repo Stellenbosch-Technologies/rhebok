@@ -1,6 +1,6 @@
 use crate::common;
 use assert_cmd::Command;
-use rhebok::prehook::{command_hook_injects, prompt_injectors};
+use rhebok::contexts::agents::prehook::{command_hook_injects, prompt_injectors};
 use rhebok::shared::domain::prehook_config::Injector;
 use rhebok::shared::infrastructure::prehook_markers::mark_mod_running;
 use rhebok::shared::infrastructure::prehook_markers::marker;
@@ -234,7 +234,8 @@ fn every_rhebok_or_brain_prompt_hook_is_found_so_doubles_can_be_named() {
 
 #[test]
 fn the_installed_plugin_carries_the_mod_with_the_binary_path_filled_in() {
-    let files = rhebok::setup::plugin::render("9.9.9", Path::new("/opt/rhebok/bin/rhebok"));
+    let files =
+        rhebok::contexts::agents::plugin::render("9.9.9", Path::new("/opt/rhebok/bin/rhebok"));
     let module = files
         .iter()
         .find(|(name, _)| name == "hooks/rhebok-prehook.ts")

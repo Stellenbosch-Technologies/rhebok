@@ -137,11 +137,11 @@ fn project_show_lists_each_import_and_what_it_resolves_to() {
 
 #[test]
 fn doctor_warns_about_a_project_that_imports_too_many_mounts() {
-    let cfg: rhebok::config::Config = toml::from_str(
+    let cfg: rhebok::shared::domain::config::Config = toml::from_str(
         "[projects.big]\nroots = [\"/tmp\"]\nimports = [\"m1\", \"m2\", \"m3\"]\n\n[mounts.m1]\npath = \"/x\"\n[mounts.m2]\npath = \"/y\"\n[mounts.m3]\npath = \"/z\"\n",
     )
     .unwrap();
-    let warnings = rhebok::project::import_warnings(&cfg);
+    let warnings = rhebok::contexts::projects::import_warnings(&cfg);
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(warnings[0].contains("imports 3 mounts"), "{warnings:?}");
 }

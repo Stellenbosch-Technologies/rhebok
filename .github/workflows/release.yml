@@ -390,7 +390,7 @@ jobs:
         run: cp scripts/install.sh dist/install.sh
       - name: Every asset is present
         # The exact names are the contract with scripts/install.sh and with
-        # `rhebok update` (src/update/mod.rs); this list must change together with
+        # `rhebok update` (src/contexts/installation/infrastructure/update.rs); this list must change together with
         # the build matrix and both of them.
         # The names catch a missing file and the count catches an extra one,
         # and both run here, before anything is published; the post-publish

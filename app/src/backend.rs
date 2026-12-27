@@ -9,7 +9,7 @@ const HOLD_LIMIT: Duration = Duration::from_secs(5);
 pub const READ_RETRY_PAUSE: Duration = Duration::from_millis(500);
 
 use gpui_kit::{App, Context, Global, Task};
-use rhebok::config::Config;
+use rhebok::contexts::agents::AgentEnv;
 use rhebok::dashboard::core::agents::{AgentChanged, AgentList, AgentRequest};
 use rhebok::dashboard::core::config::{
     ConfigCheck, ConfigChecked, ConfigSave, ConfigSaved, ConfigView, EmbedEndpoint,
@@ -32,7 +32,7 @@ use rhebok::dashboard::core::stats::Stats;
 use rhebok::dashboard::core::update::UpdateStarted;
 use rhebok::dashboard::core::version::Version;
 use rhebok::dashboard::core::{self as core, DashboardError};
-use rhebok::setup::agents::AgentEnv;
+use rhebok::shared::domain::config::Config;
 use rhebok::shared::infrastructure::index_paths::IndexPaths;
 use rhebok::shared::infrastructure::install_paths::Paths;
 
@@ -187,7 +187,7 @@ impl Backend for CoreBackend {
     fn restart(&self) -> Answer<AppRestarted> {
         let paths = Paths::from_env();
         let mut report = Vec::new();
-        rhebok::restart::restart(&paths, &mut report)
+        rhebok::contexts::installation::restart::restart(&paths, &mut report)
             .map_err(|e| DashboardError::Conflict(format!("{e:#}")))?;
         let app = crate::relaunch::installed_app(&paths, std::env::current_exe().ok());
         let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();

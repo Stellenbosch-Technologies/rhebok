@@ -42,7 +42,7 @@ impl Scratch {
 
     fn place_placeholder_model_files(&self) {
         std::fs::create_dir_all(self.model_dir()).unwrap();
-        for file in rhebok::local::files::FILES {
+        for file in rhebok::contexts::embedding::local_model::files::FILES {
             let sparse = std::fs::File::create(self.model_dir().join(file.local)).unwrap();
             sparse.set_len(file.bytes).unwrap();
         }
@@ -114,14 +114,14 @@ fn status_says_how_to_install_a_missing_onnx_runtime() {
     assert!(
         text.contains(&format!(
             "            onnx runtime: not found \u{2014} {}",
-            rhebok::onnx::RUNTIME_INSTALL
+            rhebok::contexts::embedding::onnx::RUNTIME_INSTALL
         )),
         "{text}"
     );
     assert!(
         text.contains(&format!(
             "embed:      local (embeddinggemma-2, {})",
-            rhebok::onnx::PROCESS_NEEDS_RUNTIME
+            rhebok::contexts::embedding::onnx::PROCESS_NEEDS_RUNTIME
         )),
         "{text}"
     );
@@ -133,10 +133,10 @@ fn status_says_a_data_folder_too_deep_for_the_socket_stops_the_process() {
     let s = Scratch::new("local");
     let deep = s
         .path()
-        .join("d".repeat(rhebok::local::socket::MAX_SOCKET_PATH));
+        .join("d".repeat(rhebok::contexts::embedding::local_model::socket::MAX_SOCKET_PATH));
     let models = deep.join("models").join("embeddinggemma-2");
     std::fs::create_dir_all(&models).unwrap();
-    for file in rhebok::local::files::FILES {
+    for file in rhebok::contexts::embedding::local_model::files::FILES {
         std::fs::File::create(models.join(file.local))
             .unwrap()
             .set_len(file.bytes)
@@ -157,7 +157,7 @@ fn status_says_a_data_folder_too_deep_for_the_socket_stops_the_process() {
     let text = stdout(&out);
     assert!(text.contains("            model files: ok"), "{text}");
     assert!(
-        text.contains(rhebok::local::socket::SOCKET_PATH_TOO_LONG),
+        text.contains(rhebok::contexts::embedding::local_model::socket::SOCKET_PATH_TOO_LONG),
         "{text}"
     );
     assert!(!text.contains("starts with the next prompt"), "{text}");

@@ -1,11 +1,11 @@
 use crate::common;
 
-use rhebok::config::Config;
 use rhebok::memory::{
     edit_at, export_at, forget_at, import_at, list_at, pack_dir, promote_at, rebuild_at,
     remember_at, republish_an_outdated_pack_at, store_dir, Filter, MemoryKind, Origin, Outcome,
     Remember,
 };
+use rhebok::shared::domain::config::Config;
 use rhebok::shared::infrastructure::pack::records;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -16,11 +16,11 @@ use std::time::{Duration, Instant};
 
 const DATABASE: &str = "graph.kz";
 
-fn fake() -> Box<dyn rhebok::embed::Embedder> {
+fn fake() -> Box<dyn rhebok::contexts::embedding::Embedder> {
     Box::new(common::FakeEmbedder::default())
 }
 
-fn fake_embedders() -> anyhow::Result<Box<dyn rhebok::embed::Embedder>> {
+fn fake_embedders() -> anyhow::Result<Box<dyn rhebok::contexts::embedding::Embedder>> {
     Ok(fake())
 }
 

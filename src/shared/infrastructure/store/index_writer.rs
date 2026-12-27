@@ -148,7 +148,7 @@ impl IndexWriter {
         // inbound wikilinks and the store held 44 — 23 destroyed, and the loss
         // was monotonic, since every re-index of a linked-to document dropped
         // more. `rhebok add` already carried a fix for the same defect by
-        // re-resolving against the whole corpus (see `src/main.rs`); doing that
+        // re-resolving against the whole corpus (see `corpus/application/commands/add_document.rs`); doing that
         // on the incremental path would mean a full `discover`, re-parsing every
         // source file, which is exactly the cost the stat fingerprint exists to
         // avoid. Repairing the edge here is O(inbound) and needs no re-parse.

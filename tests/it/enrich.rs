@@ -1,5 +1,6 @@
-use rhebok::config::EmbedConfig;
-use rhebok::enrich::{request_body, Enricher, GenerateOpts};
+use rhebok::contexts::corpus::enrich::Enricher;
+use rhebok::contexts::embedding::chat::{request_body, GenerateOpts};
+use rhebok::shared::domain::config::EmbedConfig;
 use rhebok::shared::domain::model::{Chunk, Document, SourceType};
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -107,7 +108,11 @@ fn enrichment_never_alters_display_text() {
 
 #[test]
 fn prompt_includes_document_context_and_the_chunk() {
-    let p = rhebok::enrich::build_prompt("Postgres migration", "body text here", "It failed.");
+    let p = rhebok::contexts::corpus::enrich::build_prompt(
+        "Postgres migration",
+        "body text here",
+        "It failed.",
+    );
     assert!(p.contains("Postgres migration"));
     assert!(p.contains("It failed."));
     assert!(p.to_lowercase().contains("situate"));

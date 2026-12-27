@@ -1,4 +1,4 @@
-use crate::config::OcrEngineChoice;
+use crate::shared::domain::config::OcrEngineChoice;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EngineKind {

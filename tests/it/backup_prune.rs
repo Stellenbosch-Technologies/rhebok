@@ -1,9 +1,9 @@
-use rhebok::backup::crypto::Key;
-use rhebok::backup::manifest::{
+use rhebok::contexts::backup::crypto::Key;
+use rhebok::contexts::backup::manifest::{
     blob_key, index_key, FileEntry, IndexEntry, LatestPointer, Manifest,
 };
-use rhebok::backup::prune;
-use rhebok::backup::remote::{FakeRemote, Remote};
+use rhebok::contexts::backup::prune;
+use rhebok::contexts::backup::remote::{FakeRemote, Remote};
 
 fn at(day: u32) -> String {
     format!("2026-08-{day:02}T03:00:00.000Z")

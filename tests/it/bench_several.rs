@@ -82,7 +82,8 @@ fn bench_scores_questions_that_need_several_notes_in_their_own_table() {
     assert!(printed.contains("every note found, of 2"), "{printed}");
 
     let report =
-        rhebok::bench::read_report_at(&dir.path().join("bench-latest.json")).expect("a report");
+        rhebok::contexts::evaluation::bench::read_report_at(&dir.path().join("bench-latest.json"))
+            .expect("a report");
     for tier in &report.tiers {
         assert_eq!(
             tier.recall_at_5, 1.0,

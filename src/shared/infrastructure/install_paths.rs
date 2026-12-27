@@ -1,4 +1,5 @@
 use super::shell_path::ShellProfile;
+use crate::shared::domain::config;
 use std::path::{Path, PathBuf};
 
 pub const BUNDLE_NAME: &str = "Rhebok.app";
@@ -21,7 +22,7 @@ pub struct Paths {
 
 impl Paths {
     pub fn from_env() -> Paths {
-        let db = crate::config::Config::db_path();
+        let db = config::Config::db_path();
         let root = db
             .parent()
             .map(Path::to_path_buf)

@@ -91,7 +91,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let log = dir.path().join("db.log");
         let pid = relaunch(Path::new("/bin/sleep"), &["30".into()], &log).unwrap();
-        let alive = rhebok::index::pid_is_alive(pid);
+        let alive = rhebok::contexts::corpus::pid_is_alive(pid);
         kill(pid);
         assert!(alive);
     }

@@ -1,7 +1,7 @@
 use crate::common;
-use rhebok::config::{Config, Profile, Surface};
+use rhebok::shared::domain::config::{Config, Profile, Surface};
 use rhebok::shared::domain::model::{Chunk, Document, SourceType};
-use rhebok::shared::infrastructure::pack::{graph, Pack};
+use rhebok::shared::infrastructure::pack::{graph, Pack, PackBuilder};
 use rhebok::shared::infrastructure::store::IndexWriter;
 use std::path::Path;
 use std::sync::atomic::AtomicUsize;
@@ -11,7 +11,7 @@ const SETTINGS: [(u8, usize); 5] = [(1, 5), (1, 8), (2, 12), (2, 2), (1, 1)];
 
 struct Corpus {
     _dir: tempfile::TempDir,
-    idx: rhebok::index::Indexer,
+    idx: rhebok::contexts::corpus::Indexer,
     chunks: Vec<String>,
     long: Document,
     linked: Document,
@@ -85,15 +85,10 @@ fn publish(store: &IndexWriter, dir: &Path) -> Vec<String> {
     let rows = store.all_rows_for_pack().unwrap();
     let ids: Vec<String> = rows.iter().map(|(r, _)| r.chunk_id.clone()).collect();
     std::fs::create_dir_all(dir).unwrap();
-    Pack::build(
-        dir,
-        "fake@4",
-        4,
-        rows,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
+    PackBuilder::new(dir, "fake@4", 4)
+        .rows(rows)
+        .build()
+        .unwrap();
     graph::write(dir, &ids, &store.graph_for_pack().unwrap()).unwrap();
     ids
 }
@@ -178,9 +173,9 @@ fn a_pack_with_a_graph_serves_tier_two_with_no_store() {
     publish(c.idx.store(), dir.path());
     let pack = Arc::new(Pack::open(dir.path(), "fake@4", 4).unwrap());
 
-    let retriever = rhebok::contexts::retrieval::retrieve_from_opened(
+    let retriever = rhebok::contexts::retrieval::configured_from_opened(
         &Config::default(),
-        Surface::Hook,
+        Config::default().weights_for(Surface::Hook),
         &Profile::tier(2),
         Box::new(common::FakeEmbedder {
             calls: Arc::new(AtomicUsize::new(0)),
@@ -189,6 +184,8 @@ fn a_pack_with_a_graph_serves_tier_two_with_no_store() {
         Some(pack),
         Ok(None),
     )
+    .unwrap()
+    .build()
     .unwrap();
     assert!(
         retriever.store().is_none(),
@@ -219,14 +216,16 @@ fn a_pack_without_a_graph_refuses_to_expand_rather_than_returning_nothing() {
     assert!(!pack.has_graph());
     assert!(pack.expand(&[c.chunks[0].clone()], 1, 5, false).is_err());
 
-    let retriever = rhebok::retrieve::Retriever::packed(
+    let retriever = rhebok::contexts::retrieval::Retriever::packed(
         pack,
         Box::new(common::FakeEmbedder {
             calls: Arc::new(AtomicUsize::new(0)),
             queries: Arc::new(AtomicUsize::new(0)),
         }),
         "http://localhost:11434".into(),
-    );
+    )
+    .build()
+    .unwrap();
     let err = retriever
         .search_explained("filler words here", &Profile::tier(2), 0.0, 1_000_000)
         .unwrap_err();
@@ -287,7 +286,7 @@ fn a_corrupt_edge_fails_the_expansion_loudly() {
 struct TwoSeeds {
     _dir: tempfile::TempDir,
     _pack_dir: tempfile::TempDir,
-    idx: rhebok::index::Indexer,
+    idx: rhebok::contexts::corpus::Indexer,
     pack: Pack,
     weak: Document,
     strong: Document,

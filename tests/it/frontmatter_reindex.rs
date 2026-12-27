@@ -1,7 +1,7 @@
-use rhebok::config::Config;
-use rhebok::embed::Embedder;
-use rhebok::index::Indexer;
-use rhebok::loaders::markdown::MarkdownLoader;
+use rhebok::contexts::corpus::loaders::markdown::MarkdownLoader;
+use rhebok::contexts::corpus::Indexer;
+use rhebok::contexts::embedding::Embedder;
+use rhebok::shared::domain::config::Config;
 use rhebok::shared::domain::lifecycle::Lifecycle;
 use rhebok::shared::infrastructure::store::IndexWriter;
 use std::sync::atomic::{AtomicUsize, Ordering};

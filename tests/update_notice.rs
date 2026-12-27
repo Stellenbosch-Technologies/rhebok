@@ -1,5 +1,5 @@
-use rhebok::hook::update_notice;
-use rhebok::update::UpdateCheck;
+use rhebok::contexts::installation::update::UpdateCheck;
+use rhebok::interfaces::hook::update_notice;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -8,7 +8,7 @@ fn chk(installed: &str, latest: &str) -> UpdateCheck {
         installed: installed.into(),
         latest: Some(latest.into()),
         url: None,
-        checked_at: rhebok::update::now(),
+        checked_at: rhebok::contexts::installation::update::now(),
         error: None,
     }
 }

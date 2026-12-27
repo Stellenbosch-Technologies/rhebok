@@ -37,8 +37,7 @@ pub fn spawn_detached(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::embed::local::spawn_embed_server;
-    use crate::embed::local::EMBED_START_WINDOW;
+    use crate::contexts::embedding::local::{spawn_embed_server, EMBED_START_WINDOW};
 
     fn reap(pid: u32) {
         let mut status = 0;

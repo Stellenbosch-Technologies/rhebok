@@ -1,6 +1,7 @@
-use crate::config::{Config, MemoryConfig};
+use crate::contexts::embedding::{self, Embedder};
 pub use crate::contexts::memory::*;
-use crate::embed::Embedder;
+use crate::contexts::projects;
+use crate::shared::domain::config::{Config, MemoryConfig};
 pub use crate::shared::infrastructure::clock::now_secs;
 use anyhow::Result;
 use std::path::Path;
@@ -8,7 +9,7 @@ use std::path::Path;
 pub type Remember = SaveMemory;
 
 pub fn remember(cfg: &Config, r: Remember) -> Result<Outcome> {
-    let embedder = crate::embed::for_config(&cfg.embed)?;
+    let embedder = embedding::for_config(&cfg.embed)?;
     remember_at(&default_root(), cfg, embedder, r)
 }
 
@@ -22,7 +23,7 @@ pub fn remember_at(
 }
 
 pub fn edit(cfg: &Config, id: &str, r: Remember) -> Result<Outcome> {
-    let embedder = crate::embed::for_config(&cfg.embed)?;
+    let embedder = embedding::for_config(&cfg.embed)?;
     edit_at(&default_root(), cfg, embedder, id, r)
 }
 
@@ -87,7 +88,7 @@ pub fn lessons_block_at(
     cfg: &MemoryConfig,
     cwd: Option<&Path>,
 ) -> Result<Option<String>> {
-    let filter = crate::project::MemoryFilter {
+    let filter = projects::MemoryFilter {
         cwd: cwd.map(Path::to_path_buf),
         project: None,
     };
@@ -95,7 +96,7 @@ pub fn lessons_block_at(
 }
 
 pub mod distill {
-    use crate::config::Config;
+    use crate::contexts::corpus::loaders::transcript::SessionRoots;
     pub use crate::contexts::memory::{
         build_prompt, candidates, distill_input, runs_automatically, DistillModelMissing,
         DistillReport, Known,
@@ -104,7 +105,7 @@ pub mod distill {
         DistillPending, DistillPendingHandler, DistillSession, DistillSessionHandler,
         MemoryRepository, Outcome,
     };
-    use crate::loaders::transcript::SessionRoots;
+    use crate::shared::domain::config::Config;
     use crate::shared::domain::session_agent::SessionAgent;
     use anyhow::Result;
     use std::path::Path;
