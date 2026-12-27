@@ -7,10 +7,10 @@ fn read(relative: &str) -> String {
 }
 
 fn served_routes() -> BTreeSet<(String, String)> {
-    let source = read("src/dashboard/http.rs");
+    let source = read("src/interfaces/http/routes.rs");
     let (post_part, get_part) = source
-        .split_once("if method != \"GET\" {")
-        .expect("http.rs no longer splits POST routes from GET routes this way");
+        .split_once("\nfn get(")
+        .expect("routes.rs no longer splits POST routes from GET routes this way");
     let routes_in = |part: &str, method: &str| -> Vec<(String, String)> {
         part.split("\"/api/")
             .skip(1)
@@ -54,12 +54,12 @@ fn documented_routes(spec: &str) -> BTreeSet<(String, String)> {
 fn the_api_reference_documents_exactly_the_routes_the_dashboard_serves() {
     let served = served_routes();
     let documented = documented_routes(&read("fern/openapi/dashboard.yml"));
-    assert!(served.len() > 20, "found only {served:?} in http.rs");
+    assert!(served.len() > 20, "found only {served:?} in routes.rs");
     let undocumented: Vec<_> = served.difference(&documented).collect();
     let unserved: Vec<_> = documented.difference(&served).collect();
     assert!(
         undocumented.is_empty() && unserved.is_empty(),
-        "fern/openapi/dashboard.yml is out of step with src/dashboard/http.rs\n\
+        "fern/openapi/dashboard.yml is out of step with src/interfaces/http/routes.rs\n\
          served but not documented: {undocumented:?}\n\
          documented but not served: {unserved:?}"
     );

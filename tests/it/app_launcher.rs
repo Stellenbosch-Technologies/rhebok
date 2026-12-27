@@ -15,7 +15,10 @@ fn rhebok_app_without_the_binary_says_how_to_get_it() {
     let tmp = tempfile::tempdir().unwrap();
     let out = rhebok(tmp.path()).output().unwrap();
     assert_eq!(out.status.code(), Some(1));
-    let expected = rhebok::setup::app::not_installed_message(cfg!(target_os = "macos"), false);
+    let expected = rhebok::contexts::installation::app::not_installed_message(
+        cfg!(target_os = "macos"),
+        false,
+    );
     assert_eq!(String::from_utf8_lossy(&out.stderr).trim(), expected);
 }
 
@@ -98,14 +101,14 @@ fn bundle_with_id(home: &std::path::Path, id: &str, name: &str) {
 }
 
 fn bundle_stub(home: &std::path::Path, name: &str) {
-    bundle_with_id(home, rhebok::setup::app::BUNDLE_ID, name);
+    bundle_with_id(home, rhebok::contexts::installation::app::BUNDLE_ID, name);
 }
 
 #[test]
 fn rhebok_app_starts_the_bundle_in_applications() {
     let tmp = tempfile::tempdir().unwrap();
     let bundle = tmp.path().join("Applications/Rhebok.app");
-    info_plist(&bundle, rhebok::setup::app::BUNDLE_ID);
+    info_plist(&bundle, rhebok::contexts::installation::app::BUNDLE_ID);
     let app = bundle.join("Contents/MacOS/rhebok-app");
     std::fs::create_dir_all(app.parent().unwrap()).unwrap();
     std::fs::write(&app, "#!/bin/sh\necho \"bundle $*\"\n").unwrap();

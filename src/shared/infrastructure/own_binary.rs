@@ -1,3 +1,5 @@
+use crate::shared::domain::dashboard_error::DashboardError;
+use crate::shared::domain::text::install_command;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -27,4 +29,24 @@ pub fn was_replaced() -> bool {
         .get()
         .and_then(Option::as_ref)
         .is_some_and(|started| file_at(&started.path).is_some_and(|now| now != started.file))
+}
+
+pub fn require_cli(cli: &Path) -> Result<(), DashboardError> {
+    if is_runnable(cli) {
+        return Ok(());
+    }
+    Err(DashboardError::CliMissing {
+        fix: install_command(cli),
+    })
+}
+
+#[cfg(unix)]
+fn is_runnable(cli: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(cli).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn is_runnable(cli: &Path) -> bool {
+    cli.is_file()
 }

@@ -79,8 +79,8 @@ impl WritePaths {
     pub fn from_env() -> WritePaths {
         WritePaths {
             home: std::env::var_os("HOME").map(PathBuf::from),
-            config: rhebok::config::Config::config_path(),
-            db: rhebok::config::Config::db_path(),
+            config: rhebok::shared::domain::config::Config::config_path(),
+            db: rhebok::shared::domain::config::Config::db_path(),
             codex_home: std::env::var_os("CODEX_HOME").map(PathBuf::from),
         }
     }
@@ -710,7 +710,7 @@ fn settings_in(
             });
             wait_until(cx, window, "the config check", checked)?;
             if state == "conflict" {
-                let config = rhebok::config::Config::config_path();
+                let config = rhebok::shared::domain::config::Config::config_path();
                 let mut text = std::fs::read_to_string(&config)
                     .map_err(|e| format!("{}: {e}", config.display()))?;
                 text.push_str("\n# edited by hand\n");

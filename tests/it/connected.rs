@@ -1,8 +1,8 @@
-use rhebok::config::Profile;
-use rhebok::retrieve::connected::Connected;
-use rhebok::retrieve::Retriever;
+use rhebok::contexts::retrieval::connected::Connected;
+use rhebok::contexts::retrieval::{Retriever, RetrieverBuilder};
+use rhebok::shared::domain::config::Profile;
 use rhebok::shared::domain::hit::Hit;
-use rhebok::shared::infrastructure::pack::Pack;
+use rhebok::shared::infrastructure::pack::{Pack, PackBuilder};
 use std::sync::Arc;
 
 const QUERY: [f32; 4] = [1.0, 0.0, 0.0, 0.0];
@@ -51,15 +51,10 @@ fn build(
         Vec<f32>,
     )>,
 ) {
-    Pack::build(
-        dir,
-        "fake@4",
-        4,
-        rows,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
+    PackBuilder::new(dir, "fake@4", 4)
+        .rows(rows)
+        .build()
+        .unwrap();
 }
 
 fn rows_of(
@@ -125,7 +120,7 @@ fn linked(links: &[(usize, usize)]) -> Linked {
 
 struct FixedQuery;
 
-impl rhebok::embed::Embedder for FixedQuery {
+impl rhebok::contexts::embedding::Embedder for FixedQuery {
     fn embed_documents(&self, texts: &[String]) -> anyhow::Result<Vec<Vec<f32>>> {
         Ok(texts.iter().map(|_| QUERY.to_vec()).collect())
     }
@@ -143,8 +138,12 @@ impl rhebok::embed::Embedder for FixedQuery {
     }
 }
 
-fn asking(pack: Pack) -> Retriever {
+fn configured(pack: Pack) -> RetrieverBuilder {
     Retriever::packed(pack, Box::new(FixedQuery), String::new())
+}
+
+fn asking(pack: Pack) -> Retriever {
+    configured(pack).build().unwrap()
 }
 
 fn search(r: &Retriever) -> (Vec<Hit>, anyhow::Result<Vec<Connected>>) {
@@ -281,7 +280,10 @@ fn a_search_without_results_never_blames_the_links() {
 fn a_linked_note_outside_the_project_is_not_returned() {
     let c = linked(&[(0, FAR)]);
     let rows = [0, 1].map(|ord| c.pack.row_of(&chunk(FAR, ord)).unwrap());
-    let r = asking(c.pack).excluding_rows(&rows.into());
+    let r = configured(c.pack)
+        .excluding_rows(&rows.into())
+        .build()
+        .unwrap();
     assert!(search(&r).1.unwrap().is_empty());
 }
 
@@ -294,9 +296,12 @@ fn a_memory_or_mounted_hit_is_never_followed() {
         .into_iter()
         .map(|(n, ord, c)| (n, ord, if n == 7 { -0.9 } else { c }))
         .collect();
-    let main = || asking(publish(&chunks, &[(7, FAR)]).pack);
+    let main = || configured(publish(&chunks, &[(7, FAR)]).pack);
 
-    let mounted = main().with_mounts(vec![("theirs".into(), Arc::new(open()))]);
+    let mounted = main()
+        .with_mounts(vec![("theirs".into(), Arc::new(open()))])
+        .build()
+        .unwrap();
     let (hits, connected) = search(&mounted);
     assert!(hits.iter().any(|h| h.mount.is_some()));
     assert!(connected.unwrap().is_empty());
@@ -314,10 +319,13 @@ fn a_memory_or_mounted_hit_is_never_followed() {
         source_stamp: None,
     });
     build(memories.path(), rows);
-    let remembering = main().with_memory(
-        Ok(Some(Pack::open(memories.path(), "fake@4", 4).unwrap())),
-        Default::default(),
-    );
+    let remembering = main()
+        .with_memory(
+            Ok(Some(Pack::open(memories.path(), "fake@4", 4).unwrap())),
+            Default::default(),
+        )
+        .build()
+        .unwrap();
     let (hits, connected) = search(&remembering);
     assert!(hits.iter().any(|h| h.memory.is_some()));
     assert!(connected.unwrap().is_empty());

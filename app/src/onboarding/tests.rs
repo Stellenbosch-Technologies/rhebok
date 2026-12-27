@@ -8,13 +8,13 @@ use gpui_kit::{
     px, size, AppContext, Bounds, Entity, Point, SharedString, TestAppContext, WindowBounds,
     WindowHandle, WindowOptions,
 };
+use rhebok::contexts::agents::Change;
 use rhebok::dashboard::core::agents::{AgentChanged, AgentList};
 use rhebok::dashboard::core::config::ConfigView;
 use rhebok::dashboard::core::graph::{Graph, Node};
 use rhebok::dashboard::core::index::{IndexRun, IndexRunView, IndexStarted};
 use rhebok::dashboard::core::stats::{Stats, Tiers};
 use rhebok::dashboard::core::DashboardError;
-use rhebok::setup::agents::Change;
 use serde_json::{json, Value};
 
 use super::{

@@ -1,4 +1,4 @@
-use rhebok::setup::plugin::{render, write};
+use rhebok::contexts::agents::plugin::{render, write};
 use std::path::Path;
 
 fn rendered(rel: &str) -> String {

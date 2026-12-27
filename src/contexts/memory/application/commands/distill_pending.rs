@@ -1,10 +1,11 @@
 use super::distill_session::{DistillSession, DistillSessionHandler};
-use crate::config::Config;
+use crate::contexts::corpus;
+use crate::contexts::corpus::loaders::transcript::SessionRoots;
 use crate::contexts::memory::domain::memory::{Filter, Outcome};
 use crate::contexts::memory::infrastructure::memory_repository::MemoryRepository;
 use crate::contexts::memory::infrastructure::quiet_sessions::{candidates, distillable, Known};
 use crate::contexts::memory::infrastructure::summary_model::is_connection_failure;
-use crate::loaders::transcript::SessionRoots;
+use crate::shared::domain::config::Config;
 use crate::shared::domain::memory_facts::MemoryKind;
 use crate::shared::domain::session_agent::SessionAgent;
 use anyhow::Result;
@@ -53,7 +54,7 @@ impl<'a> DistillPendingHandler<'a> {
     pub fn handle(&self, pending: DistillPending) -> Result<DistillReport> {
         let mut report = DistillReport::default();
         if pending.require_idle
-            && crate::index::a_query_was_seen_within(
+            && corpus::a_query_was_seen_within(
                 self.db,
                 std::time::Duration::from_secs(self.cfg.memory.distill_idle_secs),
             )

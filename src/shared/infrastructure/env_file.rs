@@ -1,23 +1,8 @@
+pub use crate::shared::domain::remote_embed::RemoteEmbed;
+use crate::shared::infrastructure::files;
 use anyhow::{bail, Context, Result};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-
-#[derive(Clone, PartialEq, Eq)]
-pub struct RemoteEmbed {
-    pub url: String,
-    pub model: String,
-    pub token: Option<String>,
-}
-
-impl std::fmt::Debug for RemoteEmbed {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RemoteEmbed")
-            .field("url", &self.url)
-            .field("model", &self.model)
-            .field("token", &self.token.as_ref().map(|_| "<redacted>"))
-            .finish()
-    }
-}
 
 pub const URL_VAR: &str = "RHEBOK_EMBED_URL";
 pub const MODEL_VAR: &str = "RHEBOK_EMBED_MODEL";
@@ -72,7 +57,7 @@ pub fn write_entries(path: &Path, changes: &[(&str, Option<String>)]) -> Result<
             }
         }
     }
-    crate::shared::infrastructure::files::replace_file(path, out.as_bytes(), Some(0o600))
+    files::replace_file(path, out.as_bytes(), Some(0o600))
 }
 
 pub fn env_path(config_path: &Path) -> PathBuf {

@@ -1,4 +1,4 @@
-use rhebok::setup::app::{
+use rhebok::contexts::installation::app::{
     archive_name, bundle_identifier, bundle_version, checksum_name, existing, extract_bundle,
     install_app, not_installed_message, place_bundle, uninstall_app, AppOpts, Download, Existing,
     APP_EXECUTABLE, BUNDLE_ID,

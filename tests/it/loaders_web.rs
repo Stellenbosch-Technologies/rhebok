@@ -1,4 +1,4 @@
-use rhebok::loaders::web::WebLoader;
+use rhebok::contexts::corpus::loaders::web::WebLoader;
 use rhebok::shared::domain::model::SourceType;
 
 const PAGE: &str = r#"

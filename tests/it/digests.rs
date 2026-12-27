@@ -1,5 +1,5 @@
-use rhebok::bench::golden_sha256;
-use rhebok::config::edit::etag_of;
+use rhebok::contexts::evaluation::bench::golden_sha256;
+use rhebok::contexts::settings::edit::etag_of;
 use rhebok::memory::{memory_id, MemoryKind};
 use rhebok::shared::domain::model::Document;
 use rhebok::shared::infrastructure::sha256::hex_of_file;

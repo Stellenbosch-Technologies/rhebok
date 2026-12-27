@@ -4,11 +4,11 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::widgets::baseline;
+use rhebok::contexts::corpus::IndexPhase;
 use rhebok::dashboard::core::index::IndexRun;
 use rhebok::dashboard::core::index::{Progress, RunningProgress};
 use rhebok::dashboard::core::stats::Stats;
 use rhebok::dashboard::core::DashboardError;
-use rhebok::index::IndexPhase;
 
 use crate::backend::run_backend;
 use crate::shell::grouped;

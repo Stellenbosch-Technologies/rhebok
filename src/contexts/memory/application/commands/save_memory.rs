@@ -1,4 +1,5 @@
-use crate::config::Config;
+use crate::contexts::corpus::loaders::codex;
+use crate::contexts::embedding::Embedder;
 use crate::contexts::memory::domain::confidence::accepted_text;
 use crate::contexts::memory::domain::duplicate::{judge, over_cap, Verdict};
 use crate::contexts::memory::domain::memory::{
@@ -9,7 +10,8 @@ use crate::contexts::memory::infrastructure::memory_reader::MemoryReader;
 use crate::contexts::memory::infrastructure::memory_repository::{
     Change, Decision, MemoryRepository,
 };
-use crate::embed::Embedder;
+use crate::contexts::projects;
+use crate::shared::domain::config::Config;
 use crate::shared::domain::memory_facts::{MemoryFacts, MemoryKind, Origin};
 use crate::shared::domain::model::Document;
 use crate::shared::infrastructure::clock::now_secs;
@@ -186,7 +188,7 @@ impl<'a> SaveMemoryHandler<'a> {
         if !folder.is_absolute() {
             return saved.to_string();
         }
-        let resolution = crate::project::resolve(self.cfg, folder);
+        let resolution = projects::resolve(self.cfg, folder);
         resolution.name().unwrap_or(saved).to_string()
     }
 
@@ -229,7 +231,7 @@ pub fn session_id(session_uri: &str) -> Option<String> {
         .file_stem()?
         .to_str()?;
     Some(match SessionAgent::from_uri(session_uri) {
-        Some(SessionAgent::Codex) => crate::loaders::codex::id_from_file_stem(stem),
+        Some(SessionAgent::Codex) => codex::id_from_file_stem(stem),
         _ => stem.to_string(),
     })
 }

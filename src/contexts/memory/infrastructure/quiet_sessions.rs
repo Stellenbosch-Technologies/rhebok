@@ -1,5 +1,6 @@
-use crate::config::Config;
-use crate::loaders::transcript::SessionRoots;
+use crate::contexts::corpus;
+use crate::contexts::corpus::loaders::transcript::SessionRoots;
+use crate::shared::domain::config::Config;
 use crate::shared::domain::model::Document;
 use crate::shared::domain::session_agent::SessionAgent;
 use anyhow::Result;
@@ -63,7 +64,7 @@ fn candidates_in(
         if quiet < min_age {
             continue;
         }
-        if let (Some(stamp), Ok(canon)) = (crate::index::stamp(p), p.canonicalize()) {
+        if let (Some(stamp), Ok(canon)) = (corpus::stamp(p), p.canonicalize()) {
             let uri = agent.uri_for(&canon);
             if known
                 .get(&uri)

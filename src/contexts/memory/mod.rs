@@ -2,7 +2,9 @@ mod application;
 mod domain;
 mod infrastructure;
 
-pub use crate::shared::domain::memory_facts::{MemoryFacts, MemoryKind, Origin};
+pub use crate::shared::domain::memory_facts::{
+    id_from_uri, saved_by, ymd, MemoryFacts, MemoryKind, Origin,
+};
 pub use application::commands::distill_pending::{
     runs_automatically, DistillPending, DistillPendingHandler, DistillReport,
 };
@@ -16,15 +18,16 @@ pub use application::commands::promote_memory::{PromoteMemory, PromoteMemoryHand
 pub use application::commands::rebuild_memories::{RebuildMemoriesHandler, Rebuilt};
 pub use application::commands::republish_memory_pack::RepublishMemoryPackHandler;
 pub use application::commands::save_memory::{SaveMemory, SaveMemoryBuilder, SaveMemoryHandler};
+pub use application::commands::write_requests;
 pub use application::queries::count_memories::CountMemoriesHandler;
 pub use application::queries::export_memories::ExportMemoriesHandler;
 pub use application::queries::list_memories::ListMemoriesHandler;
 pub use application::queries::show_lessons::{render_lessons, ShowLessonsHandler};
-pub use domain::confidence::{meets_confidence_floor, saved_by, DISABLED};
+pub use application::queries::view_memories;
+pub use domain::confidence::{meets_confidence_floor, DISABLED};
 pub use domain::error::{DistillModelMissing, MemoryAmbiguous, MemoryBusy, MemoryNotFound};
 pub use domain::memory::{
-    id_from_uri, memory_id, summary_title, uri_for, ymd, ExportRow, Filter, Memory, Outcome,
-    MAX_TEXT_CHARS,
+    memory_id, summary_title, uri_for, ExportRow, Filter, Memory, Outcome, MAX_TEXT_CHARS,
 };
 pub use domain::session_digest::{build_prompt, distill_input};
 pub use infrastructure::memory_reader::{

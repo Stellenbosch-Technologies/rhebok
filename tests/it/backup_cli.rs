@@ -204,7 +204,7 @@ fn status_reports_the_age_of_the_last_stamp() {
         dir.path(),
         "sources = []\n[backup]\nenabled = true\ntargets = [\"s3\"]\n",
     );
-    rhebok::backup::write_stamp(&dir.path().join("db")).unwrap();
+    rhebok::contexts::backup::write_stamp(&dir.path().join("db")).unwrap();
     rhebok(dir.path())
         .arg("status")
         .assert()
@@ -237,7 +237,7 @@ fn restore_against_an_unconfigured_remote_fails_clearly() {
 
 #[test]
 fn the_cron_line_is_absolute_and_carries_the_config_path() {
-    let line = rhebok::backup::cron_line(
+    let line = rhebok::contexts::backup::cron_line(
         "0 13 * * *",
         std::path::Path::new("/usr/local/bin/rhebok"),
         Some(std::path::Path::new("/home/u/config.toml")),
@@ -251,7 +251,7 @@ fn the_cron_line_is_absolute_and_carries_the_config_path() {
 
 #[test]
 fn the_cron_line_omits_the_config_var_when_the_default_path_is_used() {
-    let line = rhebok::backup::cron_line(
+    let line = rhebok::contexts::backup::cron_line(
         "0 13 * * *",
         std::path::Path::new("/usr/local/bin/rhebok"),
         None,
@@ -265,7 +265,7 @@ fn the_cron_line_omits_the_config_var_when_the_default_path_is_used() {
 
 #[test]
 fn the_cron_line_quotes_a_path_with_a_space_a_quote_and_a_percent_sign() {
-    let line = rhebok::backup::cron_line(
+    let line = rhebok::contexts::backup::cron_line(
         "0 13 * * *",
         std::path::Path::new("/Users/x/Library/Application Support/rhebok/bin/rhebok"),
         Some(std::path::Path::new("/Users/o'brien/100% config.toml")),
@@ -297,7 +297,7 @@ fn the_shell_cron_hands_the_line_to_runs_the_binary_and_config_it_names() {
     std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
     let config = awkward.join("my config.toml");
 
-    let line = rhebok::backup::cron_line("@daily", &exe, Some(&config)).unwrap();
+    let line = rhebok::contexts::backup::cron_line("@daily", &exe, Some(&config)).unwrap();
     let command = line.strip_prefix("@daily ").unwrap();
     let status = std::process::Command::new("/bin/sh")
         .args(["-c", command])
@@ -321,19 +321,22 @@ fn a_schedule_that_is_not_five_cron_fields_or_a_macro_is_refused() {
         "@sometimes",
         "0 13 * * 1%2",
     ] {
-        let err = rhebok::backup::cron_line(bad, exe, None)
+        let err = rhebok::contexts::backup::cron_line(bad, exe, None)
             .unwrap_err()
             .to_string();
         assert!(err.contains("not a cron schedule"), "{bad}: {err}");
     }
     for good in ["@daily", "*/15 9-17 * * mon-fri", "0  13 * * *"] {
-        assert!(rhebok::backup::cron_line(good, exe, None).is_ok(), "{good}");
+        assert!(
+            rhebok::contexts::backup::cron_line(good, exe, None).is_ok(),
+            "{good}"
+        );
     }
 }
 
 #[test]
 fn a_path_with_a_line_break_cannot_be_scheduled() {
-    let err = rhebok::backup::cron_line(
+    let err = rhebok::contexts::backup::cron_line(
         "@daily",
         std::path::Path::new("/tmp/two\nlines/rhebok"),
         None,
@@ -349,13 +352,13 @@ fn the_schedule_runs_the_installed_launcher_when_there_is_one() {
     let installed = dir.path().join("rhebok/bin/rhebok");
     let running = std::path::PathBuf::from("/opt/homebrew/Cellar/rhebok/0.2.0/bin/rhebok");
     assert_eq!(
-        rhebok::backup::schedule_executable(&installed, running.clone()),
+        rhebok::contexts::backup::schedule_executable(&installed, running.clone()),
         running
     );
     std::fs::create_dir_all(installed.parent().unwrap()).unwrap();
     std::fs::write(&installed, "").unwrap();
     assert_eq!(
-        rhebok::backup::schedule_executable(&installed, running),
+        rhebok::contexts::backup::schedule_executable(&installed, running),
         installed
     );
 }
@@ -363,10 +366,14 @@ fn the_schedule_runs_the_installed_launcher_when_there_is_one() {
 #[test]
 fn scheduling_twice_leaves_exactly_one_entry_and_keeps_the_rest() {
     let existing = "MAILTO=me\n0 1 * * * other-job\n";
-    let once =
-        rhebok::backup::crontab_with(existing, Some("0 13 * * * rhebok backup # rhebok-backup"));
-    let twice =
-        rhebok::backup::crontab_with(&once, Some("0 14 * * * rhebok backup # rhebok-backup"));
+    let once = rhebok::contexts::backup::crontab_with(
+        existing,
+        Some("0 13 * * * rhebok backup # rhebok-backup"),
+    );
+    let twice = rhebok::contexts::backup::crontab_with(
+        &once,
+        Some("0 14 * * * rhebok backup # rhebok-backup"),
+    );
     assert_eq!(
         twice,
         "MAILTO=me\n0 1 * * * other-job\n0 14 * * * rhebok backup # rhebok-backup\n"
@@ -377,14 +384,14 @@ fn scheduling_twice_leaves_exactly_one_entry_and_keeps_the_rest() {
 fn uninstalling_removes_only_the_rhebok_entry() {
     let existing = "0 1 * * * other-job\n0 13 * * * rhebok backup # rhebok-backup\n";
     assert_eq!(
-        rhebok::backup::crontab_with(existing, None),
+        rhebok::contexts::backup::crontab_with(existing, None),
         "0 1 * * * other-job\n"
     );
 }
 
 #[test]
 fn backup_age_reads_in_hours_then_days() {
-    use rhebok::backup::describe_age_at;
+    use rhebok::contexts::backup::describe_age_at;
     let now = chrono::DateTime::parse_from_rfc3339("2026-09-24T12:00:00Z")
         .unwrap()
         .with_timezone(&chrono::Utc);
@@ -399,7 +406,7 @@ fn backup_age_reads_in_hours_then_days() {
 
 #[test]
 fn the_exit_codes_separate_done_failed_and_skipped() {
-    use rhebok::backup::RunOutcome;
+    use rhebok::contexts::backup::RunOutcome;
     assert_eq!(RunOutcome::Done(vec![]).exit_code(), 0);
     assert_eq!(RunOutcome::Failed(String::new()).exit_code(), 1);
     assert_eq!(RunOutcome::Skipped(String::new()).exit_code(), 2);

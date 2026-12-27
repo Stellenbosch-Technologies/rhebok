@@ -1,11 +1,11 @@
 use crate::common;
 
-use rhebok::config::{Config, MemoryConfig, Weights};
 use rhebok::memory::{
     edit_at, export_at, forget_at, import_at, lessons_block_at, list_at, memory_id, rebuild_at,
     remember_at, render_lessons, summary_title, uri_for, Filter, Memory, MemoryAmbiguous,
     MemoryFacts, MemoryKind, MemoryNotFound, Origin, Outcome, Remember, MAX_TEXT_CHARS,
 };
+use rhebok::shared::domain::config::{Config, MemoryConfig, Weights};
 use rhebok::shared::domain::model::SourceType;
 use std::sync::atomic::AtomicUsize;
 use std::sync::Arc;
@@ -44,10 +44,14 @@ fn a_partial_memory_table_keeps_every_other_default() {
 fn a_hook_memory_override_leaves_its_siblings_alone() {
     let c: Config =
         toml::from_str("[weights]\nweb = 0.8\n\n[hook.weights]\nmemory = 0.5\n").unwrap();
-    let w = c.weights_for(rhebok::config::Surface::Hook);
+    let w = c.weights_for(rhebok::shared::domain::config::Surface::Hook);
     assert_eq!(w.memory, 0.5);
     assert_eq!(w.web, 0.8);
-    assert_eq!(c.weights_for(rhebok::config::Surface::Mcp).memory, 1.0);
+    assert_eq!(
+        c.weights_for(rhebok::shared::domain::config::Surface::Mcp)
+            .memory,
+        1.0
+    );
 }
 
 #[test]
@@ -118,7 +122,7 @@ fn facts_round_trip_through_json_with_lowercase_kinds() {
 
 #[test]
 fn all_rows_for_pack_carries_memory_facts_only_for_memory_documents() {
-    use rhebok::index::Indexer;
+    use rhebok::contexts::corpus::Indexer;
     use rhebok::shared::domain::model::Document;
     use rhebok::shared::infrastructure::store::IndexWriter;
     let dir = tempfile::tempdir().unwrap();
@@ -169,11 +173,11 @@ fn all_rows_for_pack_carries_memory_facts_only_for_memory_documents() {
         .any(|(uri, _, meta)| uri == "memory://fact/abc" && meta.contains("\"text\"")));
 }
 
-fn fake() -> Box<dyn rhebok::embed::Embedder> {
+fn fake() -> Box<dyn rhebok::contexts::embedding::Embedder> {
     Box::new(common::FakeEmbedder::default())
 }
 
-fn fake_embedders() -> anyhow::Result<Box<dyn rhebok::embed::Embedder>> {
+fn fake_embedders() -> anyhow::Result<Box<dyn rhebok::contexts::embedding::Embedder>> {
     Ok(fake())
 }
 
@@ -283,7 +287,7 @@ fn a_near_duplicate_lesson_replaces_its_predecessor() {
     assert!(all[0].text.contains("spaces"));
 
     struct FailsToIndex;
-    impl rhebok::embed::Embedder for FailsToIndex {
+    impl rhebok::contexts::embedding::Embedder for FailsToIndex {
         fn embed_documents(&self, _: &[String]) -> anyhow::Result<Vec<Vec<f32>>> {
             anyhow::bail!("ollama down")
         }
@@ -390,7 +394,7 @@ fn bounds_and_the_confidence_gate_reject_before_touching_the_store() {
 #[test]
 fn an_embedder_failure_leaves_store_and_pack_untouched() {
     struct Broken;
-    impl rhebok::embed::Embedder for Broken {
+    impl rhebok::contexts::embedding::Embedder for Broken {
         fn embed_documents(&self, _: &[String]) -> anyhow::Result<Vec<Vec<f32>>> {
             anyhow::bail!("ollama down")
         }
@@ -927,7 +931,7 @@ fn rebuild_re_embeds_every_memory_and_republishes() {
         .unwrap();
     std::thread::sleep(std::time::Duration::from_millis(20));
     let counter = Arc::new(AtomicUsize::new(0));
-    let counting = || -> anyhow::Result<Box<dyn rhebok::embed::Embedder>> {
+    let counting = || -> anyhow::Result<Box<dyn rhebok::contexts::embedding::Embedder>> {
         Ok(Box::new(common::FakeEmbedder {
             calls: counter.clone(),
             ..Default::default()
@@ -1207,7 +1211,10 @@ fn editing_only_the_confidence_keeps_the_same_id() {
     assert_eq!(all[0].facts.confidence, 60);
 }
 
-fn counting() -> (Box<dyn rhebok::embed::Embedder>, Arc<AtomicUsize>) {
+fn counting() -> (
+    Box<dyn rhebok::contexts::embedding::Embedder>,
+    Arc<AtomicUsize>,
+) {
     let calls = Arc::new(AtomicUsize::new(0));
     let embedder = common::FakeEmbedder {
         calls: calls.clone(),
@@ -1365,7 +1372,7 @@ fn an_embedder_failure_during_a_title_only_edit_leaves_the_original_intact() {
 }
 
 struct BrokenEmbedder;
-impl rhebok::embed::Embedder for BrokenEmbedder {
+impl rhebok::contexts::embedding::Embedder for BrokenEmbedder {
     fn embed_documents(&self, _: &[String]) -> anyhow::Result<Vec<Vec<f32>>> {
         anyhow::bail!("ollama down")
     }
@@ -1449,7 +1456,7 @@ fn editing_an_unknown_or_ambiguous_id_refuses_and_says_which() {
 #[test]
 fn an_embedder_failure_during_an_edit_leaves_the_original_intact() {
     struct Broken;
-    impl rhebok::embed::Embedder for Broken {
+    impl rhebok::contexts::embedding::Embedder for Broken {
         fn embed_documents(&self, _: &[String]) -> anyhow::Result<Vec<Vec<f32>>> {
             anyhow::bail!("ollama down")
         }
@@ -1566,7 +1573,7 @@ fn a_memory_write_with_entities_on_leaves_the_memory_store_without_mentions_or_a
 
 struct OllamaDown;
 
-impl rhebok::embed::Embedder for OllamaDown {
+impl rhebok::contexts::embedding::Embedder for OllamaDown {
     fn embed_documents(&self, _: &[String]) -> anyhow::Result<Vec<Vec<f32>>> {
         anyhow::bail!("ollama down")
     }
@@ -1586,7 +1593,7 @@ impl rhebok::embed::Embedder for OllamaDown {
 
 struct AnotherModel;
 
-impl rhebok::embed::Embedder for AnotherModel {
+impl rhebok::contexts::embedding::Embedder for AnotherModel {
     fn embed_documents(&self, texts: &[String]) -> anyhow::Result<Vec<Vec<f32>>> {
         Ok(texts.iter().map(|t| common::hash_vec(t)).collect())
     }
@@ -1633,7 +1640,7 @@ struct Hung {
     patient_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
-impl rhebok::embed::Embedder for Hung {
+impl rhebok::contexts::embedding::Embedder for Hung {
     fn embed_documents(&self, _: &[String]) -> anyhow::Result<Vec<Vec<f32>>> {
         self.patient_calls
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -1657,7 +1664,7 @@ struct StillLoading {
     loaded: std::sync::atomic::AtomicBool,
 }
 
-impl rhebok::embed::Embedder for StillLoading {
+impl rhebok::contexts::embedding::Embedder for StillLoading {
     fn embed_documents(&self, texts: &[String]) -> anyhow::Result<Vec<Vec<f32>>> {
         self.loaded.store(true, std::sync::atomic::Ordering::SeqCst);
         Ok(texts.iter().map(|_| vec![1.0, 0.0, 0.0, 0.0]).collect())
@@ -1763,7 +1770,7 @@ fn an_edit_embeds_again_when_the_stored_vectors_belong_to_other_text() {
         &saved.title,
         &saved.text,
     );
-    let mut chunks = rhebok::chunk::Chunker::new(512, 256).chunk(&document);
+    let mut chunks = rhebok::contexts::corpus::chunk::Chunker::new(512, 256).chunk(&document);
     chunks[0].embed_text = "text an older version embedded".into();
     let vectors = vec![common::hash_vec("older"); chunks.len()];
     let store = rhebok::shared::infrastructure::store::IndexWriter::open(

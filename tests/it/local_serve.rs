@@ -80,7 +80,7 @@ fn embed_serve_without_model_files_exits_and_leaves_no_socket() {
 fn a_second_embed_serve_exits_zero_while_one_is_live() {
     let dir = short_dir();
     let socket = dir.path().join("db.embed.sock");
-    let bound = rhebok::local::socket::bind_single(&socket)
+    let bound = rhebok::contexts::embedding::local_model::socket::bind_single(&socket)
         .unwrap()
         .expect("the test's own server binds first");
     let mut child = embed_serve(dir.path());
@@ -97,7 +97,7 @@ fn a_second_embed_serve_exits_zero_while_one_is_live() {
 fn a_starter_that_finds_a_live_server_clears_the_start_marker() {
     let dir = short_dir();
     let socket = dir.path().join("db.embed.sock");
-    let _bound = rhebok::local::socket::bind_single(&socket)
+    let _bound = rhebok::contexts::embedding::local_model::socket::bind_single(&socket)
         .unwrap()
         .expect("the test's own server binds first");
     let marker = dir.path().join("db.eload");
@@ -119,7 +119,7 @@ fn a_server_that_loads_and_exits_when_asked_clears_its_start_and_failure_markers
     let dir = short_dir();
     let models = dir.path().join("models").join("embeddinggemma-2");
     std::fs::create_dir_all(&models).unwrap();
-    for file in rhebok::local::files::FILES {
+    for file in rhebok::contexts::embedding::local_model::files::FILES {
         std::os::unix::fs::symlink(source.join(file.remote), models.join(file.local)).unwrap();
     }
     let marker = dir.path().join("db.eload");
@@ -171,7 +171,7 @@ fn a_data_folder_too_deep_for_the_socket_is_not_recorded_as_a_load_failure() {
     let dir = short_dir();
     let deep = dir
         .path()
-        .join("d".repeat(rhebok::local::socket::MAX_SOCKET_PATH));
+        .join("d".repeat(rhebok::contexts::embedding::local_model::socket::MAX_SOCKET_PATH));
     std::fs::create_dir_all(&deep).unwrap();
     let mut child = embed_serve(&deep);
     let status = wait_within(&mut child, Duration::from_secs(5));

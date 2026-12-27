@@ -1,7 +1,7 @@
 mod common;
 
 use common::{rooted, setup, setup_with_sources};
-use rhebok::config::Config;
+use rhebok::shared::domain::config::Config;
 use rhebok::shared::domain::model::{Document, SourceType};
 use std::sync::atomic::Ordering;
 
@@ -204,7 +204,9 @@ fn discover_refuses_when_a_source_root_is_missing() {
         ..Config::default()
     };
 
-    let err = rhebok::index::discover(&cfg).unwrap_err().to_string();
+    let err = rhebok::contexts::corpus::discover(&cfg)
+        .unwrap_err()
+        .to_string();
     assert!(err.contains("does not exist"), "got: {err}");
     assert!(
         err.contains("/definitely/not/mounted"),
@@ -231,7 +233,7 @@ fn discover_accepts_a_root_that_exists_but_is_empty() {
         sources: vec![empty.path().to_path_buf()],
         ..Config::default()
     };
-    let result = rhebok::index::discover(&cfg);
+    let result = rhebok::contexts::corpus::discover(&cfg);
 
     match orig_home {
         Some(h) => std::env::set_var("HOME", h),
@@ -360,8 +362,8 @@ fn the_mcp_index_path_goes_through_the_locked_swap() {
         ..Config::default()
     };
 
-    let held = rhebok::index::IndexLock::acquire(&db_path).expect("lock must be free");
-    let refused = rhebok::index_now(&cfg);
+    let held = rhebok::contexts::corpus::IndexLock::acquire(&db_path).expect("lock must be free");
+    let refused = rhebok::contexts::corpus::index_now(&cfg);
     drop(held);
 
     match prev {
@@ -401,19 +403,19 @@ Body.
     )
     .unwrap();
 
-    let mut cfg = rhebok::config::Config {
+    let mut cfg = rhebok::shared::domain::config::Config {
         sources: vec![root.to_path_buf()],
         index_transcripts: false,
         ..Config::default()
     };
 
-    let docs = rhebok::index::discover(&cfg).unwrap();
+    let docs = rhebok::contexts::corpus::discover(&cfg).unwrap();
     assert_eq!(docs.len(), 1, "the template must not be discovered");
     assert!(docs[0].uri.ends_with("real.md"));
 
     // Opt-out must work, or a user with real notes under that name is stuck.
     cfg.ignore = Vec::new();
-    let all = rhebok::index::discover(&cfg).unwrap();
+    let all = rhebok::contexts::corpus::discover(&cfg).unwrap();
     assert_eq!(all.len(), 2, "an empty ignore list must exclude nothing");
 }
 
@@ -431,16 +433,16 @@ fn discover_stat_first_counts_the_files_it_ignored() {
     std::fs::write(root.join("_templates/tpl-a.md"), "# A\n\nBody.\n").unwrap();
     std::fs::write(root.join("_templates/tpl-b.md"), "# B\n\nBody.\n").unwrap();
 
-    let cfg = rhebok::config::Config {
+    let cfg = rhebok::shared::domain::config::Config {
         sources: vec![root.to_path_buf()],
         index_transcripts: false,
         ..Config::default()
     };
 
-    let (found, _fresh) = rhebok::index::discover_stat_first(
+    let (found, _fresh) = rhebok::contexts::corpus::discover_stat_first(
         &cfg,
         &Default::default(),
-        rhebok::index::Deferral::Forbidden,
+        rhebok::contexts::corpus::Deferral::Forbidden,
     )
     .unwrap();
     assert_eq!(found.docs.len(), 1, "the templates must not be discovered");
@@ -450,7 +452,7 @@ fn discover_stat_first_counts_the_files_it_ignored() {
     );
 }
 
-/// `reindex_swap_with` reads `IndexReader::all_lifecycles` and passes it to
+/// `reindex` reads `IndexReader::all_lifecycles` and passes it to
 /// `Pack::build` at two call sites (the normal path, around :1570, and
 /// `compact_swap`, around :1822). Both take the map by reference, and both
 /// sites read identically as `&lifecycles` and `&Default::default()` to the
@@ -515,9 +517,10 @@ fn a_documents_frontmatter_status_reaches_the_published_pack_as_its_lifecycle() 
     // `model_id` deliberately excludes the ollama host (see `tests/it/cli.rs`'s
     // `publish_a_refused_pack`), so a default config's embed settings are
     // enough to open the pack the binary above just published.
-    let embed_cfg = rhebok::config::Config::default();
-    let model_id =
-        rhebok::embed::Embedder::model_id(&rhebok::embed::OllamaEmbedder::new(&embed_cfg.embed));
+    let embed_cfg = rhebok::shared::domain::config::Config::default();
+    let model_id = rhebok::contexts::embedding::Embedder::model_id(
+        &rhebok::contexts::embedding::OllamaEmbedder::new(&embed_cfg.embed),
+    );
     let pack = rhebok::shared::infrastructure::pack::open_pack_beside(
         &db,
         &model_id,
@@ -537,7 +540,7 @@ fn a_documents_frontmatter_status_reaches_the_published_pack_as_its_lifecycle() 
         rhebok::shared::domain::lifecycle::Lifecycle::Superseded,
         "a document with `status: superseded` in its frontmatter must hydrate \
          as Superseded — MUTATION-CONFIRM: fails if either `Pack::build` call \
-         site in src/index.rs is passed `&Default::default()` instead of \
+         site in src/contexts/corpus/infrastructure/reindex.rs is passed `&Default::default()` instead of \
          `&lifecycles`"
     );
 
@@ -558,7 +561,7 @@ fn a_documents_frontmatter_status_reaches_the_published_pack_as_its_lifecycle() 
 
 /// The sibling of the test above, for the OTHER `Pack::build` call site.
 ///
-/// `reindex_swap_with` (around :1570) and `compact_swap` (around :1822) are
+/// `reindex` (around :1570) and `compact_swap` (around :1822) are
 /// two separate calls to `IndexReader::all_lifecycles`/`Pack::build`, reached by two
 /// separate commands (`rhebok index` and `rhebok index --compact`), and nothing
 /// ties their correctness together — a regression in one call site could ship
@@ -616,9 +619,10 @@ fn compacting_an_index_republishes_the_lifecycle_it_already_carried() {
         .assert()
         .success();
 
-    let embed_cfg = rhebok::config::Config::default();
-    let model_id =
-        rhebok::embed::Embedder::model_id(&rhebok::embed::OllamaEmbedder::new(&embed_cfg.embed));
+    let embed_cfg = rhebok::shared::domain::config::Config::default();
+    let model_id = rhebok::contexts::embedding::Embedder::model_id(
+        &rhebok::contexts::embedding::OllamaEmbedder::new(&embed_cfg.embed),
+    );
     let pack = rhebok::shared::infrastructure::pack::open_pack_beside(
         &db,
         &model_id,
@@ -639,7 +643,7 @@ fn compacting_an_index_republishes_the_lifecycle_it_already_carried() {
         "a document with `status: superseded` in its frontmatter must still \
          hydrate as Superseded after `rhebok index --compact` — \
          MUTATION-CONFIRM: fails if `compact_swap`'s `Pack::build` call in \
-         src/index.rs is passed `&Default::default()` instead of \
+         src/contexts/corpus/infrastructure/reindex.rs is passed `&Default::default()` instead of \
          `&lifecycles`"
     );
 
@@ -669,16 +673,16 @@ fn the_skip_record_is_sorted() {
     for name in ["zz-broken.pdf", "aa-broken.pdf"] {
         std::fs::write(notes.path().join(name), b"not a pdf at all").unwrap();
     }
-    let cfg = rhebok::config::Config {
+    let cfg = rhebok::shared::domain::config::Config {
         sources: vec![notes.path().to_path_buf()],
         index_transcripts: false,
         ..Config::default()
     };
 
-    let (found, _) = rhebok::index::discover_stat_first(
+    let (found, _) = rhebok::contexts::corpus::discover_stat_first(
         &cfg,
         &std::collections::HashMap::new(),
-        rhebok::index::Deferral::Forbidden,
+        rhebok::contexts::corpus::Deferral::Forbidden,
     )
     .unwrap();
 
@@ -696,7 +700,7 @@ fn the_skip_record_is_sorted() {
 /// so the entry carries the LINK's own metadata, `is_file()` is false, and the
 /// walk `continue`s before `consider_into` is ever called. The arm is pinned
 /// one level down instead, by `a_canonicalize_failure_is_recorded_in_the_skip_list`
-/// in `src/index.rs`, which calls `consider_into` directly.
+/// in `src/contexts/corpus/infrastructure/discover.rs`, which calls `consider_into` directly.
 ///
 /// What this test is worth on its own: a dangling link must not become a
 /// Document, and must not cost the run its readable notes. What it ALSO does is
@@ -713,16 +717,16 @@ fn a_dangling_symlink_is_filtered_by_the_walk_before_the_loader_sees_it() {
     )
     .unwrap();
 
-    let cfg = rhebok::config::Config {
+    let cfg = rhebok::shared::domain::config::Config {
         sources: vec![notes.path().to_path_buf()],
         index_transcripts: false,
         ..Config::default()
     };
 
-    let (found, _) = rhebok::index::discover_stat_first(
+    let (found, _) = rhebok::contexts::corpus::discover_stat_first(
         &cfg,
         &std::collections::HashMap::new(),
-        rhebok::index::Deferral::Forbidden,
+        rhebok::contexts::corpus::Deferral::Forbidden,
     )
     .unwrap();
 
@@ -761,7 +765,7 @@ fn nested_source_roots_yield_each_document_once() {
     std::fs::create_dir_all(&work).unwrap();
     std::fs::write(work.join("note.md"), "# Note\n\nbody text here\n").unwrap();
 
-    let cfg = rhebok::config::Config {
+    let cfg = rhebok::shared::domain::config::Config {
         // An overlapping pair: `work` is inside `notes`, and the single
         // fixture file sits in the overlap, so it is reachable from BOTH
         // roots. Walking each root independently visits it twice.
@@ -776,10 +780,10 @@ fn nested_source_roots_yield_each_document_once() {
         ..Config::default()
     };
 
-    let (found, _) = rhebok::index::discover_stat_first(
+    let (found, _) = rhebok::contexts::corpus::discover_stat_first(
         &cfg,
         &std::collections::HashMap::new(),
-        rhebok::index::Deferral::Forbidden,
+        rhebok::contexts::corpus::Deferral::Forbidden,
     )
     .unwrap();
 
@@ -810,7 +814,7 @@ fn nested_source_roots_yield_each_document_once() {
 ///
 /// The forcing itself is therefore pinned machine-independently in two places
 /// that need no dylib: `the_skip_pass_forces_ocr_off_and_the_run_pass_does_not`
-/// (unit test in `src/index.rs`) pins that Skip builds an `ocr = off` config
+/// (unit test in `src/contexts/corpus/infrastructure/reindex.rs`) pins that Skip builds an `ocr = off` config
 /// from the user's `auto`, and the `ocr_attempted` assertion at the foot of
 /// this test pins that loading with that config genuinely never calls the
 /// engine. `Loaded::ocr_attempted` is not reachable through
@@ -828,19 +832,19 @@ fn phase_one_defers_a_scanned_pdf_without_recording_its_stamp() {
     // Struct-update syntax, not `default()` then field assignment:
     // `clippy::field_reassign_with_default` fires on the latter and the plan
     // requires zero clippy warnings.
-    let mut cfg = rhebok::config::Config {
+    let mut cfg = rhebok::shared::domain::config::Config {
         sources: vec![notes.path().to_path_buf()],
         index_transcripts: false,
         ..Config::default()
     };
     // Auto is the shipped default. The point of the test is that Skip beats it.
-    cfg.pdf.ocr = rhebok::config::OcrMode::Auto;
+    cfg.pdf.ocr = rhebok::shared::domain::config::OcrMode::Auto;
 
-    let (found, fresh) = rhebok::index::discover_stat_first_with(
+    let (found, fresh) = rhebok::contexts::corpus::discover_stat_first_with(
         &cfg,
         &std::collections::HashMap::new(),
-        rhebok::index::Deferral::Forbidden,
-        rhebok::index::OcrPass::Skip,
+        rhebok::contexts::corpus::Deferral::Forbidden,
+        rhebok::contexts::corpus::OcrPass::Skip,
     )
     .unwrap();
 
@@ -860,18 +864,20 @@ fn phase_one_defers_a_scanned_pdf_without_recording_its_stamp() {
 
     // The half that holds on ANY machine. `off` is the config the Skip pass
     // builds (pinned by `the_skip_pass_forces_ocr_off_and_the_run_pass_does_not`
-    // in `src/index.rs`), and loading with it must leave `ocr_attempted` false
+    // in `src/contexts/corpus/infrastructure/reindex.rs`), and loading with it must leave `ocr_attempted` false
     // — meaning the engine was never called, rather than called and failed.
     // Where the dylibs are absent this is the only assertion in the test that
     // can tell those two apart, and it is exactly the guarantee Skip exists to
     // make: phase 1 pays no recognition cost.
-    let off = rhebok::config::PdfConfig {
-        ocr: rhebok::config::OcrMode::Off,
-        ..rhebok::config::PdfConfig::default()
+    let off = rhebok::shared::domain::config::PdfConfig {
+        ocr: rhebok::shared::domain::config::OcrMode::Off,
+        ..rhebok::shared::domain::config::PdfConfig::default()
     };
-    let loaded =
-        rhebok::loaders::pdf::PdfLoader::load_file_reporting(&notes.path().join("mixed.pdf"), &off)
-            .expect("the mixed PDF's text pages still load");
+    let loaded = rhebok::contexts::corpus::loaders::pdf::PdfLoader::load_file_reporting(
+        &notes.path().join("mixed.pdf"),
+        &off,
+    )
+    .expect("the mixed PDF's text pages still load");
     assert!(
         !loaded.ocr_attempted,
         "phase 1 must never call the recognition engine"
@@ -899,17 +905,17 @@ fn a_pdf_awaiting_ocr_is_not_pruned_from_the_index() {
     )
     .unwrap();
 
-    let cfg = rhebok::config::Config {
+    let cfg = rhebok::shared::domain::config::Config {
         sources: vec![notes.path().to_path_buf()],
         index_transcripts: false,
         ..Config::default()
     };
 
-    let (found, _fresh) = rhebok::index::discover_stat_first_with(
+    let (found, _fresh) = rhebok::contexts::corpus::discover_stat_first_with(
         &cfg,
         &std::collections::HashMap::new(),
-        rhebok::index::Deferral::Forbidden,
-        rhebok::index::OcrPass::Skip,
+        rhebok::contexts::corpus::Deferral::Forbidden,
+        rhebok::contexts::corpus::OcrPass::Skip,
     )
     .unwrap();
 
@@ -943,18 +949,18 @@ fn a_scanned_pdf_queued_for_ocr_is_not_reported_as_skipped() {
     )
     .unwrap();
 
-    let mut cfg = rhebok::config::Config {
+    let mut cfg = rhebok::shared::domain::config::Config {
         sources: vec![notes.path().to_path_buf()],
         index_transcripts: false,
         ..Config::default()
     };
-    cfg.pdf.ocr = rhebok::config::OcrMode::Auto;
+    cfg.pdf.ocr = rhebok::shared::domain::config::OcrMode::Auto;
 
-    let (found, _) = rhebok::index::discover_stat_first_with(
+    let (found, _) = rhebok::contexts::corpus::discover_stat_first_with(
         &cfg,
         &std::collections::HashMap::new(),
-        rhebok::index::Deferral::Forbidden,
-        rhebok::index::OcrPass::Skip,
+        rhebok::contexts::corpus::Deferral::Forbidden,
+        rhebok::contexts::corpus::OcrPass::Skip,
     )
     .unwrap();
 
@@ -976,29 +982,32 @@ fn the_ocr_pass_counts_each_pdf_it_reads_and_nothing_else() {
     .unwrap();
     std::fs::write(notes.path().join("note.md"), "# Note\n\nbody\n").unwrap();
 
-    let mut cfg = rhebok::config::Config {
+    let mut cfg = rhebok::shared::domain::config::Config {
         sources: vec![notes.path().to_path_buf()],
         index_transcripts: false,
         ..Config::default()
     };
-    cfg.pdf.ocr = rhebok::config::OcrMode::Off;
+    cfg.pdf.ocr = rhebok::shared::domain::config::OcrMode::Off;
 
     let state = tempfile::tempdir().unwrap();
     let path = state.path().join("db.progress");
-    let recognition = rhebok::index::RecognitionProgress::start(path.clone(), 2);
-    rhebok::index::discover_counting(
+    let recognition = rhebok::contexts::corpus::RecognitionProgress::start(path.clone(), 2);
+    rhebok::contexts::corpus::discover_counting(
         &cfg,
         &std::collections::HashMap::new(),
-        rhebok::index::Deferral::Forbidden,
-        rhebok::index::OcrPass::Run,
-        &rhebok::loaders::transcript::SessionRoots::from_env(),
+        rhebok::contexts::corpus::Deferral::Forbidden,
+        rhebok::contexts::corpus::OcrPass::Run,
+        &rhebok::contexts::corpus::loaders::transcript::SessionRoots::from_env(),
         Some(&recognition),
     )
     .unwrap();
 
     let running: rhebok::dashboard::core::index::RunningProgress =
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(running.phase, rhebok::index::IndexPhase::OcrRecognize);
+    assert_eq!(
+        running.phase,
+        rhebok::contexts::corpus::IndexPhase::OcrRecognize
+    );
     assert_eq!((running.docs_done, running.docs_total), (1, 2));
 }
 
@@ -1023,17 +1032,17 @@ fn a_corpus_with_no_scanned_pages_queues_no_second_pass() {
     // Struct-update syntax, not `default()` then field assignment:
     // `clippy::field_reassign_with_default` fires on the latter and the plan
     // requires zero clippy warnings.
-    let cfg = rhebok::config::Config {
+    let cfg = rhebok::shared::domain::config::Config {
         sources: vec![notes.path().to_path_buf()],
         index_transcripts: false,
         ..Config::default()
     };
 
-    let (found, _) = rhebok::index::discover_stat_first_with(
+    let (found, _) = rhebok::contexts::corpus::discover_stat_first_with(
         &cfg,
         &std::collections::HashMap::new(),
-        rhebok::index::Deferral::Forbidden,
-        rhebok::index::OcrPass::Skip,
+        rhebok::contexts::corpus::Deferral::Forbidden,
+        rhebok::contexts::corpus::OcrPass::Skip,
     )
     .unwrap();
 
@@ -1068,17 +1077,17 @@ fn a_non_scanned_pdf_failure_in_the_ocr_pass_records_no_stamp() {
     )
     .unwrap();
 
-    let cfg = rhebok::config::Config {
+    let cfg = rhebok::shared::domain::config::Config {
         sources: vec![notes.path().to_path_buf()],
         index_transcripts: false,
         ..Config::default()
     };
 
-    let (found, fresh) = rhebok::index::discover_stat_first_with(
+    let (found, fresh) = rhebok::contexts::corpus::discover_stat_first_with(
         &cfg,
         &std::collections::HashMap::new(),
-        rhebok::index::Deferral::Forbidden,
-        rhebok::index::OcrPass::Run,
+        rhebok::contexts::corpus::Deferral::Forbidden,
+        rhebok::contexts::corpus::OcrPass::Run,
     )
     .unwrap();
 
@@ -1103,7 +1112,7 @@ fn a_non_scanned_pdf_failure_in_the_ocr_pass_records_no_stamp() {
 
 /// THE FINDING: `consider_into` recorded `ocr_pending` and withheld the
 /// current stamp for any PDF that still owed pages, REGARDLESS of `[pdf] ocr`
-/// — while `reindex_swap_inner` launches phase 2 only when `ocr != "off"`. The
+/// — while `reindex` launches phase 2 only when `ocr != "off"`. The
 /// two decisions disagreed, and with recognition turned off there is no pass
 /// that can ever clear what phase 1 queues.
 ///
@@ -1123,21 +1132,21 @@ fn ocr_off_stamps_a_mixed_pdf_instead_of_deferring_it_forever() {
     )
     .unwrap();
 
-    let mut cfg = rhebok::config::Config {
+    let mut cfg = rhebok::shared::domain::config::Config {
         sources: vec![notes.path().to_path_buf()],
         index_transcripts: false,
         ..Config::default()
     };
     // The whole subject of the test. `Auto` is the shipped default.
-    cfg.pdf.ocr = rhebok::config::OcrMode::Off;
+    cfg.pdf.ocr = rhebok::shared::domain::config::OcrMode::Off;
 
     let canon = notes.path().join("mixed.pdf").canonicalize().unwrap();
     let uri = format!("file://{}", canon.display());
 
-    let (first, fresh) = rhebok::index::discover_stat_first(
+    let (first, fresh) = rhebok::contexts::corpus::discover_stat_first(
         &cfg,
         &std::collections::HashMap::new(),
-        rhebok::index::Deferral::Allowed,
+        rhebok::contexts::corpus::Deferral::Allowed,
     )
     .unwrap();
 
@@ -1154,10 +1163,14 @@ fn ocr_off_stamps_a_mixed_pdf_instead_of_deferring_it_forever() {
          must be stamped: {fresh:?}"
     );
 
-    // Feed the first run's stamps back in, exactly as `reindex_swap_inner`
+    // Feed the first run's stamps back in, exactly as `reindex`
     // does via `load_stamps`.
-    let (second, _) =
-        rhebok::index::discover_stat_first(&cfg, &fresh, rhebok::index::Deferral::Allowed).unwrap();
+    let (second, _) = rhebok::contexts::corpus::discover_stat_first(
+        &cfg,
+        &fresh,
+        rhebok::contexts::corpus::Deferral::Allowed,
+    )
+    .unwrap();
 
     assert!(
         second.docs.is_empty(),
@@ -1179,7 +1192,7 @@ fn ocr_off_stamps_a_mixed_pdf_instead_of_deferring_it_forever() {
 /// The other half of the same finding, and the more expensive half. A FULLY
 /// scanned PDF produces no document at all, so with OCR off it used to land in
 /// `ocr_pending` from the `Err` arm — and a nonzero `ocr_backlog` blocks
-/// `reindex_swap_inner`'s unchanged-corpus fast path on EVERY run (a seed copy,
+/// `reindex`'s unchanged-corpus fast path on EVERY run (a seed copy,
 /// a rebuild and a full pack build on every `SessionStart`) while the only pass
 /// that could drain it is switched off.
 #[test]
@@ -1191,17 +1204,17 @@ fn ocr_off_queues_no_backlog_for_a_fully_scanned_pdf() {
     )
     .unwrap();
 
-    let mut cfg = rhebok::config::Config {
+    let mut cfg = rhebok::shared::domain::config::Config {
         sources: vec![notes.path().to_path_buf()],
         index_transcripts: false,
         ..Config::default()
     };
-    cfg.pdf.ocr = rhebok::config::OcrMode::Off;
+    cfg.pdf.ocr = rhebok::shared::domain::config::OcrMode::Off;
 
-    let (found, _) = rhebok::index::discover_stat_first(
+    let (found, _) = rhebok::contexts::corpus::discover_stat_first(
         &cfg,
         &std::collections::HashMap::new(),
-        rhebok::index::Deferral::Allowed,
+        rhebok::contexts::corpus::Deferral::Allowed,
     )
     .unwrap();
 
@@ -1241,25 +1254,25 @@ fn ocr_off_queues_no_backlog_for_a_fully_scanned_pdf() {
 /// it fails loudly rather than letting the real assertions pass vacuously.
 #[test]
 fn a_scanned_pdf_ocr_never_reached_is_neither_stamped_nor_pruned() {
-    let ocr_on = rhebok::config::PdfConfig {
-        ocr: rhebok::config::OcrMode::Auto,
-        ..rhebok::config::PdfConfig::default()
+    let ocr_on = rhebok::shared::domain::config::PdfConfig {
+        ocr: rhebok::shared::domain::config::OcrMode::Auto,
+        ..rhebok::shared::domain::config::PdfConfig::default()
     };
-    let engine_refuses = rhebok::config::PdfConfig {
+    let engine_refuses = rhebok::shared::domain::config::PdfConfig {
         ocr_min_confidence: 2.0,
         ..ocr_on.clone()
     };
 
     // Trips the latch. Its own result is irrelevant, so it is deliberately not
     // asserted on.
-    let _ = rhebok::loaders::pdf::PdfLoader::load_file_with(
+    let _ = rhebok::contexts::corpus::loaders::pdf::PdfLoader::load_file_with(
         std::path::Path::new("tests/fixtures/corpus/mixed.pdf"),
         &engine_refuses,
     );
 
     // Precondition, and the only observable the latch has from out here:
     // `Loaded::ocr_attempted` on a file that DOES load.
-    let mixed = rhebok::loaders::pdf::PdfLoader::load_file_reporting(
+    let mixed = rhebok::contexts::corpus::loaders::pdf::PdfLoader::load_file_reporting(
         std::path::Path::new("tests/fixtures/corpus/mixed.pdf"),
         &ocr_on,
     )
@@ -1276,23 +1289,23 @@ fn a_scanned_pdf_ocr_never_reached_is_neither_stamped_nor_pruned() {
     )
     .unwrap();
 
-    let mut cfg = rhebok::config::Config {
+    let mut cfg = rhebok::shared::domain::config::Config {
         sources: vec![notes.path().to_path_buf()],
         index_transcripts: false,
         ..Config::default()
     };
-    cfg.pdf.ocr = rhebok::config::OcrMode::Auto;
+    cfg.pdf.ocr = rhebok::shared::domain::config::OcrMode::Auto;
 
     let canon = notes.path().join("scanned.pdf").canonicalize().unwrap();
     let uri = format!("file://{}", canon.display());
 
     // Phase 2: the pass that recognizes. It never got as far as recognizing
     // this one.
-    let (found, fresh) = rhebok::index::discover_stat_first_with(
+    let (found, fresh) = rhebok::contexts::corpus::discover_stat_first_with(
         &cfg,
         &std::collections::HashMap::new(),
-        rhebok::index::Deferral::Allowed,
-        rhebok::index::OcrPass::Run,
+        rhebok::contexts::corpus::Deferral::Allowed,
+        rhebok::contexts::corpus::OcrPass::Run,
     )
     .unwrap();
 
@@ -1314,7 +1327,7 @@ fn a_scanned_pdf_ocr_never_reached_is_neither_stamped_nor_pruned() {
     );
 }
 
-/// THE FINDING: `reindex_swap_inner`'s unchanged-corpus fast path (around
+/// THE FINDING: `reindex`'s unchanged-corpus fast path (around
 /// :1680) checked only whether the stamp key sets matched, never whether
 /// phase 1 left an OCR backlog. A fully scanned PDF produces no `Document` —
 /// `load_file_reporting` returns `Err(PdfError::Scanned)`, and the `Err` arm
@@ -1332,12 +1345,12 @@ fn a_scanned_pdf_ocr_never_reached_is_neither_stamped_nor_pruned() {
 /// `RHEBOK_CONFIG` per invocation, `fake_ollama` for embedding — the same shape
 /// `a_documents_frontmatter_status_reaches_the_published_pack_as_its_lifecycle`
 /// above uses) rather than asserting on the fast-path condition in isolation,
-/// because `reindex_swap_inner` is private to `src/index.rs` and cannot be
+/// because `reindex` is private to the crate and cannot be
 /// called from here, and because the bug is precisely about which CODE PATH a
 /// second `rhebok index` run takes — a property of the whole function, not
 /// just of one boolean.
 ///
-/// The observable: on the run that reaches phase 2, `src/index.rs` prints
+/// The observable: on the run that reaches phase 2, `src/contexts/corpus/infrastructure/reindex.rs` prints
 /// `"rhebok: {n} PDF(s) still need recognition; running the OCR pass"` to
 /// stderr UNCONDITIONALLY, before it even attempts OCR — so this needs
 /// no OCR engine to be available, and does not care whether
@@ -1424,17 +1437,17 @@ fn parallel_loading_finds_the_same_corpus_in_the_same_order() {
     // Struct-update syntax, not `default()` then field assignment:
     // `clippy::field_reassign_with_default` fires on the latter and the plan
     // requires zero clippy warnings.
-    let cfg = rhebok::config::Config {
+    let cfg = rhebok::shared::domain::config::Config {
         sources: vec![notes.path().to_path_buf()],
         index_transcripts: false,
         ..Config::default()
     };
 
     let run = || {
-        rhebok::index::discover_stat_first(
+        rhebok::contexts::corpus::discover_stat_first(
             &cfg,
             &std::collections::HashMap::new(),
-            rhebok::index::Deferral::Forbidden,
+            rhebok::contexts::corpus::Deferral::Forbidden,
         )
         .unwrap()
     };
@@ -1563,16 +1576,16 @@ fn a_query_marker_is_seen_within_its_window_and_not_after() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("db");
     std::fs::create_dir_all(&db).unwrap();
-    assert!(!rhebok::index::a_query_was_seen_within(
+    assert!(!rhebok::contexts::corpus::a_query_was_seen_within(
         &db,
         std::time::Duration::from_secs(60)
     ));
-    let _p = rhebok::index::QueryPriority::announce(&db);
-    assert!(rhebok::index::a_query_was_seen_within(
+    let _p = rhebok::contexts::corpus::QueryPriority::announce(&db);
+    assert!(rhebok::contexts::corpus::a_query_was_seen_within(
         &db,
         std::time::Duration::from_secs(60)
     ));
-    assert!(!rhebok::index::a_query_was_seen_within(
+    assert!(!rhebok::contexts::corpus::a_query_was_seen_within(
         &db,
         std::time::Duration::from_secs(0)
     ));
@@ -1580,7 +1593,7 @@ fn a_query_marker_is_seen_within_its_window_and_not_after() {
 
 #[test]
 fn threads_racing_for_the_index_lock_never_both_hold_it() {
-    use rhebok::index::IndexLock;
+    use rhebok::contexts::corpus::IndexLock;
     use std::sync::{Arc, Barrier};
 
     let dir = tempfile::tempdir().unwrap();
@@ -1614,7 +1627,7 @@ fn threads_racing_for_the_index_lock_never_both_hold_it() {
 fn the_dead_pid_helper_returns_a_pid_no_process_can_hold() {
     let pid = common::dead_pid();
     assert!(
-        !rhebok::index::pid_is_alive(pid),
+        !rhebok::contexts::corpus::pid_is_alive(pid),
         "dead_pid() returned {pid}, which is still alive"
     );
 }
@@ -1630,7 +1643,7 @@ fn sweeping_query_markers_removes_only_those_of_dead_processes() {
         std::fs::write(marker, b"q").unwrap();
     }
 
-    rhebok::index::sweep_dead_query_markers(&db);
+    rhebok::contexts::corpus::sweep_dead_query_markers(&db);
 
     assert!(!dead.exists(), "a dead process's marker must be swept");
     assert!(live.exists(), "a live process's marker must be kept");
@@ -1718,7 +1731,7 @@ fn a_note_stamped_before_files_could_link_is_read_once_more_then_left_alone() {
     let path = notes.path().join("alpha.md");
     std::fs::write(&path, "# Alpha\n\nSee [beta](beta.md).\n").unwrap();
     std::fs::write(notes.path().join("beta.md"), "# Beta\n").unwrap();
-    let cfg = rhebok::config::Config {
+    let cfg = rhebok::shared::domain::config::Config {
         sources: vec![notes.path().to_path_buf()],
         index_transcripts: false,
         ..Config::default()
@@ -1750,9 +1763,12 @@ fn a_note_stamped_before_files_could_link_is_read_once_more_then_left_alone() {
     .into_iter()
     .collect();
 
-    let (first, fresh) =
-        rhebok::index::discover_stat_first(&cfg, &old_format, rhebok::index::Deferral::Allowed)
-            .unwrap();
+    let (first, fresh) = rhebok::contexts::corpus::discover_stat_first(
+        &cfg,
+        &old_format,
+        rhebok::contexts::corpus::Deferral::Allowed,
+    )
+    .unwrap();
     let alpha = first
         .docs
         .iter()
@@ -1760,8 +1776,12 @@ fn a_note_stamped_before_files_could_link_is_read_once_more_then_left_alone() {
         .expect("a stamp from before links were read must not count as unchanged");
     assert_eq!(alpha.link_uris.len(), 1);
 
-    let (second, _) =
-        rhebok::index::discover_stat_first(&cfg, &fresh, rhebok::index::Deferral::Allowed).unwrap();
+    let (second, _) = rhebok::contexts::corpus::discover_stat_first(
+        &cfg,
+        &fresh,
+        rhebok::contexts::corpus::Deferral::Allowed,
+    )
+    .unwrap();
     assert!(second.docs.is_empty(), "{:?}", second.docs);
     assert_eq!(second.unchanged.len(), 2);
 }

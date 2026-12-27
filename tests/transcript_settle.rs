@@ -14,9 +14,9 @@
 
 mod common;
 
-use rhebok::config::Config;
-use rhebok::index::{discover_stat_first, Deferral};
-use rhebok::loaders::transcript::TranscriptLoader;
+use rhebok::contexts::corpus::loaders::transcript::TranscriptLoader;
+use rhebok::contexts::corpus::{discover_stat_first, Deferral};
+use rhebok::shared::domain::config::Config;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -465,7 +465,7 @@ fn discover_never_defers_because_it_has_no_index_to_protect() {
         "control: this transcript is fresh enough to be deferrable"
     );
 
-    let corpus = rhebok::index::discover(&cfg).unwrap();
+    let corpus = rhebok::contexts::corpus::discover(&cfg).unwrap();
     assert!(
         corpus.iter().any(|d| d.uri == uri_of(&live)),
         "`discover` must enumerate the live transcript: {:?}",

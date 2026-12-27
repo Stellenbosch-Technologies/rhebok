@@ -1,7 +1,9 @@
-use rhebok::config::{Config, EmbedConfig};
-use rhebok::embed::calibrate::GateEstimate;
-use rhebok::setup::install::{InstallReport, STARTER_CONFIG};
-use rhebok::setup::model::{apply_custom, measure_gates, pick_model, write_endpoint};
+use rhebok::contexts::embedding::calibrate::GateEstimate;
+use rhebok::contexts::installation::install::{InstallReport, STARTER_CONFIG};
+use rhebok::contexts::installation::model::{
+    apply_custom, measure_gates, pick_model, write_endpoint,
+};
+use rhebok::shared::domain::config::{Config, EmbedConfig};
 use std::os::unix::fs::PermissionsExt;
 
 fn nomic_like() -> anyhow::Result<GateEstimate> {

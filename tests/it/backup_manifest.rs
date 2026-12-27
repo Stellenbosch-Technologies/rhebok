@@ -1,8 +1,8 @@
-use rhebok::backup::crypto::Key;
-use rhebok::backup::manifest::{
+use rhebok::contexts::backup::crypto::Key;
+use rhebok::contexts::backup::manifest::{
     blob_key, index_key, Encryption, FileEntry, IndexEntry, Manifest, MANIFEST_VERSION,
 };
-use rhebok::config::Config;
+use rhebok::shared::domain::config::Config;
 
 fn index_entry(model: &str, dims: usize, chunk_tokens: usize) -> IndexEntry {
     IndexEntry {

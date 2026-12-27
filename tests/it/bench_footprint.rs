@@ -1,9 +1,9 @@
 use crate::common;
-use rhebok::bench::footprint::{in_pack, Scanner, WHOLE_SESSION_QUOTES};
-use rhebok::config::Profile;
-use rhebok::retrieve::Retriever;
+use rhebok::contexts::evaluation::footprint::{in_pack, Scanner, WHOLE_SESSION_QUOTES};
+use rhebok::contexts::retrieval::Retriever;
+use rhebok::shared::domain::config::Profile;
 use rhebok::shared::infrastructure::pack::records::Record;
-use rhebok::shared::infrastructure::pack::Pack;
+use rhebok::shared::infrastructure::pack::{Pack, PackBuilder};
 use std::collections::BTreeSet;
 
 const QUERY: &str = "how do I tie a bowline knot";
@@ -68,7 +68,7 @@ fn rows() -> Vec<Record> {
     ]
 }
 
-fn scan(queries: &[String]) -> rhebok::bench::footprint::Footprint {
+fn scan(queries: &[String]) -> rhebok::contexts::evaluation::footprint::Footprint {
     let mut scanner = Scanner::new(queries).unwrap();
     for r in rows() {
         scanner.push(&r.doc_id, &r.source_type, &r.text);
@@ -81,15 +81,10 @@ fn build(dir: &std::path::Path) -> Pack {
         .into_iter()
         .map(|r| (r, common::hash_vec(QUERY)))
         .collect();
-    Pack::build(
-        dir,
-        "fake@4",
-        4,
-        data,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
+    PackBuilder::new(dir, "fake@4", 4)
+        .rows(data)
+        .build()
+        .unwrap();
     Pack::open(dir, "fake@4", 4).unwrap()
 }
 
@@ -151,7 +146,9 @@ fn a_retriever_excluding_the_footprint_never_returns_it() {
         build(open_dir.path()),
         Box::new(common::FakeEmbedder::default()),
         "http://127.0.0.1:1".into(),
-    );
+    )
+    .build()
+    .unwrap();
     let all = chunks(&open);
     assert!(
         all.contains("session:1") && all.contains("author:2"),
@@ -163,7 +160,9 @@ fn a_retriever_excluding_the_footprint_never_returns_it() {
         Box::new(common::FakeEmbedder::default()),
         "http://127.0.0.1:1".into(),
     )
-    .excluding_rows(&found.rows);
+    .excluding_rows(&found.rows)
+    .build()
+    .unwrap();
     let got = chunks(&left_out);
     for gone in ["author:0", "author:1", "author:2", "session:1"] {
         assert!(!got.contains(gone), "{gone} came back: {got:?}");

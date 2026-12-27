@@ -1,10 +1,10 @@
-use crate::config::Config;
 use crate::contexts::memory::domain::confidence::DISABLED;
 use crate::contexts::memory::domain::error::MemoryNotFound;
 use crate::contexts::memory::domain::memory::{resolve_among, Filter, Memory};
 use crate::contexts::memory::infrastructure::memory_repository::{
     Change, Decision, MemoryRepository,
 };
+use crate::shared::domain::config::Config;
 use anyhow::Result;
 
 pub struct ForgetMemory {

@@ -192,7 +192,7 @@ fn web_documents_link_to_their_source_domain() {
 /// (`src/shared/infrastructure/store/mod.rs`), and DETACH DELETE removes edges in BOTH directions —
 /// so every `A -> B` edge dies when B is re-indexed. The incremental path then
 /// calls `resolve_links(&found.docs)` with only the CHANGED documents
-/// (`src/index.rs`, the `idx.resolve_links(&found.docs)` call), and
+/// (`src/contexts/corpus/infrastructure/reindex.rs`, the `idx.resolve_links(&found.docs)` call), and
 /// `resolve_links`' write loop is `for d in docs`, so it rebuilds edges FROM
 /// those documents only. Nothing recreates `A -> B`, because A did not change.
 ///
@@ -201,12 +201,12 @@ fn web_documents_link_to_their_source_domain() {
 /// loss is monotonic, since every re-index of a linked-to document drops more.
 ///
 /// `rhebok add` already carries this fix and its own measurement
-/// (`src/main.rs`: "Measured: A->B was 1, dropped to 0 after `rhebok add` of B").
+/// (`corpus/application/commands/add_document.rs`: "Measured: A->B was 1, dropped to 0 after `rhebok add` of B").
 /// The incremental path never got it.
 ///
 /// WHAT THIS TEST DOES AND DOES NOT PROVE. It reproduces the incremental
 /// path's CALL SHAPE — index only the changed document, then resolve links for
-/// only that document — rather than driving `reindex_swap_with`, which builds
+/// only that document — rather than driving `reindex`, which builds
 /// its own Ollama embedder and so cannot run offline. The fidelity that matters
 /// is passing B alone to both calls, exactly as the incremental path does.
 ///

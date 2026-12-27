@@ -19,7 +19,7 @@ pub fn path_beside(db: &Path) -> PathBuf {
 }
 
 pub fn default_path() -> PathBuf {
-    path_beside(&rhebok::config::Config::db_path())
+    path_beside(&rhebok::shared::domain::config::Config::db_path())
 }
 
 pub fn install(cx: &mut App, path: PathBuf) {

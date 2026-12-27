@@ -12,7 +12,7 @@ const TIERS = ["instant", "fast", "balanced", "thorough", "exhaustive"];
 //
 //   "real"       — the fused/injected columns. `weight_trace_and_gate`
 //                  multiplies in the ranking weight and records the trace
-//                  BEFORE applying the gate (src/retrieve/mod.rs), so this
+//                  BEFORE applying the gate (retrieval/infrastructure/retriever/mod.rs), so this
 //                  is the actual number `min_relevance` was compared
 //                  against — the one real gate decision.
 //   "pre-weight" — the vector column. Its `relevance` is a real cosine, but
@@ -20,7 +20,7 @@ const TIERS = ["instant", "fast", "balanced", "thorough", "exhaustive"];
 //                  ranking weight, so comparing it to the threshold is only
 //                  a preview of the real decision above.
 //   "unmeasured" — the bm25 and graph columns. Both stages set
-//                  `relevance: 0.0` at capture time (src/retrieve/mod.rs:630
+//                  `relevance: 0.0` at capture time (shared/domain/hit.rs
 //                  for bm25, src/shared/infrastructure/store/query.rs for graph expansion) because
 //                  neither retriever measures cosine similarity — "never
 //                  measured", not "dissimilar". The post-fusion measure

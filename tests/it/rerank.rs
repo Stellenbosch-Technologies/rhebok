@@ -1,5 +1,6 @@
-use rhebok::retrieve::rerank::Reranker;
+use rhebok::contexts::retrieval::rerank::Reranker;
 use rhebok::shared::domain::hit::Hit;
+use rhebok::shared::domain::scores::{FusionScore, Relevance};
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::thread;
@@ -16,8 +17,8 @@ fn hit(id: &str, text: &str, score: f32) -> Hit {
         // pass by accident just because the two fields happened to coincide.
         title: "d".into(),
         page_no: None,
-        score,
-        relevance: score / 2.0,
+        score: FusionScore::new(score),
+        relevance: Relevance::new(score / 2.0),
         source_type: "markdown".into(),
         inbound: 0,
         lifecycle: Default::default(),
@@ -266,11 +267,17 @@ fn mid_list_connection_death_leaves_every_score_and_relevance_pristine() {
     let input: Vec<Hit> = (0..5)
         .map(|i| hit(&i.to_string(), "t", 1.0 - i as f32 / 100.0))
         .collect();
-    let original: Vec<(f32, f32)> = input.iter().map(|h| (h.score, h.relevance)).collect();
+    let original: Vec<(f32, f32)> = input
+        .iter()
+        .map(|h| (h.score.value(), h.relevance.value()))
+        .collect();
 
     let out = r.rerank("query", input, 5);
 
-    let after: Vec<(f32, f32)> = out.iter().map(|h| (h.score, h.relevance)).collect();
+    let after: Vec<(f32, f32)> = out
+        .iter()
+        .map(|h| (h.score.value(), h.relevance.value()))
+        .collect();
     assert_eq!(
         after, original,
         "a mid-list failure must leave every score AND relevance exactly as it was, not a mixture of scales"
@@ -291,7 +298,7 @@ fn success_path_reorders_without_redefining_relevance() {
     let input = vec![hit("1", "a", 0.1), hit("2", "b", 0.2), hit("3", "c", 0.3)];
     let before: std::collections::HashMap<String, f32> = input
         .iter()
-        .map(|h| (h.chunk_id.clone(), h.relevance))
+        .map(|h| (h.chunk_id.clone(), h.relevance.value()))
         .collect();
 
     let out = r.rerank("query", input, 10);
@@ -300,14 +307,15 @@ fn success_path_reorders_without_redefining_relevance() {
         out.iter().map(|h| (h.chunk_id.as_str(), h)).collect();
 
     // Verdicts land on `score`, which is what ordering reads.
-    assert_eq!(by_id["1"].score, 1.0, "\"yes\" must score 1.0");
-    assert_eq!(by_id["2"].score, 0.0, "\"no\" must score 0.0");
-    assert_eq!(by_id["3"].score, 1.0, "\"yes\" must score 1.0");
+    assert_eq!(by_id["1"].score.value(), 1.0, "\"yes\" must score 1.0");
+    assert_eq!(by_id["2"].score.value(), 0.0, "\"no\" must score 0.0");
+    assert_eq!(by_id["3"].score.value(), 1.0, "\"yes\" must score 1.0");
 
     // Relevance is untouched — still the bi-encoder cosine it arrived with.
     for h in &out {
         assert_eq!(
-            h.relevance, before[&h.chunk_id],
+            h.relevance.value(),
+            before[&h.chunk_id],
             "rerank must not overwrite the cosine relevance the gate is calibrated against"
         );
     }

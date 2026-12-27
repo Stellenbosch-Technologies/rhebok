@@ -1,5 +1,5 @@
-use rhebok::embed::ollama::PrefixScheme;
-use rhebok::local::model::{LocalModel, OrtGemma, NATIVE_DIMS};
+use rhebok::contexts::embedding::local_model::model::{LocalModel, OrtGemma, NATIVE_DIMS};
+use rhebok::contexts::embedding::ollama::PrefixScheme;
 use std::path::PathBuf;
 
 #[derive(serde::Deserialize)]
@@ -34,7 +34,10 @@ fn cosine(a: &[f32], b: &[f32]) -> f32 {
 #[test]
 fn the_reference_fixture_holds_raw_native_vectors_for_a_query_and_documents() {
     let fixture = reference();
-    assert_eq!(fixture.model, rhebok::embed::choice::GEMMA.model);
+    assert_eq!(
+        fixture.model,
+        rhebok::contexts::embedding::choice::GEMMA.model
+    );
     assert!(!fixture.ollama_version.is_empty());
     assert_eq!(fixture.texts.len(), fixture.vectors.len());
     assert_eq!(fixture.texts.len(), fixture.kinds.len());
