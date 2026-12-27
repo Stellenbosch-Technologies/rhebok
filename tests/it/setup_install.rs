@@ -1122,7 +1122,7 @@ fn an_install_over_a_running_mcp_server_says_it_still_runs_the_previous_binary()
         "a server started from another binary is not this install's to report: {warning}"
     );
     assert!(
-        rhebok::contexts::corpus::pid_is_alive(installed.0.id()),
+        rhebok::shared::infrastructure::processes::pid_is_alive(installed.0.id()),
         "install must not stop a running server"
     );
 

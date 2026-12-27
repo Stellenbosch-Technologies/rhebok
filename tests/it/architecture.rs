@@ -5,11 +5,7 @@ use std::path::{Path, PathBuf};
 
 const HOMES: &[(&str, &str)] = &[
     ("main.rs", "interfaces"),
-    ("dashboard.rs", "interfaces"),
-    ("index.rs", "corpus"),
-    ("memory.rs", "memory"),
     ("lib.rs", "composition"),
-    ("composition.rs", "composition"),
     ("contexts/mod.rs", "composition"),
     ("shared/mod.rs", "composition"),
     ("shared/domain/", "shared/domain"),
@@ -89,17 +85,19 @@ fn home_of(file: &str) -> Option<String> {
         .map(|(_, home)| home.to_string())
 }
 
-fn misplaced(tree: &Tree, old: &[&str]) -> Vec<String> {
+const CRATE_ROOTS: &[&str] = &["lib.rs", "main.rs"];
+
+fn misplaced(tree: &Tree) -> Vec<String> {
     let in_new_structure = |file: &str| {
-        file == "composition.rs"
-            || ["contexts/", "shared/", "interfaces/"]
-                .iter()
-                .any(|folder| file.starts_with(folder))
+        ["contexts/", "shared/", "interfaces/"]
+            .iter()
+            .any(|folder| file.starts_with(folder))
     };
     tree.files()
         .into_iter()
         .filter(|file| {
-            home_of(file).is_none() || !(in_new_structure(file) || old.contains(&file.as_str()))
+            home_of(file).is_none()
+                || !(in_new_structure(file) || CRATE_ROOTS.contains(&file.as_str()))
         })
         .collect()
 }
@@ -500,9 +498,9 @@ const NAMED_ELSEWHERE: &[&str] = &[
     "contexts/installation/infrastructure/uninstall.rs: lock",
     "contexts/installation/infrastructure/update.rs: lock",
     "contexts/projects/infrastructure/trust.rs: json.tmp",
-    "index.rs: lock",
-    "index.rs: lock.reclaim.{}.{}",
-    "index.rs: lock.{}.{}",
+    "shared/infrastructure/index_lock.rs: lock",
+    "shared/infrastructure/index_lock.rs: lock.reclaim.{}.{}",
+    "shared/infrastructure/index_lock.rs: lock.{}.{}",
     "shared/infrastructure/log_file.rs: log.1",
 ];
 
@@ -711,29 +709,20 @@ impl Fixture {
 
 #[test]
 fn every_source_file_has_a_home() {
-    let old: Vec<&str> = include_str!("architecture/old_files.txt").lines().collect();
-    let tree = Tree::of("src");
-    let files = tree.files();
-    let misplaced = misplaced(&tree, &old);
-    let gone: Vec<_> = old
-        .iter()
-        .filter(|old| !files.iter().any(|file| file == *old))
-        .collect();
+    let misplaced = misplaced(&Tree::of("src"));
     assert!(
         misplaced.is_empty(),
         "put new code in src/contexts, src/shared or src/interfaces; \
          see \"Where new code goes\" in CLAUDE.md: {misplaced:?}"
     );
-    assert!(
-        gone.is_empty(),
-        "moved, so delete these lines from tests/it/architecture/old_files.txt: {gone:#?}"
-    );
 }
 
 #[test]
-fn a_new_file_in_an_old_place_or_an_unknown_context_is_misplaced() {
+fn a_file_beside_the_structure_or_in_an_unknown_context_is_misplaced() {
     let fixture = Fixture::new(&[
         ("lib.rs", ""),
+        ("lib/brand_new.rs", ""),
+        ("main.rs", ""),
         ("composition.rs", ""),
         ("helpers.rs", ""),
         ("index.rs", ""),
@@ -744,11 +733,14 @@ fn a_new_file_in_an_old_place_or_an_unknown_context_is_misplaced() {
         ("interfaces/cli/mod.rs", ""),
     ]);
     assert_eq!(
-        misplaced(&fixture.tree(), &["lib.rs", "index.rs"]),
+        misplaced(&fixture.tree()),
         [
+            "composition.rs",
             "contexts/billing/mod.rs",
             "helpers.rs",
-            "index/brand_new.rs"
+            "index.rs",
+            "index/brand_new.rs",
+            "lib/brand_new.rs"
         ]
     );
 }
@@ -771,21 +763,11 @@ fn a_visibility_is_not_a_dependency_but_the_item_after_it_is_scanned() {
 }
 
 #[test]
-fn no_context_gains_a_dependency_the_table_does_not_allow() {
-    let known: BTreeSet<String> = include_str!("architecture/violations.txt")
-        .lines()
-        .map(str::to_string)
-        .collect();
+fn no_context_has_a_dependency_the_table_does_not_allow() {
     let found = listed(&Tree::of("src").dependencies());
-    let new: Vec<_> = found.difference(&known).collect();
-    let gone: Vec<_> = known.difference(&found).collect();
     assert!(
-        new.is_empty(),
-        "new forbidden dependencies; see \"Where new code goes\" in CLAUDE.md: {new:#?}"
-    );
-    assert!(
-        gone.is_empty(),
-        "fixed, so delete these lines from tests/it/architecture/violations.txt: {gone:#?}"
+        found.is_empty(),
+        "forbidden dependencies; see \"Where new code goes\" in CLAUDE.md: {found:#?}"
     );
 }
 
@@ -874,26 +856,24 @@ fn the_scan_resolves_super_through_files_and_inline_modules() {
 }
 
 #[test]
-fn nothing_outside_interfaces_uses_interfaces_or_composition() {
+fn nothing_outside_interfaces_uses_interfaces() {
     let fixture = Fixture::new(&[
-        ("lib.rs", "use crate::interfaces::cli::FromComposition;"),
-        ("composition.rs", ""),
+        ("lib.rs", "use crate::interfaces::cli::FromTheRoot;"),
         (
             "shared/domain/hit.rs",
             "use crate::contexts::memory::FromShared;",
         ),
-        ("interfaces/cli/mod.rs", "use crate::composition::Allowed;"),
+        ("interfaces/cli/mod.rs", ""),
         (
             "contexts/memory/mod.rs",
-            "use crate::{composition::A, interfaces::cli::B, shared::domain::hit::Allowed};",
+            "use crate::{interfaces::cli::B, shared::domain::hit::Allowed};",
         ),
     ]);
     assert_eq!(
         fixture.forbidden_paths(),
         [
-            "composition::A",
             "interfaces::cli::B",
-            "interfaces::cli::FromComposition",
+            "interfaces::cli::FromTheRoot",
             "contexts::memory::FromShared",
         ]
     );
@@ -902,26 +882,23 @@ fn nothing_outside_interfaces_uses_interfaces_or_composition() {
 #[test]
 fn a_name_imported_first_and_used_later_is_still_a_dependency() {
     let fixture = Fixture::new(&[
-        (
-            "lib.rs",
-            "pub mod contexts; pub mod index; pub mod dashboard;",
-        ),
-        ("index.rs", ""),
-        ("dashboard.rs", ""),
+        ("lib.rs", "pub mod contexts; pub mod interfaces;"),
+        ("contexts/corpus/mod.rs", ""),
+        ("interfaces/http/mod.rs", ""),
         (
             "contexts/backup/infrastructure/snapshot.rs",
-            "use crate::dashboard;
-             use crate::index as corpus;
-             use crate::index::IndexLock;
-             fn a() { dashboard::serve(); corpus::reindex_swap(); IndexLock::acquire(); }",
+            "use crate::interfaces::http;
+             use crate::contexts::corpus as documents;
+             use crate::contexts::corpus::Indexer;
+             fn a() { http::serve(); documents::run_index(); Indexer::new(); }",
         ),
     ]);
     assert_eq!(
         fixture.forbidden(),
         [
-            "src/contexts/backup/infrastructure/snapshot.rs -> corpus: index::IndexLock",
-            "src/contexts/backup/infrastructure/snapshot.rs -> corpus: index::reindex_swap",
-            "src/contexts/backup/infrastructure/snapshot.rs -> interfaces: dashboard::serve",
+            "src/contexts/backup/infrastructure/snapshot.rs -> corpus: contexts::corpus::Indexer",
+            "src/contexts/backup/infrastructure/snapshot.rs -> corpus: contexts::corpus::run_index",
+            "src/contexts/backup/infrastructure/snapshot.rs -> interfaces: interfaces::http::serve",
         ]
     );
 }
@@ -930,40 +907,21 @@ fn a_name_imported_first_and_used_later_is_still_a_dependency() {
 fn a_dependency_reads_the_same_through_an_import_and_through_a_full_path() {
     let listed = |line: &str| {
         Fixture::new(&[
-            ("lib.rs", "pub mod contexts; pub mod index;"),
-            ("index.rs", ""),
+            ("lib.rs", "pub mod contexts;"),
+            ("contexts/corpus/mod.rs", ""),
             ("contexts/backup/infrastructure/snapshot.rs", line),
         ])
         .forbidden()
     };
-    let expected = ["src/contexts/backup/infrastructure/snapshot.rs -> corpus: index::IndexLock"];
+    let expected =
+        ["src/contexts/backup/infrastructure/snapshot.rs -> corpus: contexts::corpus::Indexer"];
     assert_eq!(
-        listed("fn a() { crate::index::IndexLock::acquire() }"),
+        listed("fn a() { crate::contexts::corpus::Indexer::new() }"),
         expected
     );
     assert_eq!(
-        listed("use crate::index::IndexLock; fn a() { IndexLock::acquire() }"),
+        listed("use crate::contexts::corpus::Indexer; fn a() { Indexer::new() }"),
         expected
-    );
-}
-
-#[test]
-fn a_new_file_beside_an_old_module_file_can_be_listed_as_old() {
-    let fixture = Fixture::new(&[
-        ("lib.rs", ""),
-        ("index.rs", ""),
-        ("index/show_sizes.rs", ""),
-    ]);
-    assert_eq!(
-        misplaced(&fixture.tree(), &["lib.rs", "index.rs"]),
-        ["index/show_sizes.rs"]
-    );
-    assert_eq!(
-        misplaced(
-            &fixture.tree(),
-            &["lib.rs", "index.rs", "index/show_sizes.rs"]
-        ),
-        Vec::<String>::new()
     );
 }
 
@@ -1006,23 +964,6 @@ fn a_query_that_runs_a_command_handler_of_any_context_is_reported() {
         broken_layers(&fixture.tree()),
         [format!("src/{file}: query-writes: IndexCorpusHandler")]
     );
-}
-
-#[test]
-fn production_code_does_not_use_the_facades_kept_for_old_callers() {
-    let dependencies = Tree::of("src").dependencies();
-    for facade in ["memory", "dashboard"] {
-        let users: Vec<String> = dependencies
-            .iter()
-            .filter(|d| d.file != format!("{facade}.rs") && is_within(&d.path, facade))
-            .map(Dependency::to_string)
-            .collect();
-        assert!(
-            users.is_empty(),
-            "src/{facade}.rs only forwards old names; use crate::contexts or crate::interfaces: \
-             {users:#?}"
-        );
-    }
 }
 
 #[test]

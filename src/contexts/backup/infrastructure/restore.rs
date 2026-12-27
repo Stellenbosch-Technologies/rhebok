@@ -7,8 +7,9 @@ use crate::contexts::backup::manifest::{
 };
 use crate::contexts::backup::remote::Remote;
 use crate::contexts::backup::snapshot;
-use crate::contexts::{corpus, memory};
+use crate::contexts::memory;
 use crate::shared::domain::config::{Config, EmbedConfig};
+use crate::shared::infrastructure::index_lock::IndexLock;
 use crate::shared::infrastructure::index_paths::IndexPaths;
 use crate::shared::infrastructure::{files, sha256};
 use anyhow::{anyhow, bail, Context, Result};
@@ -358,7 +359,7 @@ fn restore_index(
         let unpacked = work.join("db");
         snapshot::unpack_index(&archive, &unpacked)?;
 
-        let _lock = corpus::IndexLock::acquire(&db).ok_or_else(|| {
+        let _lock = IndexLock::acquire(&db).ok_or_else(|| {
             anyhow!("`rhebok index` is running; wait for it to finish before restoring the index")
         })?;
         files::publish_shadow(&db, &unpacked)?;

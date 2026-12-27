@@ -19,6 +19,7 @@ pub mod pdf_error;
 pub mod prehook_config;
 pub mod project_rules;
 pub mod remote_embed;
+pub mod repo_project;
 pub mod scores;
 pub mod session_agent;
 pub mod skip;

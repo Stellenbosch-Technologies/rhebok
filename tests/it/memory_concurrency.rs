@@ -1,7 +1,8 @@
 use crate::common;
 
-use rhebok::contexts::corpus::IndexLock;
-use rhebok::memory::{list_at, pack_dir, store_dir, Filter, MemoryKind};
+use crate::common::memory::list_at;
+use rhebok::contexts::memory::{pack_dir, store_dir, Filter, MemoryKind};
+use rhebok::shared::infrastructure::index_lock::IndexLock;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -190,7 +191,7 @@ impl Race {
 }
 
 fn memory_in(home: &Path) -> PathBuf {
-    rhebok::memory::root(&home.join("db"))
+    rhebok::contexts::memory::root(&home.join("db"))
 }
 
 fn copy_store(from: &Path, to: &Path) {

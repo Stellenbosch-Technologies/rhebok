@@ -481,7 +481,7 @@ fn the_backup_lock_is_separate_from_the_index_lock() {
     std::fs::create_dir_all(&db).unwrap();
     let _backup = BackupLock::acquire(&db).unwrap();
     assert!(
-        rhebok::contexts::corpus::IndexLock::acquire(&db).is_some(),
+        rhebok::shared::infrastructure::index_lock::IndexLock::acquire(&db).is_some(),
         "holding the backup lock must not hold the index lock"
     );
 }

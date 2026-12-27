@@ -599,13 +599,13 @@ fn a_repo_that_still_has_a_br8n_project_file_is_found() {
     std::fs::create_dir_all(&nested).unwrap();
 
     assert_eq!(
-        rhebok::contexts::projects::find_repo_file(&nested),
+        rhebok::shared::infrastructure::repo_project_file::find_repo_file(&nested),
         Some(repo.join(".br8n/project.toml"))
     );
 
     write(&repo.join(".rhebok/project.toml"), "name = \"new\"\n");
     assert_eq!(
-        rhebok::contexts::projects::find_repo_file(&nested),
+        rhebok::shared::infrastructure::repo_project_file::find_repo_file(&nested),
         Some(repo.join(".rhebok/project.toml"))
     );
 }

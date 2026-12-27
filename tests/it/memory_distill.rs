@@ -1,11 +1,11 @@
 use crate::common;
 use rhebok::shared::domain::session_agent::SessionAgent;
 
+use crate::common::memory::{distill_pending_at, distill_session_at, list_at};
 use rhebok::contexts::corpus::loaders::transcript::SessionRoots;
-use rhebok::memory::distill::{
-    build_prompt, candidates, distill_input, distill_pending_at, distill_session_at, Known,
+use rhebok::contexts::memory::{
+    build_prompt, candidates, distill_input, Filter, Known, MemoryKind, Outcome,
 };
-use rhebok::memory::{list_at, Filter, MemoryKind, Outcome};
 use rhebok::shared::domain::config::Config;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -191,13 +191,13 @@ fn a_fresh_query_marker_skips_the_automatic_run_and_a_dead_ollama_latches() {
     let mut c = cfg("http://127.0.0.1:1");
     c.memory.distill_idle_secs = 60;
     let report =
-        rhebok::memory::distill::distill_pending_with(&root, &c, &roots(dir.path()), &db, 5, true)
+        crate::common::memory::distill_pending_with(&root, &c, &roots(dir.path()), &db, 5, true)
             .unwrap();
     assert!(report.skipped_idle);
     assert_eq!(report.distilled, 0);
     drop(marker);
     let report =
-        rhebok::memory::distill::distill_pending_with(&root, &c, &roots(dir.path()), &db, 5, true)
+        crate::common::memory::distill_pending_with(&root, &c, &roots(dir.path()), &db, 5, true)
             .unwrap();
     assert!(!report.skipped_idle);
     assert!(report.latched.is_some(), "a connection error must latch");
@@ -302,7 +302,7 @@ fn a_distill_model_that_was_never_pulled_stops_the_run_with_the_fix() {
     assert!(why.contains("distill_episodes = false"), "{why}");
     let err = distill_session_at(&root, &c, &fixture_root().1).unwrap_err();
     assert!(
-        err.downcast_ref::<rhebok::memory::distill::DistillModelMissing>()
+        err.downcast_ref::<rhebok::contexts::memory::DistillModelMissing>()
             .is_some(),
         "{err:#}"
     );

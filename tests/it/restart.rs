@@ -67,7 +67,7 @@ fn reaped(mut child: std::process::Child) -> u32 {
 }
 
 fn alive(pid: u32) -> bool {
-    rhebok::contexts::corpus::pid_is_alive(pid)
+    rhebok::shared::infrastructure::processes::pid_is_alive(pid)
 }
 
 fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
@@ -185,14 +185,15 @@ fn restart_stops_a_running_index_and_starts_it_again_with_the_same_arguments() {
     );
     let _old = KillOnDrop(old);
     wait_for("the index to take the lock", || {
-        rhebok::contexts::corpus::IndexLock::holder(&db) == Some(old)
+        rhebok::shared::infrastructure::index_lock::IndexLock::holder(&db) == Some(old)
     });
 
     let (ok, out) = sandbox.restart();
     let deadline = Instant::now() + Duration::from_secs(30);
     let mut new = None;
     while new.is_none() && Instant::now() < deadline {
-        new = rhebok::contexts::corpus::IndexLock::holder(&db).filter(|pid| *pid != old);
+        new = rhebok::shared::infrastructure::index_lock::IndexLock::holder(&db)
+            .filter(|pid| *pid != old);
         std::thread::sleep(Duration::from_millis(50));
     }
     let argv = new.and_then(rhebok::contexts::installation::restart::argv_of);

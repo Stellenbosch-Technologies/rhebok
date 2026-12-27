@@ -1,4 +1,5 @@
 use crate::shared::infrastructure::index_paths::IndexPaths;
+use crate::shared::infrastructure::processes::pid_is_alive;
 
 /// Prevents two `rhebok index` runs at once.
 ///
@@ -84,7 +85,7 @@ fn pidfile_holder(file: &std::path::Path) -> Option<u32> {
     std::fs::read_to_string(file)
         .ok()
         .and_then(|s| s.trim().parse::<u32>().ok())
-        .filter(|pid| pid_alive(*pid))
+        .filter(|pid| pid_is_alive(*pid))
 }
 
 struct StagedPidfile(std::path::PathBuf);
@@ -117,7 +118,6 @@ impl IndexLock {
     }
 }
 
-/// Public wrapper so the CLI can discard a progress file left by a dead run.
 pub(crate) struct BackfillMarker(std::path::PathBuf);
 
 impl BackfillMarker {
@@ -149,41 +149,10 @@ pub fn an_index_run_is_in_progress(db: &std::path::Path) -> bool {
     IndexLock::is_held(db) || backfill_is_running(db)
 }
 
-pub fn pid_is_alive(pid: u32) -> bool {
-    pid_alive(pid)
-}
-
 impl Drop for IndexLock {
     fn drop(&mut self) {
         if file_id(&self.0) == self.1 {
             let _ = std::fs::remove_file(&self.0);
         }
     }
-}
-
-/// Is a process with this pid running?
-///
-/// Errs toward "alive": a false negative steals the lock from a running
-/// indexer, which is the failure this whole mechanism exists to prevent, while
-/// a false positive only makes the next run skip.
-#[cfg(unix)]
-pub(crate) fn pid_alive(pid: u32) -> bool {
-    // Signal 0 performs error checking without sending a signal.
-    if unsafe { libc::kill(pid as i32, 0) } == 0 {
-        return true;
-    }
-    // EPERM means the process EXISTS but belongs to another user — we are not
-    // permitted to signal it. Treating that as dead let one user's `rhebok`
-    // reclaim a lock another user's live indexer was holding. Only ESRCH ("no
-    // such process") actually means dead.
-    std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
-}
-
-/// Without `kill`, liveness cannot be probed. Returning `false` here declared
-/// every lock stale, so the lock did nothing at all on these platforms;
-/// returning `true` makes a crashed run require one manual lockfile deletion
-/// instead of silently allowing concurrent writers.
-#[cfg(not(unix))]
-pub(crate) fn pid_alive(_pid: u32) -> bool {
-    true
 }

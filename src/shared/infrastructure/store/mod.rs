@@ -112,7 +112,7 @@ mod tests {
     use super::*;
     use crate::shared::domain::model::{Chunk, Document, SourceType};
 
-    /// `backfill_vectors` (`index.rs`) is resumable ONLY because
+    /// `backfill_vectors` (`backfill.rs`) is resumable ONLY because
     /// `chunks_without_vectors` re-derives its answer from the store on every
     /// call — never from anything held in memory across calls. This pins
     /// that directly: embed one of three pending chunks, then confirm the

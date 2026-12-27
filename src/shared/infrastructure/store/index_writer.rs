@@ -274,7 +274,7 @@ impl IndexWriter {
     }
 
     /// Fills in the vector for a chunk published with none — phase 2 of an
-    /// asynchronous index (`backfill_vectors` in `index.rs`). Touches only
+    /// asynchronous index (`backfill_vectors` in `backfill.rs`). Touches only
     /// `embedding`; text, hashes and every edge are left exactly as phase 1
     /// wrote them.
     ///

@@ -1,8 +1,8 @@
 use crate::contexts::embedding;
 use crate::contexts::projects::domain::project::{is_transcript, SliceManifest};
-use crate::contexts::projects::infrastructure::resolve_project::scope_definitions;
 use crate::shared::domain::config;
 use crate::shared::domain::project_rules::SLICE_FILE;
+use crate::shared::infrastructure::project_scopes::scope_definitions;
 use crate::shared::infrastructure::{clock, pack};
 use anyhow::{bail, Context as _, Result};
 use std::path::Path;

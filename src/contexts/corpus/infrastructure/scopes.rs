@@ -1,7 +1,7 @@
-use crate::contexts::corpus::IndexLock;
-use crate::contexts::projects;
 use crate::shared::domain::config::Config;
+use crate::shared::infrastructure::index_lock::IndexLock;
 use crate::shared::infrastructure::pack;
+use crate::shared::infrastructure::project_scopes::scope_definitions;
 use crate::shared::infrastructure::store::IndexReader;
 use anyhow::{Context, Result};
 
@@ -18,14 +18,14 @@ pub fn rescope(cfg: &Config) -> Result<usize> {
 }
 
 pub(crate) fn rescope_if_stale(cfg: &Config, live: &std::path::Path) -> Result<()> {
-    if !pack::scope::current(live, &projects::scope_definitions(cfg)) {
+    if !pack::scope::current(live, &scope_definitions(cfg)) {
         rescope_at(cfg, live)?;
     }
     Ok(())
 }
 
 fn rescope_at(cfg: &Config, live: &std::path::Path) -> Result<usize> {
-    let defs = projects::scope_definitions(cfg);
+    let defs = scope_definitions(cfg);
     let tags = IndexReader::open(live, cfg.embed.dimensions)
         .context("rescope: no index to scope — run `rhebok index` first")?
         .document_tags()?;
@@ -36,7 +36,7 @@ fn rescope_at(cfg: &Config, live: &std::path::Path) -> Result<usize> {
 pub(crate) fn write_scopes(dir: &std::path::Path, store: &IndexReader, cfg: &Config) {
     let written = store
         .document_tags()
-        .and_then(|tags| pack::scope::write_beside(dir, &tags, &projects::scope_definitions(cfg)));
+        .and_then(|tags| pack::scope::write_beside(dir, &tags, &scope_definitions(cfg)));
     if let Err(e) = written {
         eprintln!("rhebok: project scopes were not written ({e:#}); run `rhebok project rescope`");
     }

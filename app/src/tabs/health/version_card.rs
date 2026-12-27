@@ -3,7 +3,7 @@ use gpui_kit::*;
 
 use crate::widgets::baseline;
 use crate::widgets::css_box::css_box;
-use rhebok::dashboard::core::version::Version;
+use rhebok::contexts::installation::version::Version;
 
 use crate::backend::{describe, run_backend};
 use crate::tabs::health::POLL;

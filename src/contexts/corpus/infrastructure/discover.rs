@@ -359,7 +359,7 @@ fn consider_into(
     //
     // `yield_to_queries` does not compound: every worker polls the SAME
     // filesystem predicate and returns within one 100ms poll of the marker
-    // going stale, which the embed pool at index.rs:414 already demonstrates
+    // going stale, which the embed pool in `indexer.rs` already demonstrates
     // with four workers. What used to break the contract was the LENGTH of a
     // unit — one uninterruptible OCR call of minutes, during which parking
     // meant nothing. Phase 1 no longer recognizes, so every unit here is a

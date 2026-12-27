@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use rhebok::dashboard::core::agents::{AgentList, AgentRequest};
+use rhebok::contexts::agents::{AgentList, AgentRequest};
 use serde_json::Value;
 
 use crate::backend::run_backend;

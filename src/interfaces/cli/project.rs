@@ -3,6 +3,7 @@ use crate::contexts::settings::change_settings;
 use crate::contexts::{corpus, projects};
 use crate::shared::domain::config::Config;
 use crate::shared::domain::config_patch;
+use crate::shared::infrastructure::project_trust::trust_store_path;
 use anyhow::Result;
 use clap::Subcommand;
 
@@ -105,7 +106,7 @@ fn show(cfg: &Config, cwd: Option<std::path::PathBuf>) -> Result<()> {
 }
 
 fn trust(cfg: &Config, path: std::path::PathBuf) -> Result<()> {
-    let file = projects::trust_in(&projects::trust_store_path(), &path)?;
+    let file = projects::trust_in(&trust_store_path(), &path)?;
     println!(
         "trusted {}; editing it untrusts it until you run this again",
         file.display()

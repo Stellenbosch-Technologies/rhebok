@@ -1,5 +1,5 @@
-use crate::contexts::projects::infrastructure::resolve_project::all_projects;
 use crate::shared::domain::config;
+use crate::shared::infrastructure::project_scopes::all_projects;
 use anyhow::Result;
 
 pub fn chat_instructions(cfg: &config::Config, name: &str) -> Result<String> {

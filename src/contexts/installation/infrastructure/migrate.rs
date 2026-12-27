@@ -138,7 +138,7 @@ fn move_legacy_dirs(paths: &Paths, config_path: &Path, r: &mut MigrationReport) 
             continue;
         }
         for db in [old.join("db"), old.join("memory/db")] {
-            if crate::contexts::corpus::IndexLock::is_held(&db) {
+            if crate::shared::infrastructure::index_lock::IndexLock::is_held(&db) {
                 bail!(
                     "a br8n index or memory write is running in {}; wait for it to finish, then run `rhebok install` again",
                     old.display()

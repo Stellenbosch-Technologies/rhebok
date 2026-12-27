@@ -1164,7 +1164,7 @@ fn a_graph_expanded_transcript_chunk_decays_with_its_document() {
     let store = IndexWriter::open(dir.path(), 4).unwrap();
     let pack_dir = dir.path().join("pack");
     std::fs::create_dir_all(&pack_dir).unwrap();
-    let two_years_ago = rhebok::memory::now_secs() - 730 * 86_400;
+    let two_years_ago = rhebok::shared::infrastructure::clock::now_secs() - 730 * 86_400;
     let usage: rhebok::shared::domain::usage::Map = [(
         transcript.id.clone(),
         rhebok::shared::domain::usage::Usage {

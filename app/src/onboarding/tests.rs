@@ -8,13 +8,12 @@ use gpui_kit::{
     px, size, AppContext, Bounds, Entity, Point, SharedString, TestAppContext, WindowBounds,
     WindowHandle, WindowOptions,
 };
-use rhebok::contexts::agents::Change;
-use rhebok::dashboard::core::agents::{AgentChanged, AgentList};
-use rhebok::dashboard::core::config::ConfigView;
-use rhebok::dashboard::core::graph::{Graph, Node};
-use rhebok::dashboard::core::index::{IndexRun, IndexRunView, IndexStarted};
-use rhebok::dashboard::core::stats::{Stats, Tiers};
-use rhebok::dashboard::core::DashboardError;
+use rhebok::contexts::agents::{AgentChanged, AgentList, Change};
+use rhebok::contexts::corpus::index_runs::{IndexRun, IndexRunView, IndexStarted};
+use rhebok::contexts::diagnostics::graph::{Graph, Node};
+use rhebok::contexts::diagnostics::stats::{Stats, Tiers};
+use rhebok::contexts::settings::ConfigView;
+use rhebok::shared::domain::dashboard_error::DashboardError;
 use serde_json::{json, Value};
 
 use super::{
@@ -608,7 +607,7 @@ fn a_folder_is_checked_added_and_saved_before_the_next_step(cx: &mut TestAppCont
     let backend = fixture(0, &[]);
     backend
         .config_check
-        .set(Ok(rhebok::dashboard::core::config::ConfigChecked {
+        .set(Ok(rhebok::contexts::settings::ConfigChecked {
             errors: Vec::new(),
             blocking: Vec::new(),
         }));
@@ -725,7 +724,7 @@ fn a_conflict_reread_checks_the_pending_folder_again(cx: &mut TestAppContext) {
     let backend = fixture(0, &[]);
     backend
         .config_check
-        .set(Ok(rhebok::dashboard::core::config::ConfigChecked {
+        .set(Ok(rhebok::contexts::settings::ConfigChecked {
             errors: Vec::new(),
             blocking: Vec::new(),
         }));
@@ -745,7 +744,7 @@ fn a_conflict_reread_checks_the_pending_folder_again(cx: &mut TestAppContext) {
     let missing = "sources: ~/notes does not exist";
     backend
         .config_check
-        .set(Ok(rhebok::dashboard::core::config::ConfigChecked {
+        .set(Ok(rhebok::contexts::settings::ConfigChecked {
             errors: vec![rhebok::shared::domain::field_error::FieldError::new(
                 "sources", missing,
             )],

@@ -5,9 +5,9 @@ use gpui_kit::base::Root;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{point, px, AppContext, Entity, SharedString, TestAppContext, WindowHandle};
 use rhebok::contexts::evaluation::bench::BenchTier;
-use rhebok::dashboard::core::config::{set_embed_endpoint, ConfigView, EmbedEndpoint};
-use rhebok::dashboard::core::embed::EmbedTest;
-use rhebok::dashboard::core::DashboardError;
+use rhebok::contexts::installation::embed_setup::EmbedTest;
+use rhebok::contexts::settings::{set_embed_endpoint, ConfigView, EmbedEndpoint};
+use rhebok::shared::domain::dashboard_error::DashboardError;
 use rhebok::shared::domain::field_error::FieldError;
 use serde_json::json;
 use toml::Value;
@@ -1010,7 +1010,7 @@ fn apply_to_form_turns_a_raw_edit_into_pending_rows(cx: &mut TestAppContext) {
         Some("3 unsaved changes")
     );
 
-    let saved = rhebok::dashboard::core::config::save(&folder.config(), pending.to_save(&etag));
+    let saved = rhebok::contexts::settings::save_config(&folder.config(), pending.to_save(&etag));
     assert!(saved.is_ok(), "{saved:?}");
     let written = std::fs::read_to_string(folder.config()).unwrap();
     assert!(written.contains("# keep me"), "{written}");

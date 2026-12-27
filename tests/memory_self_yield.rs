@@ -1,6 +1,7 @@
 mod common;
 
-use rhebok::memory::{edit_at, remember_at, MemoryKind, Origin, Outcome, Remember};
+use crate::common::memory::{edit_at, remember_at, Remember};
+use rhebok::contexts::memory::{MemoryKind, Origin, Outcome};
 use rhebok::shared::domain::config::Config;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;

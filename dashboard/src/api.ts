@@ -51,7 +51,7 @@ export type DocumentDetail = {
 /// Thrown by `j` on a non-OK response. Carries the HTTP status so callers can
 /// tell a store hiccup (503, already retried once) apart from anything else —
 /// the same distinction the server draws between a transient store error and
-/// a stable embedding-outage payload (see `dashboard.rs::search`).
+/// a stable embedding-outage payload (see `explain_search.rs`).
 export class ApiError extends Error {
   status: number;
   stableReason: string | null;

@@ -22,8 +22,8 @@ use std::time::Duration;
 use gpui_kit::base::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use rhebok::dashboard::core::config::{ConfigChecked, EmbedEndpoint};
-use rhebok::dashboard::core::DashboardError;
+use rhebok::contexts::settings::{ConfigChecked, EmbedEndpoint};
+use rhebok::shared::domain::dashboard_error::DashboardError;
 use rhebok::shared::domain::field_error::FieldError;
 use serde_json::Value as Json;
 

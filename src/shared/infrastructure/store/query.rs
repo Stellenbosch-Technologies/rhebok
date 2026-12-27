@@ -220,7 +220,7 @@ impl IndexReader {
     /// edge somewhere else.
     ///
     /// This changes no number today, and that is an induction over the three
-    /// call sites rather than a measurement of the live index: `index.rs`
+    /// call sites rather than a measurement of the live index: `indexer_links.rs`
     /// writes the literal `"wikilink"` and is the ONLY literal; compaction and
     /// `upsert_document`'s inbound-restore both propagate a `kind` they read
     /// back out of the store. So no edge can carry another kind unless some
@@ -229,7 +229,7 @@ impl IndexReader {
     /// effect the day a second literal ships.
     ///
     /// `pack.links` needs no separate fix — it is built FROM this map
-    /// (`index.rs`), so both backends move together, which they must:
+    /// (`reindex.rs`, `compact.rs`), so both backends move together, which they must:
     /// `Authority::Store` and `Authority::Pack` are two paths to one number,
     /// and a divergence between them would be invisible (the pack path is
     /// taken at tiers 0-1, the store path at 2-4, so one query would weight a
@@ -256,7 +256,7 @@ impl IndexReader {
     /// real vault — silently reads back as `Current` instead of `Proposed`.
     ///
     /// `inbound` is supplied by the caller rather than read here. Both
-    /// `index.rs` call sites already compute `inbound_link_counts()` for
+    /// call sites, `reindex.rs` and `compact.rs`, already compute `inbound_link_counts()` for
     /// `pack.links` and would otherwise call it again for this map — two
     /// reads of the same table that could in principle disagree, with
     /// nothing to say which one the published pack's authority weighting and

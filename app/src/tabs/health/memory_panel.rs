@@ -1,7 +1,7 @@
 use gpui_kit::*;
 
 use crate::widgets::baseline;
-use rhebok::dashboard::core::stats::Stats;
+use rhebok::contexts::diagnostics::stats::Stats;
 
 use crate::theme::{Tokens, Type};
 use crate::widgets::panel::Panel;

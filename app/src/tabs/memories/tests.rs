@@ -7,12 +7,12 @@ use gpui_kit::{
     px, size, AppContext, Bounds, Entity, Point, SharedString, TestAppContext, WindowBounds,
     WindowHandle, WindowOptions,
 };
-use rhebok::dashboard::core::memories::{Memories as MemoryList, MemoryView};
-use rhebok::dashboard::core::memory_write::{DeleteOutcome, SaveOutcome};
-use rhebok::dashboard::core::search::{MemoryReach, ReachedDocument};
-use rhebok::dashboard::core::stats::{Stats, Tiers};
-use rhebok::dashboard::core::DashboardError;
-use rhebok::memory::{Memory, MemoryFacts, MemoryKind, Origin};
+use rhebok::contexts::diagnostics::stats::{Stats, Tiers};
+use rhebok::contexts::memory::view_memories::{Memories as MemoryList, MemoryView};
+use rhebok::contexts::memory::write_requests::{DeleteOutcome, SaveOutcome};
+use rhebok::contexts::memory::{Memory, MemoryFacts, MemoryKind, Origin};
+use rhebok::contexts::retrieval::reach_of_memory::{MemoryReach, ReachedDocument};
+use rhebok::shared::domain::dashboard_error::DashboardError;
 
 use super::list::row_id;
 use super::{
@@ -218,12 +218,12 @@ fn an_empty_store_says_so_and_offers_new(cx: &mut TestAppContext) {
 fn a_disabled_store_shows_its_reason_and_try_again_reloads(cx: &mut TestAppContext) {
     let disabled = fixture(MemoryList {
         memories: Vec::new(),
-        unavailable: Some(rhebok::memory::DISABLED.to_string()),
+        unavailable: Some(rhebok::contexts::memory::DISABLED.to_string()),
     });
     let (window, _, _) = open(cx, disabled.clone());
     assert_eq!(
         label(cx, window, "memories-unavailable").as_deref(),
-        Some(rhebok::memory::DISABLED)
+        Some(rhebok::contexts::memory::DISABLED)
     );
     assert!(label(cx, window, "memories-new").is_none());
     let listed = disabled.memories.calls();

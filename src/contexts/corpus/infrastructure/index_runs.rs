@@ -1,7 +1,9 @@
 use crate::contexts::corpus;
 use crate::shared::domain::config::Config;
 use crate::shared::domain::dashboard_error::DashboardError;
+use crate::shared::infrastructure::index_lock::IndexLock;
 use crate::shared::infrastructure::index_paths::IndexPaths;
+use crate::shared::infrastructure::processes::pid_is_alive;
 use crate::shared::infrastructure::{files, log_file, own_binary};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -64,7 +66,7 @@ fn write_record(db: &Path, record: &Record) -> anyhow::Result<()> {
 pub fn run_status(db: &Path) -> IndexRunView {
     let reaping = reaping();
     let run = read_record(db).map(|mut r| {
-        if !r.finished && !reaping.contains(&r.pid) && !corpus::pid_is_alive(r.pid) {
+        if !r.finished && !reaping.contains(&r.pid) && !pid_is_alive(r.pid) {
             r.finished = true;
             r.ok = None;
             r.code = None;
@@ -82,7 +84,7 @@ pub fn run_status(db: &Path) -> IndexRunView {
 }
 
 fn an_index_is_running(db: &Path) -> bool {
-    corpus::IndexLock::is_held(db) || progress().is_ok_and(|p| p.is_running())
+    IndexLock::is_held(db) || progress().is_ok_and(|p| p.is_running())
 }
 
 fn write_outcome(db: &Path, pid: u32, ok: bool, code: Option<i32>) {
@@ -220,7 +222,7 @@ pub(crate) fn progress_at(path: &std::path::Path) -> Progress {
     let Ok(running) = serde_json::from_str::<RunningProgress>(&raw) else {
         return idle;
     };
-    if corpus::pid_is_alive(running.pid) {
+    if pid_is_alive(running.pid) {
         Progress::Running(running)
     } else {
         idle

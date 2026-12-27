@@ -1,6 +1,6 @@
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use rhebok::dashboard::core::embed::EmbedTest;
+use rhebok::contexts::installation::embed_setup::EmbedTest;
 use rhebok::shared::domain::field_error::FieldError;
 use serde_json::Value as Json;
 
@@ -691,7 +691,7 @@ pub fn embedding_section(ctx: &Ctx, local: &EmbedLocal, cx: &App) -> Vec<AnyElem
 
 #[cfg(test)]
 mod tests {
-    use rhebok::dashboard::core::embed::EmbedTest;
+    use rhebok::contexts::installation::embed_setup::EmbedTest;
     use serde_json::json;
 
     use super::{choice_summary, result_text};

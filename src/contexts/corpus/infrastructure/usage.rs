@@ -1,8 +1,8 @@
-use crate::contexts::corpus;
 use crate::shared::domain::hit;
 use crate::shared::domain::usage::{Map, Usage};
 use crate::shared::infrastructure::clock;
 use crate::shared::infrastructure::index_paths::IndexPaths;
+use crate::shared::infrastructure::processes::pid_is_alive;
 use anyhow::Result;
 use std::collections::{BTreeSet, HashSet};
 use std::io::{Read, Write};
@@ -138,7 +138,7 @@ fn fold_batch(db: &Path, map: &mut Map, logs: &[PathBuf]) -> Result<usize> {
             .extension()
             .and_then(|s| s.to_str())
             .and_then(|s| s.parse().ok());
-        if pid.is_some_and(|pid| !corpus::pid_is_alive(pid)) {
+        if pid.is_some_and(|pid| !pid_is_alive(pid)) {
             let _ = std::fs::remove_file(path);
         }
     }

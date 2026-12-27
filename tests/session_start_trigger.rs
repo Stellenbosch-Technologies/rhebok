@@ -191,7 +191,7 @@ fn a_rate_limited_skip_says_which_source_and_how_long_ago() {
 struct Scratch {
     // Declared first so it drops first: the guard removes its own lock file,
     // which has to happen while the directory still exists.
-    _lock: rhebok::contexts::corpus::IndexLock,
+    _lock: rhebok::shared::infrastructure::index_lock::IndexLock,
     _dir: tempfile::TempDir,
     db: std::path::PathBuf,
     cfg: std::path::PathBuf,
@@ -214,7 +214,7 @@ fn scratch() -> Scratch {
     // with the `TempDir`, which is exactly the state guard 2 has to survive.
     let home = dir.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
-    let lock = rhebok::contexts::corpus::IndexLock::acquire(&db)
+    let lock = rhebok::shared::infrastructure::index_lock::IndexLock::acquire(&db)
         .expect("a fresh scratch lock must be free");
     Scratch {
         _lock: lock,
@@ -596,8 +596,8 @@ fn hook_stdout(s: &Scratch, stdin: &str) -> String {
 
 fn seed_lesson(s: &Scratch, id: &str, text: &str, project: Option<&str>) {
     use rhebok::shared::infrastructure::pack::records::Record;
-    let root = rhebok::memory::root(&s.db);
-    let dir = rhebok::memory::pack_dir(&root);
+    let root = rhebok::contexts::memory::root(&s.db);
+    let dir = rhebok::contexts::memory::pack_dir(&root);
     std::fs::create_dir_all(&dir).unwrap();
     let existing: Vec<(Record, Vec<f32>)> = if dir.join("pack.rec").exists() {
         let r = rhebok::shared::infrastructure::pack::records::Reader::open(&dir).unwrap();
@@ -621,11 +621,11 @@ fn seed_lesson(s: &Scratch, id: &str, text: &str, project: Option<&str>) {
             inbound: 0,
             lifecycle: Default::default(),
             last_used: None,
-            memory: Some(rhebok::memory::MemoryFacts {
-                kind: rhebok::memory::MemoryKind::Lesson,
+            memory: Some(rhebok::contexts::memory::MemoryFacts {
+                kind: rhebok::contexts::memory::MemoryKind::Lesson,
                 created: 1_756_684_800,
                 project: project.map(String::from),
-                origin: rhebok::memory::Origin::User,
+                origin: rhebok::contexts::memory::Origin::User,
                 confidence: 100,
                 session: None,
                 source_hash: None,
@@ -760,8 +760,8 @@ fn session_start_stays_silent_when_no_lesson_applies() {
 #[test]
 fn a_corrupt_lessons_pack_is_reported_in_the_log_not_swallowed() {
     let s = scratch();
-    let root = rhebok::memory::root(&s.db);
-    let dir = rhebok::memory::pack_dir(&root);
+    let root = rhebok::contexts::memory::root(&s.db);
+    let dir = rhebok::contexts::memory::pack_dir(&root);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("pack.rec"), b"{}").unwrap();
     std::fs::write(dir.join("pack.recidx"), [0u8; 3]).unwrap();

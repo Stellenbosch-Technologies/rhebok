@@ -1888,11 +1888,11 @@ fn a_record_without_memory_facts_serializes_exactly_as_before() {
 
 #[test]
 fn memory_facts_round_trip_through_the_record() {
-    let facts = rhebok::memory::MemoryFacts {
-        kind: rhebok::memory::MemoryKind::Lesson,
+    let facts = rhebok::contexts::memory::MemoryFacts {
+        kind: rhebok::contexts::memory::MemoryKind::Lesson,
         created: 1_757_000_000,
         project: None,
-        origin: rhebok::memory::Origin::User,
+        origin: rhebok::contexts::memory::Origin::User,
         confidence: 100,
         session: None,
         source_hash: None,

@@ -1,9 +1,12 @@
 use crate::common;
 
-use rhebok::memory::{
-    edit_at, export_at, forget_at, import_at, lessons_block_at, list_at, memory_id, rebuild_at,
-    remember_at, render_lessons, summary_title, uri_for, Filter, Memory, MemoryAmbiguous,
-    MemoryFacts, MemoryKind, MemoryNotFound, Origin, Outcome, Remember, MAX_TEXT_CHARS,
+use crate::common::memory::{
+    edit_at, export_at, forget_at, import_at, lessons_block_at, list_at, rebuild_at, remember_at,
+    Remember,
+};
+use rhebok::contexts::memory::{
+    memory_id, render_lessons, summary_title, uri_for, Filter, Memory, MemoryAmbiguous,
+    MemoryFacts, MemoryKind, MemoryNotFound, Origin, Outcome, MAX_TEXT_CHARS,
 };
 use rhebok::shared::domain::config::{Config, MemoryConfig, Weights};
 use rhebok::shared::domain::model::SourceType;
@@ -228,7 +231,7 @@ fn a_saved_memory_is_in_the_pack_immediately() {
     assert_eq!(all[0].id, id);
     assert_eq!(all[0].facts.kind, MemoryKind::Lesson);
     assert_eq!(all[0].text, "Never comment code unless asked.");
-    assert!(rhebok::memory::pack_dir(&root)
+    assert!(rhebok::contexts::memory::pack_dir(&root)
         .join("pack.manifest")
         .exists());
 }
@@ -313,7 +316,7 @@ fn a_near_duplicate_lesson_replaces_its_predecessor() {
     .unwrap_err();
     assert!(err.to_string().contains("ollama down"), "{err:#}");
     let store = rhebok::shared::infrastructure::store::IndexWriter::open(
-        &rhebok::memory::store_dir(&root),
+        &rhebok::contexts::memory::store_dir(&root),
         4,
     )
     .unwrap();
@@ -386,7 +389,7 @@ fn bounds_and_the_confidence_gate_reject_before_touching_the_store() {
         Outcome::Rejected(_)
     ));
     assert!(
-        !rhebok::memory::store_dir(&root).exists(),
+        !rhebok::contexts::memory::store_dir(&root).exists(),
         "a rejected write must not create the store"
     );
 }
@@ -421,7 +424,7 @@ fn an_embedder_failure_leaves_store_and_pack_untouched() {
     )
     .unwrap();
     let manifest_before =
-        std::fs::read(rhebok::memory::pack_dir(&root).join("pack.manifest")).unwrap();
+        std::fs::read(rhebok::contexts::memory::pack_dir(&root).join("pack.manifest")).unwrap();
     let err = remember_at(
         &root,
         &cfg4(),
@@ -432,7 +435,7 @@ fn an_embedder_failure_leaves_store_and_pack_untouched() {
     assert!(err.to_string().contains("ollama down"), "{err:#}");
     assert_eq!(list_at(&root, &Filter::default()).unwrap().len(), 1);
     assert_eq!(
-        std::fs::read(rhebok::memory::pack_dir(&root).join("pack.manifest")).unwrap(),
+        std::fs::read(rhebok::contexts::memory::pack_dir(&root).join("pack.manifest")).unwrap(),
         manifest_before
     );
 }
@@ -480,7 +483,7 @@ fn forgetting_the_last_memory_removes_the_pack_entirely() {
         panic!()
     };
     forget_at(&root, &cfg4(), &id).unwrap();
-    assert!(!rhebok::memory::pack_dir(&root).exists());
+    assert!(!rhebok::contexts::memory::pack_dir(&root).exists());
     assert!(list_at(&root, &Filter::default()).unwrap().is_empty());
 }
 
@@ -923,7 +926,7 @@ fn rebuild_re_embeds_every_memory_and_republishes() {
         lesson("Always squash before opening a PR."),
     )
     .unwrap();
-    let manifest_path = rhebok::memory::pack_dir(&root).join("pack.manifest");
+    let manifest_path = rhebok::contexts::memory::pack_dir(&root).join("pack.manifest");
     let before = std::fs::read(&manifest_path).unwrap();
     let before_mtime = std::fs::metadata(&manifest_path)
         .unwrap()
@@ -1494,7 +1497,7 @@ fn an_embedder_failure_during_an_edit_leaves_the_original_intact() {
     .unwrap_err();
     assert!(format!("{err:#}").contains("ollama down"), "{err:#}");
     let store = rhebok::shared::infrastructure::store::IndexWriter::open(
-        &rhebok::memory::store_dir(&root),
+        &rhebok::contexts::memory::store_dir(&root),
         4,
     )
     .unwrap();
@@ -1522,9 +1525,9 @@ fn an_outdated_memory_pack_is_republished_from_the_store_without_embedding() {
     )
     .unwrap();
     let dims = c.embed.dimensions;
-    assert!(!rhebok::memory::republish_an_outdated_pack_at(&root, dims).unwrap());
+    assert!(!crate::common::memory::republish_an_outdated_pack_at(&root, dims).unwrap());
 
-    let pack = rhebok::memory::pack_dir(&root);
+    let pack = rhebok::contexts::memory::pack_dir(&root);
     let manifest = pack.join("pack.manifest");
     let mut written: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
@@ -1535,7 +1538,7 @@ fn an_outdated_memory_pack_is_republished_from_the_store_without_embedding() {
         rhebok::shared::infrastructure::pack::open_pack_beside(&pack, &model_id, dims).is_err()
     );
 
-    assert!(rhebok::memory::republish_an_outdated_pack_at(&root, dims).unwrap());
+    assert!(crate::common::memory::republish_an_outdated_pack_at(&root, dims).unwrap());
     assert!(
         rhebok::shared::infrastructure::pack::open_pack_beside(&pack, &model_id, dims)
             .unwrap()
@@ -1544,7 +1547,7 @@ fn an_outdated_memory_pack_is_republished_from_the_store_without_embedding() {
     let all = list_at(&root, &Filter::default()).unwrap();
     assert_eq!(all.len(), 1);
     assert!(all[0].text.contains("unless asked"));
-    assert!(!rhebok::memory::republish_an_outdated_pack_at(&root, dims).unwrap());
+    assert!(!crate::common::memory::republish_an_outdated_pack_at(&root, dims).unwrap());
 }
 
 #[test]
@@ -1563,7 +1566,7 @@ fn a_memory_write_with_entities_on_leaves_the_memory_store_without_mentions_or_a
     .unwrap();
 
     let store = rhebok::shared::infrastructure::store::IndexReader::open(
-        &rhebok::memory::store_dir(&root),
+        &rhebok::contexts::memory::store_dir(&root),
         4,
     )
     .unwrap();
@@ -1746,7 +1749,7 @@ fn a_store_from_another_model_refuses_a_save_and_stays_unchanged() {
         lesson("Never comment code unless asked."),
     )
     .unwrap();
-    let manifest = rhebok::memory::pack_dir(&root).join("pack.manifest");
+    let manifest = rhebok::contexts::memory::pack_dir(&root).join("pack.manifest");
     let before = std::fs::read(&manifest).unwrap();
     let other = lesson("Squash the branch before the pull request opens.");
     remember_at(&root, &cfg4(), Box::new(AnotherModel), other).unwrap_err();
@@ -1774,7 +1777,7 @@ fn an_edit_embeds_again_when_the_stored_vectors_belong_to_other_text() {
     chunks[0].embed_text = "text an older version embedded".into();
     let vectors = vec![common::hash_vec("older"); chunks.len()];
     let store = rhebok::shared::infrastructure::store::IndexWriter::open(
-        &rhebok::memory::store_dir(&root),
+        &rhebok::contexts::memory::store_dir(&root),
         4,
     )
     .unwrap();
@@ -1795,11 +1798,11 @@ fn a_store_from_another_model_refuses_a_save_even_when_its_pack_is_gone() {
     let root = dir.path().join("memory");
     let first = lesson("Never comment code unless asked.");
     remember_at(&root, &cfg4(), fake(), first).unwrap();
-    std::fs::remove_dir_all(rhebok::memory::pack_dir(&root)).unwrap();
+    std::fs::remove_dir_all(rhebok::contexts::memory::pack_dir(&root)).unwrap();
     let other = lesson("Squash the branch before the pull request opens.");
     let refused = remember_at(&root, &cfg4(), Box::new(AnotherModel), other).unwrap_err();
     assert!(refused.to_string().contains("fake@4"), "{refused:#}");
-    let store = rhebok::memory::store_dir(&root);
+    let store = rhebok::contexts::memory::store_dir(&root);
     let store = rhebok::shared::infrastructure::store::IndexReader::open(&store, 4).unwrap();
     assert_eq!(store.count_documents().unwrap(), 1);
 }

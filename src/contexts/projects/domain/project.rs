@@ -1,14 +1,8 @@
 use crate::shared::domain::config;
-use crate::shared::domain::project_rules::{
-    validate_rules, MemoryScope, ProjectConfig, SliceConfig,
-};
+use crate::shared::domain::project_rules::{validate_rules, MemoryScope, ProjectConfig};
+use crate::shared::domain::repo_project::{repo_root, RepoProjectFile};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-
-pub const REPO_FILE: &str = ".rhebok/project.toml";
-
-pub const LEGACY_REPO_FILE: &str = ".br8n/project.toml";
 
 pub const REPO_KEYS: &[&str] = &[
     "name", "include", "exclude", "memories", "imports", "slices",
@@ -21,21 +15,6 @@ pub struct SliceManifest {
     pub documents: usize,
     pub chunks: usize,
     pub transcripts_left_out: usize,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RepoProjectFile {
-    pub name: String,
-    #[serde(default)]
-    pub include: Vec<String>,
-    #[serde(default)]
-    pub exclude: Vec<String>,
-    #[serde(default)]
-    pub memories: MemoryScope,
-    #[serde(default)]
-    pub imports: Vec<String>,
-    #[serde(default)]
-    pub slices: BTreeMap<String, SliceConfig>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -164,11 +143,4 @@ impl MemoryFilter {
 
 pub(crate) fn is_transcript(uri: &str) -> bool {
     uri.starts_with("claude-session://") || uri.starts_with("codex-session://")
-}
-
-pub(crate) fn repo_root(file: &Path) -> PathBuf {
-    file.parent()
-        .and_then(Path::parent)
-        .map(Path::to_path_buf)
-        .unwrap_or_default()
 }

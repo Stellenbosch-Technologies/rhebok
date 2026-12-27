@@ -1,6 +1,7 @@
-use crate::contexts::{corpus, memory};
+use crate::contexts::memory;
 use crate::shared::domain::config::Config;
 use crate::shared::infrastructure::files;
+use crate::shared::infrastructure::index_lock::IndexLock;
 use anyhow::{Context, Result};
 use flate2::read::GzDecoder;
 use flate2::{Compression, GzBuilder};
@@ -57,7 +58,7 @@ pub struct Archive {
 }
 
 pub fn copy_index_under_lock(db: &Path, staging: &Path) -> Result<()> {
-    let _lock = corpus::IndexLock::acquire(db).ok_or_else(|| {
+    let _lock = IndexLock::acquire(db).ok_or_else(|| {
         anyhow::anyhow!(
             "`rhebok index` is running; a database copied mid-index is torn. Try again once it finishes."
         )

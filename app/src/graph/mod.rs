@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui_kit::{point, Hsla, Pixels, Point, Size};
-use rhebok::dashboard::core::graph::{Graph, Node};
+use rhebok::contexts::diagnostics::graph::{Graph, Node};
 
 use crate::tabs::memories::sort_js;
 use crate::theme::GraphPalette;
