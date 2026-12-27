@@ -7,12 +7,12 @@
 // file happens to link this module in.
 #![allow(dead_code)]
 
-use rhebok::config::Config;
-use rhebok::embed::Embedder;
-use rhebok::index::Indexer;
-use rhebok::model::{Document, SourceType};
-use rhebok::retrieve::Retriever;
-use rhebok::store::Store;
+use rhebok::contexts::corpus::Indexer;
+use rhebok::contexts::embedding::Embedder;
+use rhebok::contexts::retrieval::Retriever;
+use rhebok::shared::domain::config::Config;
+use rhebok::shared::domain::model::{Document, SourceType};
+use rhebok::shared::infrastructure::store::IndexWriter;
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -272,7 +272,7 @@ pub fn fake_ollama_answering(
 /// `fake_ollama`, but every response is held for `delay` before it is written.
 ///
 /// Exists to force a `Profile::budget_ms` deadline deterministically: the
-/// pipeline's clock (`retrieve::run`'s `t0`) starts before the query embed
+/// pipeline's clock (`Retriever::run`'s `t0`) starts before the query embed
 /// call, so a delay here longer than the tier's budget guarantees
 /// `StageReport::degraded` without racing real hardware timing. `delay` must
 /// stay under the embed HTTP clients' own timeouts (`query_client` 4000ms,
@@ -431,12 +431,12 @@ pub fn hash_vec(s: &str) -> Vec<f32> {
     let v: Vec<f32> = (0..4)
         .map(|i| b.iter().skip(i).step_by(4).map(|x| *x as f32).sum())
         .collect();
-    rhebok::embed::normalize(v)
+    rhebok::contexts::embedding::normalize(v)
 }
 
 pub fn setup() -> (tempfile::TempDir, Indexer, Arc<AtomicUsize>) {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(dir.path(), 4).unwrap();
+    let store = IndexWriter::open(dir.path(), 4).unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
     let idx = Indexer::new(
         store,
@@ -460,7 +460,7 @@ pub fn setup_with_sources(
     sources: Vec<std::path::PathBuf>,
 ) -> (tempfile::TempDir, Indexer, Arc<AtomicUsize>) {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(dir.path(), 4).unwrap();
+    let store = IndexWriter::open(dir.path(), 4).unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
     let cfg = Config {
         sources,
@@ -488,19 +488,19 @@ pub fn rooted(dir: &tempfile::TempDir, name: &str) -> (std::path::PathBuf, Strin
 
 /// The two-document corpus from Task 15 (`retrieve_primitives.rs`'s `seeded()`),
 /// indexed into a fresh store and handed back as a `Retriever`. `Indexer` owns
-/// its `Store` outright (no way to hand it back), so indexing happens through a
-/// throwaway `Indexer` against the on-disk store, then a second `Store::open`
+/// its `IndexWriter` outright (no way to hand it back), so indexing happens through a
+/// throwaway `Indexer` against the on-disk store, then a second `IndexWriter::open`
 /// on the same directory hands a fresh handle to the `Retriever` once the first
 /// connection has been dropped.
 ///
 /// Carries a pack built from the same rows, attached with `with_pack`. BM25
-/// moved to the pack in schema version 3 — `Store::fts_search` always errors
+/// moved to the pack in schema version 3 — `IndexReader::fts_search` always errors
 /// now (see its doc comment) — so a store-only retriever could never run the
 /// `bm25` stage this fixture's callers gate on. A real index always publishes
-/// a pack alongside the store (`reindex_swap` builds one every run), so
+/// a pack alongside the store (`reindex` builds one every run), so
 /// attaching one here matches production; the store-fallback (no-pack) path
 /// this loses is exercised deliberately elsewhere by fixtures built without
-/// one, e.g. `Store::fts_search`'s own tests in `retrieve_primitives.rs`.
+/// one, e.g. `IndexReader::fts_search`'s own tests in `retrieve_primitives.rs`.
 pub fn retriever_with_corpus() -> (tempfile::TempDir, Retriever) {
     retriever_with_corpus_querying_with(Box::new(FakeEmbedder::default()))
 }
@@ -538,7 +538,7 @@ fn retriever_with_corpus_querying_with(
 ) -> (tempfile::TempDir, Retriever) {
     let dir = tempfile::tempdir().unwrap();
     {
-        let store = Store::open(dir.path(), 4).unwrap();
+        let store = IndexWriter::open(dir.path(), 4).unwrap();
         let idx = Indexer::new(
             store,
             Box::new(FakeEmbedder {
@@ -563,22 +563,19 @@ fn retriever_with_corpus_querying_with(
         ];
         idx.index_documents(&docs).unwrap();
     }
-    let store = Store::open(dir.path(), 4).unwrap();
+    let store = IndexWriter::open(dir.path(), 4).unwrap();
     let rows = store.all_rows_for_pack().unwrap();
     let pack_dir = dir.path().join("pack");
     std::fs::create_dir_all(&pack_dir).unwrap();
-    rhebok::pack::Pack::build(
-        &pack_dir,
-        "fake@4",
-        4,
-        rows,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
-    let pack = rhebok::pack::Pack::open(&pack_dir, "fake@4", 4).unwrap();
-    let retriever =
-        Retriever::new(store, embedder, "http://localhost:11434".into()).with_pack(Some(pack));
+    rhebok::shared::infrastructure::pack::PackBuilder::new(&pack_dir, "fake@4", 4)
+        .rows(rows)
+        .build()
+        .unwrap();
+    let pack = rhebok::shared::infrastructure::pack::Pack::open(&pack_dir, "fake@4", 4).unwrap();
+    let retriever = Retriever::from_store(store, embedder, "http://localhost:11434".into())
+        .with_pack(Some(pack))
+        .build()
+        .unwrap();
     (dir, retriever)
 }
 
@@ -586,28 +583,29 @@ fn retriever_with_corpus_querying_with(
 /// "nothing indexed yet" path every retrieval primitive degrades to.
 pub fn empty_retriever() -> (tempfile::TempDir, Retriever) {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(dir.path(), 4).unwrap();
+    let store = IndexWriter::open(dir.path(), 4).unwrap();
     let pack_dir = dir.path().join("pack");
     std::fs::create_dir_all(&pack_dir).unwrap();
-    rhebok::pack::Pack::build(
-        &pack_dir,
-        "fake@4",
-        4,
-        Vec::new(),
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
-    let pack = rhebok::pack::Pack::open(&pack_dir, "fake@4", 4).unwrap();
+    rhebok::shared::infrastructure::pack::PackBuilder::new(&pack_dir, "fake@4", 4)
+        .rows(Vec::new())
+        .build()
+        .unwrap();
+    let pack = rhebok::shared::infrastructure::pack::Pack::open(&pack_dir, "fake@4", 4).unwrap();
     let embedder = Box::new(FakeEmbedder {
         calls: Arc::new(AtomicUsize::new(0)),
         queries: Arc::new(AtomicUsize::new(0)),
     });
-    let retriever =
-        Retriever::new(store, embedder, "http://localhost:11434".into()).with_pack(Some(pack));
+    let retriever = Retriever::from_store(store, embedder, "http://localhost:11434".into())
+        .with_pack(Some(pack))
+        .build()
+        .unwrap();
     (dir, retriever)
 }
 
 pub fn dead_pid() -> u32 {
     i32::MAX as u32
+}
+
+pub fn legacy_chunk_vec_database() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/legacy-chunk-vec.kz")
 }

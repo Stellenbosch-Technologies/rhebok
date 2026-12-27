@@ -11,7 +11,8 @@ use std::time::Duration;
 use gpui_kit::*;
 
 use crate::widgets::baseline;
-use rhebok::dashboard::core::stats::{Progress, Stats};
+use rhebok::dashboard::core::index::Progress;
+use rhebok::dashboard::core::stats::Stats;
 
 use crate::backend::run_backend;
 use crate::shell::{Shell, TabId, TabShown};

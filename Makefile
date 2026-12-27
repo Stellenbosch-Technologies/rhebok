@@ -26,4 +26,4 @@ brew-linux:
 	scripts/homebrew-linux-test.sh
 
 test-hermes:
-	python3 -m unittest discover -s plugin/hermes/tests -v
+	python3 -m unittest discover -s integrations/hermes/tests -v

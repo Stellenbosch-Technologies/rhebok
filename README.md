@@ -42,8 +42,7 @@ has a local web dashboard for searching, exploring and configuring everything.
 
 Nothing leaves your machine unless you set it up to: embeddings run locally
 and there is no telemetry. rhebok itself goes online only to check daily for a
-newer release, to download its vector-search extension the first time it
-builds an index, to fetch the OCR model from ModelScope the first time it reads
+newer release, to fetch the OCR model from ModelScope the first time it reads
 a scanned PDF (oar-ocr only; Apple Vision on macOS downloads nothing),
 and to fetch pages you add with `rhebok add <url>`. If you turn them on, it
 also sends text to an embedding endpoint you choose and backs up to your own
@@ -75,25 +74,29 @@ S3 bucket or Google Drive.
 | | rhebok | claude-mem | mem0 | basic-memory | mcp-memory-service |
 |---|:-:|:-:|:-:|:-:|:-:|
 | Searches your notes on every message you send | ✅ ¹ | ❌ ² | ❌ ³ | ❌ ⁴ | ❌ ⁵ |
-| Reads the notes you already have | ✅ | ❌ | ❌ | ✅ | ✅ ⁶ |
-| Remembers your past chats with the agent | ✅ | ✅ | ✅ | ❌ ⁷ | ✅ |
+| Reads the notes you already have | ✅ | ❌ ⁶ | ❌ | ✅ | ✅ ⁷ |
+| Remembers your past chats with the agent | ✅ | ✅ | ✅ | ❌ ⁸ | ✅ |
 | Works without a cloud account | ✅ | ✅ | ❌ | ✅ | ✅ |
-| Tests how well it finds *your* notes | ✅ | ❌ | ❌ | ❌ ⁸ | ❌ |
+| Tests how well it finds *your* notes | ✅ | ❌ | ❌ | ❌ ⁹ | ❌ |
 
 1. It adds notes only when they are a good match, so most messages get none.
-2. Only when a session starts, unless you switch it on.
+2. Only when a session starts or the agent opens certain files, unless you
+   switch it on. Each message is checked only against rules the agent has
+   marked.
 3. Only on the first message.
 4. Only when a session starts.
 5. Only when a message sounds like it needs memory, such as "what did we
    decide".
-6. Only files you add to it.
-7. Only chats you export and import.
-8. Its test kit is built for public datasets.
+6. Not by default. A setting imports Markdown from folders you name.
+7. Only files you add to it.
+8. Only chats you export and import.
+9. Its test kit is built for public datasets.
 
-The others do things rhebok does not. claude-mem writes summaries of what
-your agent did. mem0 can keep your memory in the cloud. basic-memory lets the
-AI write your notes for you. [The full comparison](docs/comparison.md) has
-the details and a source for every answer, checked on 2026-11-20.
+The others do things rhebok does not. claude-mem records what your agent does
+and summarises it as you work. mem0 can keep your memory in the cloud.
+basic-memory lets the AI write your notes for you.
+[The full comparison](docs/comparison.md) has the details and a source for every
+answer, checked on 2026-11-20, and claude-mem again on 2026-12-24.
 
 ## Install
 
@@ -216,6 +219,8 @@ Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
   index to S3 or Google Drive
 - [Security model](docs/security-model.md): what can reach your prompts, and
   how to limit it
+- [Privacy policy](docs/privacy.md): what rhebok stores, what leaves your
+  machine, and how to delete it
 - [How rhebok compares](docs/comparison.md) with claude-mem, mem0,
   basic-memory and mcp-memory-service
 - [Troubleshooting](docs/troubleshooting.md)

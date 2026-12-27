@@ -28,8 +28,7 @@ permissions:
   contents: read
 
 # Tests never reach a live Ollama server or make live model calls; anything
-# that would need one is a unit test against a mock or is skipped. They are not
-# offline: the first store open downloads LadybugDB's vector extension.
+# that would need one is a unit test against a mock or is skipped.
 #
 # No RUSTFLAGS here. An env var overrides .cargo/config.toml entirely, and the
 # committed config now carries the correct per-target flags — including the
@@ -138,7 +137,7 @@ jobs:
           echo "sha=$MERGE_BASE" >> "$GITHUB_OUTPUT"
           echo "perf: merge base is $MERGE_BASE"
           git worktree add "$RUNNER_TEMP/perf-base" "$MERGE_BASE"
-          if grep -rqs 'fn run_reuse' "$RUNNER_TEMP/perf-base/src/bench"; then
+          if grep -rqs 'fn run_reuse' "$RUNNER_TEMP/perf-base/src"; then
             echo "comparable=true" >> "$GITHUB_OUTPUT"
           else
             echo "perf: the merge base has no bench --synthetic --reuse, so there is nothing to compare against; skipping both builds"

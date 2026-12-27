@@ -1,4 +1,4 @@
-use rhebok::setup::shell_path::{ShellProfile, MARK};
+use rhebok::shared::infrastructure::shell_path::{ShellProfile, MARK};
 use std::path::Path;
 
 fn profile(home: &Path, shell: &str) -> ShellProfile {

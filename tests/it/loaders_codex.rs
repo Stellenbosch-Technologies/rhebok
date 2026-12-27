@@ -1,12 +1,13 @@
 use crate::common;
+use rhebok::shared::domain::session_agent::SessionAgent;
 
-use rhebok::config::Config;
-use rhebok::index::{discover_stat_first_at, Deferral, Discovered, OcrPass};
-use rhebok::loaders::codex::{is_injected_context, CodexSessionLoader};
-use rhebok::loaders::transcript::{SessionAgent, SessionRoots};
+use rhebok::contexts::corpus::loaders::codex::{is_injected_context, CodexSessionLoader};
+use rhebok::contexts::corpus::loaders::transcript::SessionRoots;
+use rhebok::contexts::corpus::{discover_stat_first_at, Deferral, Discovered, OcrPass};
 use rhebok::memory::distill::{candidates, distill_input, distill_pending_at};
 use rhebok::memory::{list_at, Filter, MemoryKind};
-use rhebok::model::SourceType;
+use rhebok::shared::domain::config::Config;
+use rhebok::shared::domain::model::SourceType;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -241,7 +242,7 @@ fn injected_context_is_recognised_by_its_wrapper_not_its_words() {
 
 #[test]
 fn codex_home_follows_codex_home_and_falls_back_to_dot_codex() {
-    use rhebok::setup::agents::codex_home_from;
+    use rhebok::shared::infrastructure::codex_home::codex_home_from;
     let home = Path::new("/home/someone");
     assert_eq!(
         codex_home_from(Some("/srv/codex".into()), home),
@@ -428,8 +429,8 @@ fn a_finished_rollout_is_distilled_into_an_episode_keyed_by_its_session() {
 #[test]
 fn the_graph_names_the_agent_a_session_came_from() {
     let dir = tempfile::tempdir().unwrap();
-    let store = rhebok::store::Store::open(dir.path(), 4).unwrap();
-    let idx = rhebok::index::Indexer::new(
+    let store = rhebok::shared::infrastructure::store::IndexWriter::open(dir.path(), 4).unwrap();
+    let idx = rhebok::contexts::corpus::Indexer::new(
         store,
         Box::new(common::FakeEmbedder {
             calls: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -437,7 +438,9 @@ fn the_graph_names_the_agent_a_session_came_from() {
         }),
         Config::default(),
     );
-    let doc = |uri: &str, st: SourceType| rhebok::model::Document::new(st, uri, uri, "text body");
+    let doc = |uri: &str, st: SourceType| {
+        rhebok::shared::domain::model::Document::new(st, uri, uri, "text body")
+    };
     idx.index_documents(&[
         doc("codex-session:///s/rollout-a.jsonl", SourceType::Transcript),
         doc("claude-session:///p/b.jsonl", SourceType::Transcript),

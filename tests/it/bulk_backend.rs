@@ -64,7 +64,7 @@ impl Scratch {
             .join("models")
             .join("embeddinggemma-2");
         std::fs::create_dir_all(&dir).unwrap();
-        for file in rhebok::local::files::FILES {
+        for file in rhebok::contexts::embedding::local_model::files::FILES {
             std::fs::write(dir.join(file.local), b"").unwrap();
         }
     }
@@ -119,7 +119,7 @@ fn a_first_local_index_without_model_files_still_publishes_keyword_search() {
     let err = stderr(&out);
     assert!(!out.status.success(), "{err}");
     assert!(
-        err.contains(rhebok::embed::local::MODEL_FILES_MISSING_NOTE),
+        err.contains(rhebok::contexts::embedding::local::MODEL_FILES_MISSING_NOTE),
         "{err}"
     );
     assert!(
@@ -152,7 +152,7 @@ fn a_later_local_index_without_model_files_refuses_before_writing_anything() {
     let err = stderr(&out);
     assert!(!out.status.success(), "{err}");
     assert!(
-        err.contains(rhebok::embed::local::MODEL_FILES_MISSING_NOTE),
+        err.contains(rhebok::contexts::embedding::local::MODEL_FILES_MISSING_NOTE),
         "{err}"
     );
     assert_eq!(std::fs::read(s.db().join("pack.manifest")).unwrap(), before);
@@ -235,7 +235,8 @@ fn a_run_that_loses_the_index_lock_announces_and_records_nothing() {
     s.write_local_config("local");
     s.place_placeholder_model_files();
     std::fs::create_dir_all(s.db()).unwrap();
-    let _held = rhebok::index::IndexLock::acquire(&s.db()).expect("a fresh scratch lock");
+    let _held =
+        rhebok::contexts::corpus::IndexLock::acquire(&s.db()).expect("a fresh scratch lock");
     let out = s.run(&["index"]);
     let err = stderr(&out);
     assert!(err.contains("already running"), "{err}");

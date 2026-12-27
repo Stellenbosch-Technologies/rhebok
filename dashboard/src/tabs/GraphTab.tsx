@@ -256,7 +256,7 @@ export default function GraphTab({
   const tagsOf = selected && graph
     ? [...new Set(graph.edges.filter((e) => e.kind === "tagged" && e.from === selected.id).map((e) => e.to))].sort()
     : [];
-  // `graph_snapshot` (src/store/query.rs) already dedupes `(doc_id,
+  // `graph_snapshot` (src/shared/infrastructure/store/query.rs) already dedupes `(doc_id,
   // entity_id)` pairs server-side, via its own `seen_mentions` set, so this
   // document never receives more than one `mentions` edge per entity ID —
   // the per-CHUNK duplication this `new Set` was described as guarding

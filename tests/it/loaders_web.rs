@@ -1,5 +1,5 @@
-use rhebok::loaders::web::WebLoader;
-use rhebok::model::SourceType;
+use rhebok::contexts::corpus::loaders::web::WebLoader;
+use rhebok::shared::domain::model::SourceType;
 
 const PAGE: &str = r#"
 <html><head><title>Hybrid Search</title></head>

@@ -5,7 +5,7 @@ use std::sync::{Mutex, OnceLock};
 /// Guards the process-global `RHEBOK_DB` env var for the duration of any
 /// request that depends on it resolving to a particular database.
 ///
-/// `Config::db_path()` (and so `Store::open_existing`) reads `RHEBOK_DB`
+/// `Config::db_path()` (and so `IndexReader::open`) reads `RHEBOK_DB`
 /// fresh on every request, from whichever server thread happens to be
 /// handling it — see the doc comment on `server_over_temp_corpus`. That is
 /// fine as long as the value never changes. The store-unopenable test below
@@ -62,16 +62,18 @@ fn server_over_temp_corpus() -> std::net::SocketAddr {
         // once for the whole process, before any test reads them.
         unsafe { std::env::set_var("RHEBOK_CONFIG", &cfg_path) };
         unsafe { std::env::set_var("RHEBOK_DB", &db) };
-        let cfg = rhebok::config::Config::load();
+        let cfg = rhebok::shared::domain::config::Config::load();
         {
-            let store = rhebok::store::Store::open(&db, cfg.embed.dimensions).unwrap();
-            let idx = rhebok::index::Indexer::new(
+            let store =
+                rhebok::shared::infrastructure::store::IndexWriter::open(&db, cfg.embed.dimensions)
+                    .unwrap();
+            let idx = rhebok::contexts::corpus::Indexer::new(
                 store,
-                Box::new(rhebok::embed::OllamaEmbedder::new(&cfg.embed)),
+                Box::new(rhebok::contexts::embedding::OllamaEmbedder::new(&cfg.embed)),
                 cfg.clone(),
             );
-            let doc = rhebok::model::Document::new(
-                rhebok::model::SourceType::Markdown,
+            let doc = rhebok::shared::domain::model::Document::new(
+                rhebok::shared::domain::model::SourceType::Markdown,
                 "file:///n/a.md",
                 "Alpha",
                 "# Alpha\n\n## Pooling\n\nPgBouncer runs in transaction mode.",
@@ -80,18 +82,20 @@ fn server_over_temp_corpus() -> std::net::SocketAddr {
         }
 
         {
-            let model_id =
-                rhebok::embed::Embedder::model_id(&rhebok::embed::OllamaEmbedder::new(&cfg.embed));
-            let store = rhebok::store::Store::open_existing(&db, cfg.embed.dimensions).unwrap();
+            let model_id = rhebok::contexts::embedding::Embedder::model_id(
+                &rhebok::contexts::embedding::OllamaEmbedder::new(&cfg.embed),
+            );
+            let store =
+                rhebok::shared::infrastructure::store::IndexReader::open(&db, cfg.embed.dimensions)
+                    .unwrap();
             let rows = store.all_rows_for_pack().unwrap();
-            rhebok::pack::Pack::build(
+            rhebok::shared::infrastructure::pack::PackBuilder::new(
                 &db,
                 &model_id,
                 cfg.embed.dimensions,
-                rows,
-                &Default::default(),
-                &Default::default(),
             )
+            .rows(rows)
+            .build()
             .unwrap();
         }
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -130,28 +134,33 @@ fn stats_reports_the_real_index_and_unknown_api_paths_404() {
 fn stats_says_what_the_last_bench_measured_and_which_tier_each_surface_runs() {
     let addr = server_over_temp_corpus();
     let _guard = ENV_GUARD.lock().unwrap_or_else(|e| e.into_inner());
-    rhebok::bench::write_report(&rhebok::bench::BenchReport {
-        provenance: Some(rhebok::bench::Provenance {
-            golden_sha256: rhebok::bench::golden_sha256("[[case]]\nquery = \"q\"\n"),
-            cases: 41,
-            documents: Some(9),
-            chunks: Some(77),
-            memories: Some(0),
-            no_graph: Some(false),
-            project: None,
-            keep_footprint: Some(false),
-        }),
-        tiers: vec![rhebok::bench::BenchTier {
-            tier: "fast".into(),
-            recall_at_5: 0.5,
-            p50_ms: 40,
-            p95_ms: 90,
-            absent: vec![],
-        }],
-    })
+    rhebok::contexts::evaluation::bench::write_report(
+        &rhebok::contexts::evaluation::bench::BenchReport {
+            provenance: Some(rhebok::contexts::evaluation::bench::Provenance {
+                golden_sha256: rhebok::contexts::evaluation::bench::golden_sha256(
+                    "[[case]]\nquery = \"q\"\n",
+                ),
+                cases: 41,
+                documents: Some(9),
+                chunks: Some(77),
+                memories: Some(0),
+                no_graph: Some(false),
+                project: None,
+                keep_footprint: Some(false),
+            }),
+            tiers: vec![rhebok::contexts::evaluation::bench::BenchTier {
+                tier: "fast".into(),
+                recall_at_5: 0.5,
+                p50_ms: 40,
+                p95_ms: 90,
+                absent: vec![],
+            }],
+            several: vec![],
+        },
+    )
     .unwrap();
     let (status, body) = get(addr, "/api/stats");
-    std::fs::remove_file(rhebok::bench::report_path()).unwrap();
+    std::fs::remove_file(rhebok::contexts::evaluation::bench::report_path()).unwrap();
     assert_eq!(status, 200);
     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(v["bench"][0]["tier"], "fast");
@@ -177,10 +186,10 @@ fn stats_says_what_the_last_bench_measured_and_which_tier_each_surface_runs() {
 fn stats_list_the_pdfs_waiting_for_the_ocr_pass_apart_from_skipped_files() {
     let addr = server_over_temp_corpus();
     let _guard = ENV_GUARD.lock().unwrap_or_else(|e| e.into_inner());
-    let cfg = rhebok::config::Config::load();
-    let db = rhebok::config::Config::db_path();
+    let cfg = rhebok::shared::domain::config::Config::load();
+    let db = rhebok::shared::domain::config::Config::db_path();
     let set = |v: &str| {
-        rhebok::store::Store::open(&db, cfg.embed.dimensions)
+        rhebok::shared::infrastructure::store::IndexWriter::open(&db, cfg.embed.dimensions)
             .unwrap()
             .set_meta("ocr_pending", v)
             .unwrap()
@@ -198,15 +207,15 @@ fn stats_list_the_pdfs_waiting_for_the_ocr_pass_apart_from_skipped_files() {
 fn skipped_files_carry_their_kind_and_the_ignore_preview_counts_them() {
     let addr = server_over_temp_corpus();
     let _guard = ENV_GUARD.lock().unwrap_or_else(|e| e.into_inner());
-    let cfg = rhebok::config::Config::load();
-    let db = rhebok::config::Config::db_path();
+    let cfg = rhebok::shared::domain::config::Config::load();
+    let db = rhebok::shared::domain::config::Config::db_path();
     let skipped = serde_json::json!([
         { "path": "/h/p/s/subagents/workflows/wf_1/journal.jsonl", "kind": "empty", "detail": "empty transcript" },
         { "path": "/h/notes/locked.md", "kind": "unreadable", "detail": "reading: denied",
           "io": { "kind": "PermissionDenied", "os_error": 13 } },
     ]);
     let set = |v: &str| {
-        rhebok::store::Store::open(&db, cfg.embed.dimensions)
+        rhebok::shared::infrastructure::store::IndexWriter::open(&db, cfg.embed.dimensions)
             .unwrap()
             .set_meta("skipped", v)
             .unwrap()
@@ -341,7 +350,7 @@ fn search_endpoint_returns_200_with_an_error_payload_when_ollama_is_unreachable(
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         l.local_addr().unwrap()
     };
-    let mut cfg = rhebok::config::Config::load();
+    let mut cfg = rhebok::shared::domain::config::Config::load();
     cfg.embed.ollama_url = format!("http://{dead}");
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
@@ -364,18 +373,18 @@ fn a_fresh_empty_index_is_an_empty_answer_not_an_outage() {
     let addr = server_over_temp_corpus();
     let _guard = ENV_GUARD.lock().unwrap_or_else(|e| e.into_inner());
     let good_db = std::env::var("RHEBOK_DB").unwrap();
-    let cfg = rhebok::config::Config::load();
-    let model_id =
-        rhebok::embed::Embedder::model_id(&rhebok::embed::OllamaEmbedder::new(&cfg.embed));
+    let cfg = rhebok::shared::domain::config::Config::load();
+    let model_id = rhebok::contexts::embedding::Embedder::model_id(
+        &rhebok::contexts::embedding::OllamaEmbedder::new(&cfg.embed),
+    );
     let empty_db = tempfile::tempdir().unwrap();
-    rhebok::pack::Pack::build(
+    rhebok::shared::infrastructure::pack::PackBuilder::new(
         empty_db.path(),
         &model_id,
         cfg.embed.dimensions,
-        Vec::new(),
-        &Default::default(),
-        &Default::default(),
     )
+    .rows(Vec::new())
+    .build()
     .unwrap();
 
     // SAFETY: `_guard` holds ENV_GUARD for the whole window `RHEBOK_DB` names
@@ -402,7 +411,7 @@ fn a_fresh_empty_index_is_an_empty_answer_not_an_outage() {
 fn search_endpoint_returns_503_when_the_store_itself_is_unopenable() {
     // Proves the split Task 5's review fixed in `search()`: a store that
     // will not open (here: no index at the path `RHEBOK_DB` names — the same
-    // failure `Store::open_existing` returns during the shadow-swap rename
+    // failure `IndexReader::open` returns during the shadow-swap rename
     // window) must propagate to `json_result`'s 503 path, not get folded
     // into the 200 "embedding model unavailable" banner that's reserved for
     // embedding/retrieval failure. Before the fix, `search()` chained
@@ -453,11 +462,11 @@ fn search_endpoint_returns_503_when_the_store_itself_is_unopenable() {
 fn the_graph_api_reports_an_edges_real_kind_not_a_hardcoded_label() {
     let t = tempfile::tempdir().unwrap();
     let db = t.path().join("db");
-    let store = rhebok::store::Store::open(&db, 4).unwrap();
+    let store = rhebok::shared::infrastructure::store::IndexWriter::open(&db, 4).unwrap();
 
     for (id, title) in [("old", "Ant"), ("new", "Maven")] {
-        let mut d = rhebok::model::Document::new(
-            rhebok::model::SourceType::Markdown,
+        let mut d = rhebok::shared::domain::model::Document::new(
+            rhebok::shared::domain::model::SourceType::Markdown,
             &format!("file:///{id}.md"),
             title,
             "body",
@@ -537,11 +546,11 @@ fn document_endpoint_serves_one_document_and_names_a_missing_one() {
 fn document_detail_chunk_count_is_scoped_to_its_own_document() {
     let t = tempfile::tempdir().unwrap();
     let db = t.path().join("db");
-    let store = rhebok::store::Store::open(&db, 4).unwrap();
+    let store = rhebok::shared::infrastructure::store::IndexWriter::open(&db, 4).unwrap();
 
     for (id, title, n) in [("solo", "Solo", 1usize), ("busy", "Busy", 3usize)] {
-        let mut d = rhebok::model::Document::new(
-            rhebok::model::SourceType::Markdown,
+        let mut d = rhebok::shared::domain::model::Document::new(
+            rhebok::shared::domain::model::SourceType::Markdown,
             &format!("file:///{id}.md"),
             title,
             "body",
@@ -549,8 +558,8 @@ fn document_detail_chunk_count_is_scoped_to_its_own_document() {
         d.id = id.to_string();
         store.upsert_document(&d).unwrap();
         let chunks: Vec<_> = (0..n)
-            .map(|ord| rhebok::model::Chunk {
-                id: rhebok::model::Chunk::id(&d.id, ord as i64),
+            .map(|ord| rhebok::shared::domain::model::Chunk {
+                id: rhebok::shared::domain::model::Chunk::id(&d.id, ord as i64),
                 doc_id: d.id.clone(),
                 ord: ord as i64,
                 text: format!("chunk {ord}"),
@@ -765,7 +774,7 @@ fn version_reflects_the_cached_check() {
     let addr = server_over_temp_corpus();
     let _guard = ENV_GUARD.lock().unwrap_or_else(|e| e.into_inner());
     let root = root_of_shared_db();
-    rhebok::update::UpdateCheck {
+    rhebok::contexts::installation::update::UpdateCheck {
         installed: env!("CARGO_PKG_VERSION").into(),
         latest: Some("99.0.0".into()),
         url: Some("http://x/rel".into()),
@@ -783,7 +792,7 @@ fn version_reflects_the_cached_check() {
     assert_eq!(v["no_release"], false);
     assert!(v["update"].is_null());
 
-    rhebok::update::UpdateCheck {
+    rhebok::contexts::installation::update::UpdateCheck {
         installed: env!("CARGO_PKG_VERSION").into(),
         latest: None,
         url: None,
@@ -807,7 +816,7 @@ fn the_graph_carries_memory_nodes_and_their_real_edges() {
     let _guard = ENV_GUARD.lock().unwrap_or_else(|e| e.into_inner());
     let root = root_of_shared_db().join("memory");
     let _cleanup = RemoveOnDrop(root.clone());
-    let cfg = rhebok::config::Config::load();
+    let cfg = rhebok::shared::domain::config::Config::load();
 
     let mut scoped = rhebok::memory::Remember {
         kind: rhebok::memory::MemoryKind::Fact,
@@ -824,7 +833,7 @@ fn the_graph_carries_memory_nodes_and_their_real_edges() {
     rhebok::memory::remember_at(
         &root,
         &cfg,
-        Box::new(rhebok::embed::OllamaEmbedder::new(&cfg.embed)),
+        Box::new(rhebok::contexts::embedding::OllamaEmbedder::new(&cfg.embed)),
         scoped.clone(),
     )
     .unwrap();
@@ -835,7 +844,7 @@ fn the_graph_carries_memory_nodes_and_their_real_edges() {
     rhebok::memory::remember_at(
         &root,
         &cfg,
-        Box::new(rhebok::embed::OllamaEmbedder::new(&cfg.embed)),
+        Box::new(rhebok::contexts::embedding::OllamaEmbedder::new(&cfg.embed)),
         scoped,
     )
     .unwrap();
@@ -881,7 +890,8 @@ fn the_graph_carries_memory_nodes_and_their_real_edges() {
     );
 
     let edges = v["edges"].as_array().unwrap();
-    let want_session = rhebok::model::Document::new_id("claude-session:///tmp/sess-alpha.jsonl");
+    let want_session =
+        rhebok::shared::domain::model::Document::new_id("claude-session:///tmp/sess-alpha.jsonl");
     assert!(
         edges
             .iter()
@@ -908,11 +918,11 @@ fn memory_reach_reports_what_one_memory_pulls_in() {
     let _env = EmbedEnvCleared::new();
     let root = root_of_shared_db().join("memory");
     let _cleanup = RemoveOnDrop(root.clone());
-    let cfg = rhebok::config::Config::load();
+    let cfg = rhebok::shared::domain::config::Config::load();
     let out = rhebok::memory::remember_at(
         &root,
         &cfg,
-        Box::new(rhebok::embed::OllamaEmbedder::new(&cfg.embed)),
+        Box::new(rhebok::contexts::embedding::OllamaEmbedder::new(&cfg.embed)),
         rhebok::memory::Remember {
             kind: rhebok::memory::MemoryKind::Fact,
             text: "PgBouncer runs in transaction mode in this deployment.".into(),
@@ -1250,7 +1260,9 @@ impl RestoreConfig {
 impl Drop for RestoreConfig {
     fn drop(&mut self) {
         std::fs::write(&self.path, &self.original).unwrap();
-        let _ = std::fs::remove_file(rhebok::env_file::env_path(&self.path));
+        let _ = std::fs::remove_file(rhebok::shared::infrastructure::env_file::env_path(
+            &self.path,
+        ));
     }
 }
 
@@ -1279,7 +1291,11 @@ fn write_private(path: &std::path::Path, text: &str) {
 fn an_update_child_that_crashes_is_reaped_and_the_next_update_is_accepted() {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
-    let paths = rhebok::setup::Paths::at(dir.path(), Vec::new(), dir.path().join("claude"));
+    let paths = rhebok::shared::infrastructure::install_paths::Paths::at(
+        dir.path(),
+        Vec::new(),
+        dir.path().join("claude"),
+    );
     let cli = dir.path().join("crashing-rhebok");
     let script = format!(
         "#!/bin/sh\nprintf '{{\"pid\":%s,\"started_at\":0,\"from\":\"0.1.0\",\"to\":\"0.2.0\",\"phase\":\"downloading\",\"message\":\"\",\"done\":false,\"ok\":null}}' \"$$\" > '{}'\nexit 3\n",
@@ -1339,7 +1355,11 @@ fn update_cli(dir: &std::path::Path, name: &str, body: &str) -> std::path::PathB
 #[test]
 fn a_second_update_is_refused_while_the_first_child_has_not_reported_yet() {
     let dir = tempfile::tempdir().unwrap();
-    let paths = rhebok::setup::Paths::at(dir.path(), Vec::new(), dir.path().join("claude"));
+    let paths = rhebok::shared::infrastructure::install_paths::Paths::at(
+        dir.path(),
+        Vec::new(),
+        dir.path().join("claude"),
+    );
     let cli = update_cli(dir.path(), "slow-rhebok", "sleep 3");
 
     let first =
@@ -1361,7 +1381,11 @@ fn a_second_update_is_refused_while_the_first_child_has_not_reported_yet() {
 #[test]
 fn an_update_child_that_fails_before_it_reports_is_reported_as_failed() {
     let dir = tempfile::tempdir().unwrap();
-    let paths = rhebok::setup::Paths::at(dir.path(), Vec::new(), dir.path().join("claude"));
+    let paths = rhebok::shared::infrastructure::install_paths::Paths::at(
+        dir.path(),
+        Vec::new(),
+        dir.path().join("claude"),
+    );
     let cli = update_cli(dir.path(), "refusing-rhebok", "exit 4");
 
     let started = rhebok::dashboard::core::update::start(&paths, &cli).expect("the update starts");
@@ -1387,7 +1411,7 @@ fn an_update_child_that_fails_before_it_reports_is_reported_as_failed() {
 
     std::fs::write(
         &paths.update_status,
-        serde_json::json!({ "pid": 9_999_999, "started_at": rhebok::update::now() + 5, "from": "0.1.0", "to": "0.2.0", "phase": "done", "message": "updated", "done": true, "ok": true }).to_string(),
+        serde_json::json!({ "pid": 9_999_999, "started_at": rhebok::contexts::installation::update::now() + 5, "from": "0.1.0", "to": "0.2.0", "phase": "done", "message": "updated", "done": true, "ok": true }).to_string(),
     )
     .unwrap();
     let later = rhebok::dashboard::core::update::status_now(&paths).unwrap();
@@ -1408,7 +1432,7 @@ fn the_config_view_shows_file_effective_and_defaults_and_never_a_secret() {
     text.push_str("token = \"sk-config-sentinel\"\n\n[backup.s3]\nbucket = \"b\"\nregion = \"r\"\naws_secret_access_key = \"sk-aws-sentinel\"\n");
     std::fs::write(&restore.path, &text).unwrap();
     write_private(
-        &rhebok::env_file::env_path(&restore.path),
+        &rhebok::shared::infrastructure::env_file::env_path(&restore.path),
         "RHEBOK_EMBED_URL=http://127.0.0.1:1\nRHEBOK_EMBED_MODEL=wire-model\nRHEBOK_EMBED_TOKEN=sk-env-sentinel\n",
     );
 
@@ -1421,7 +1445,10 @@ fn the_config_view_shows_file_effective_and_defaults_and_never_a_secret() {
     let v = json(&body);
     assert_eq!(v["path"], restore.path.display().to_string());
     assert_eq!(v["exists"], true);
-    assert_eq!(v["etag"], rhebok::config::edit::etag_of(Some(&text)));
+    assert_eq!(
+        v["etag"],
+        rhebok::contexts::settings::edit::etag_of(Some(&text))
+    );
     assert_eq!(v["secrets"]["embed.token"], "set");
     assert_eq!(v["endpoint"]["backend"], "remote");
     assert_eq!(v["endpoint"]["url"], "http://127.0.0.1:1");
@@ -1496,11 +1523,11 @@ fn saving_the_config_checks_the_etag_and_the_values_and_keeps_a_backup() {
     );
     assert_eq!(
         json(&body)["etag"],
-        rhebok::config::edit::etag_of(Some(&written))
+        rhebok::contexts::settings::edit::etag_of(Some(&written))
     );
     assert_eq!(json(&body)["effective"]["hook"]["threshold"], 0.7);
     assert_eq!(
-        std::fs::read(rhebok::config::edit::backup_path(&restore.path)).unwrap(),
+        std::fs::read(rhebok::contexts::settings::edit::backup_path(&restore.path)).unwrap(),
         restore.original
     );
 
@@ -1508,11 +1535,11 @@ fn saving_the_config_checks_the_etag_and_the_values_and_keeps_a_backup() {
     assert_eq!(status, 409, "a stale etag must not overwrite: {body}");
     assert_eq!(
         json(&body)["etag"],
-        rhebok::config::edit::etag_of(Some(&written))
+        rhebok::contexts::settings::edit::etag_of(Some(&written))
     );
     assert_eq!(std::fs::read_to_string(&restore.path).unwrap(), written);
 
-    let fresh = rhebok::config::edit::etag_of(Some(&written));
+    let fresh = rhebok::contexts::settings::edit::etag_of(Some(&written));
     let bad = serde_json::json!({ "etag": fresh, "set": { "hook.quality": 9 } }).to_string();
     let (status, body) = post_body(addr, "/api/config", Some(&origin), &bad);
     assert_eq!(status, 422, "{body}");
@@ -1530,7 +1557,9 @@ fn config_writes_refuse_a_foreign_origin() {
     let addr = server_over_temp_corpus();
     let _guard = ENV_GUARD.lock().unwrap_or_else(|e| e.into_inner());
     let restore = RestoreConfig::take();
-    let etag = rhebok::config::edit::etag_of(Some(std::str::from_utf8(&restore.original).unwrap()));
+    let etag = rhebok::contexts::settings::edit::etag_of(Some(
+        std::str::from_utf8(&restore.original).unwrap(),
+    ));
     let save = serde_json::json!({ "etag": etag, "set": { "hook.threshold": 0.7 } }).to_string();
     for path in [
         "/api/config",
@@ -1544,7 +1573,7 @@ fn config_writes_refuse_a_foreign_origin() {
         assert!(body.contains("origin"), "{path}: {body}");
     }
     assert_eq!(std::fs::read(&restore.path).unwrap(), restore.original);
-    assert!(!rhebok::env_file::env_path(&restore.path).exists());
+    assert!(!rhebok::shared::infrastructure::env_file::env_path(&restore.path).exists());
 }
 
 #[test]
@@ -1624,7 +1653,7 @@ fn the_embedding_endpoint_is_written_to_the_env_file_and_its_token_is_write_only
     let _guard = ENV_GUARD.lock().unwrap_or_else(|e| e.into_inner());
     let _env = EmbedEnvCleared::new();
     let restore = RestoreConfig::take();
-    let env = rhebok::env_file::env_path(&restore.path);
+    let env = rhebok::shared::infrastructure::env_file::env_path(&restore.path);
     let origin = own_origin(addr);
 
     let body = r#"{"url":"http://127.0.0.1:1/","model":"wire","token":"sk-write-only-sentinel"}"#;
@@ -1741,10 +1770,14 @@ fn the_index_run_status_is_empty_before_any_run() {
     assert!(json(&body)["run"].is_null(), "{body}");
 }
 
-fn agent_env(dir: &std::path::Path) -> rhebok::setup::agents::AgentEnv {
+fn agent_env(dir: &std::path::Path) -> rhebok::contexts::agents::AgentEnv {
     let home = dir.join("home");
-    let paths = rhebok::setup::Paths::at(&home.join("rhebok"), vec![], home.join("cache"));
-    rhebok::setup::agents::AgentEnv::at(&home, paths, vec![])
+    let paths = rhebok::shared::infrastructure::install_paths::Paths::at(
+        &home.join("rhebok"),
+        vec![],
+        home.join("cache"),
+    );
+    rhebok::contexts::agents::AgentEnv::at(&home, paths, vec![])
 }
 
 #[test]
@@ -2185,11 +2218,11 @@ fn a_lesson() -> &'static str {
 }
 
 fn remembered_fact(root: &std::path::Path) -> String {
-    let cfg = rhebok::config::Config::load();
+    let cfg = rhebok::shared::domain::config::Config::load();
     let out = rhebok::memory::remember_at(
         root,
         &cfg,
-        Box::new(rhebok::embed::OllamaEmbedder::new(&cfg.embed)),
+        Box::new(rhebok::contexts::embedding::OllamaEmbedder::new(&cfg.embed)),
         rhebok::memory::Remember {
             kind: rhebok::memory::MemoryKind::Fact,
             text: "PgBouncer runs in transaction mode in this deployment.".into(),
@@ -2261,7 +2294,7 @@ fn snapshot_search_embedder_unreachable() {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         l.local_addr().unwrap()
     };
-    let mut cfg = rhebok::config::Config::load();
+    let mut cfg = rhebok::shared::domain::config::Config::load();
     cfg.embed.ollama_url = format!("http://{dead}");
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
@@ -2482,7 +2515,7 @@ fn stats_of_a_machine_that_never_indexed_is_zero_but_mid_swap_is_unavailable() {
     server_over_temp_corpus();
     let _guard = ENV_GUARD.lock().unwrap_or_else(|e| e.into_inner());
     let good_db = std::env::var("RHEBOK_DB").unwrap();
-    let cfg = rhebok::config::Config::load();
+    let cfg = rhebok::shared::domain::config::Config::load();
     let fresh = tempfile::tempdir().unwrap();
     let db = fresh.path().join("db");
     unsafe { std::env::set_var("RHEBOK_DB", &db) };
@@ -2499,18 +2532,18 @@ fn stats_of_a_machine_that_never_indexed_is_zero_but_mid_swap_is_unavailable() {
 
 #[test]
 fn the_read_only_views_answer_from_the_shared_corpus() {
-    use rhebok::dashboard::core::{document, graph, stats, version};
+    use rhebok::dashboard::core::{document, graph, index, stats, version};
     server_over_temp_corpus();
     let _guard = ENV_GUARD.lock().unwrap_or_else(|e| e.into_inner());
-    let cfg = rhebok::config::Config::load();
+    let cfg = rhebok::shared::domain::config::Config::load();
 
     let s = stats::stats(&cfg).unwrap();
     assert_eq!((s.documents, s.chunks), (1, 1));
     assert_eq!(s.tiers.hook, 1);
 
     assert!(matches!(
-        stats::progress().unwrap(),
-        stats::Progress::Idle { idle: true }
+        index::progress().unwrap(),
+        index::Progress::Idle { idle: true }
     ));
 
     let g = graph::graph(&cfg, 2).unwrap();
@@ -2547,7 +2580,7 @@ fn search_tells_a_refusal_from_an_outage() {
         tier,
     };
 
-    let cfg = rhebok::config::Config::load();
+    let cfg = rhebok::shared::domain::config::Config::load();
     let found = search(&cfg, &query("pgbouncer transaction", Some(1))).unwrap();
     assert!(found.error.is_none());
     assert!(!found.explain.unwrap().fused.is_empty());
@@ -2580,19 +2613,19 @@ fn search_tells_a_refusal_from_an_outage() {
 
 #[test]
 fn the_memory_reads_answer_without_an_error_path() {
-    use rhebok::dashboard::core::memories;
+    use rhebok::dashboard::core::{memories, search};
     server_over_temp_corpus();
     let _guard = ENV_GUARD.lock().unwrap_or_else(|e| e.into_inner());
-    let cfg = rhebok::config::Config::load();
+    let cfg = rhebok::shared::domain::config::Config::load();
 
     let none = memories::list(&cfg);
     assert!(none.memories.is_empty());
     assert!(none.unavailable.is_none());
     assert_eq!(
-        memories::reach(&cfg, " ").unwrap().error.as_deref(),
+        search::reach(&cfg, " ").unwrap().error.as_deref(),
         Some("no id given")
     );
-    assert!(memories::reach(&cfg, "000000000000")
+    assert!(search::reach(&cfg, "000000000000")
         .unwrap()
         .error
         .unwrap()
@@ -2601,16 +2634,16 @@ fn the_memory_reads_answer_without_an_error_path() {
 
 #[test]
 fn memory_reach_keeps_its_503_when_the_store_cannot_open() {
-    use rhebok::dashboard::core::{memories, DashboardError};
+    use rhebok::dashboard::core::{search, DashboardError};
     let addr = server_over_temp_corpus();
     let _guard = ENV_GUARD.lock().unwrap_or_else(|e| e.into_inner());
     let empty = tempfile::tempdir().unwrap();
     let root = empty.path().join("memory");
-    let cfg = rhebok::config::Config::load();
+    let cfg = rhebok::shared::domain::config::Config::load();
     let out = rhebok::memory::remember_at(
         &root,
         &cfg,
-        Box::new(rhebok::embed::OllamaEmbedder::new(&cfg.embed)),
+        Box::new(rhebok::contexts::embedding::OllamaEmbedder::new(&cfg.embed)),
         rhebok::memory::Remember {
             kind: rhebok::memory::MemoryKind::Fact,
             text: "PgBouncer runs in transaction mode in this deployment.".into(),
@@ -2631,7 +2664,7 @@ fn memory_reach_keeps_its_503_when_the_store_cannot_open() {
     let good_db = std::env::var("RHEBOK_DB").unwrap();
 
     unsafe { std::env::set_var("RHEBOK_DB", empty.path().join("db")) };
-    let core = memories::reach(&cfg, &id);
+    let core = search::reach(&cfg, &id);
     let http = get(addr, &format!("/api/memory/reach?id={id}"));
     unsafe { std::env::set_var("RHEBOK_DB", &good_db) };
 
@@ -2649,7 +2682,7 @@ fn two_in_process_saves_queue_instead_of_refusing() {
     let _guard = ENV_GUARD.lock().unwrap_or_else(|e| e.into_inner());
     let _env = EmbedEnvCleared::new();
     let _cleanup = RemoveOnDrop(root_of_shared_db().join("memory"));
-    let cfg = rhebok::config::Config::load();
+    let cfg = rhebok::shared::domain::config::Config::load();
     let request = |kind: &str, text: String| SaveRequest {
         id: None,
         kind: kind.to_string(),
@@ -2691,7 +2724,7 @@ fn the_embed_connection_test_reaches_the_configured_embedder_and_reports_it() {
     server_over_temp_corpus();
     let _guard = ENV_GUARD.lock().unwrap_or_else(|e| e.into_inner());
     let _env = EmbedEnvCleared::new();
-    let path = rhebok::config::Config::config_path();
+    let path = rhebok::shared::domain::config::Config::config_path();
     let t = rhebok::dashboard::core::embed::test(&path);
     assert!(t.ok, "{t:?}");
     assert_eq!(t.backend, "ollama");
@@ -2705,7 +2738,7 @@ fn the_embed_connection_test_reaches_the_configured_embedder_and_reports_it() {
 fn the_ignore_preview_counts_the_skipped_files_a_pattern_would_hide() {
     server_over_temp_corpus();
     let _guard = ENV_GUARD.lock().unwrap_or_else(|e| e.into_inner());
-    let cfg = rhebok::config::Config::load();
+    let cfg = rhebok::shared::domain::config::Config::load();
     let p = rhebok::dashboard::core::ignore::preview(&cfg, "*.zip").unwrap();
     assert_eq!(p.error, None);
     assert_eq!(p.matches, 0);
@@ -2982,7 +3015,7 @@ fn two_saves_from_the_same_etag_never_both_land() {
     };
     for round in 0..25 {
         let path = config_in(&dir, original);
-        let etag = rhebok::config::edit::etag_of(Some(original));
+        let etag = rhebok::contexts::settings::edit::etag_of(Some(original));
         let barrier = std::sync::Barrier::new(2);
         let (threshold, quality) = std::thread::scope(|s| {
             let a = s.spawn(|| {
@@ -3096,7 +3129,8 @@ fn an_index_records_its_own_outcome_when_nobody_reaps_it() {
         "{run:?}"
     );
 
-    let held = rhebok::index::IndexLock::acquire(&db).expect("the test takes the index lock");
+    let held =
+        rhebok::contexts::corpus::IndexLock::acquire(&db).expect("the test takes the index lock");
     let status = run_the_cli_under_a_record_naming_it(&db);
     drop(held);
     assert_eq!(status.code(), Some(1), "{status:?}");
@@ -3110,12 +3144,12 @@ fn an_index_records_its_own_outcome_when_nobody_reaps_it() {
 
 struct EntityGraphFixture {
     _dir: tempfile::TempDir,
-    snap: rhebok::store::query::GraphSnapshot,
+    snap: rhebok::shared::infrastructure::store::query::GraphSnapshot,
     docs: Vec<String>,
 }
 
 fn entity_graph_fixture(mentions: &[(usize, &str, &str)]) -> EntityGraphFixture {
-    use rhebok::model::{Document, SourceType};
+    use rhebok::shared::domain::model::{Document, SourceType};
     let (dir, idx, _calls) = common::setup();
     let docs: Vec<Document> = (0..4)
         .map(|i| {
@@ -3259,29 +3293,33 @@ fn the_graph_caps_its_entities_keeps_the_most_linked_and_reports_the_total() {
     let other = snap.nodes[1].id.clone();
     for i in 0..(MAX_GRAPH_ENTITIES + 5) {
         let id = format!("name:filler {i:04}");
-        snap.entities.push(rhebok::store::query::GraphEntity {
-            id: id.clone(),
-            name: format!("filler {i:04}"),
-            kind: "name".into(),
-        });
-        for d in [&doc, &other] {
-            snap.edges.push(rhebok::store::query::GraphEdge {
-                from: d.clone(),
-                to: id.clone(),
-                kind: "mentions".into(),
+        snap.entities
+            .push(rhebok::shared::infrastructure::store::query::GraphEntity {
+                id: id.clone(),
+                name: format!("filler {i:04}"),
+                kind: "name".into(),
             });
+        for d in [&doc, &other] {
+            snap.edges
+                .push(rhebok::shared::infrastructure::store::query::GraphEdge {
+                    from: d.clone(),
+                    to: id.clone(),
+                    kind: "mentions".into(),
+                });
         }
     }
-    snap.entities.push(rhebok::store::query::GraphEntity {
-        id: "project:orphan".into(),
-        name: "orphan".into(),
-        kind: "project".into(),
-    });
-    snap.edges.push(rhebok::store::query::GraphEdge {
-        from: doc.clone(),
-        to: "project:orphan".into(),
-        kind: "mentions".into(),
-    });
+    snap.entities
+        .push(rhebok::shared::infrastructure::store::query::GraphEntity {
+            id: "project:orphan".into(),
+            name: "orphan".into(),
+            kind: "project".into(),
+        });
+    snap.edges
+        .push(rhebok::shared::infrastructure::store::query::GraphEdge {
+            from: doc.clone(),
+            to: "project:orphan".into(),
+            kind: "mentions".into(),
+        });
     let g = from_snapshot(snap, 2);
     assert_eq!(g.entities.len(), MAX_GRAPH_ENTITIES + 2);
     assert_eq!(g.entities_shown as usize, MAX_GRAPH_ENTITIES);
@@ -3313,7 +3351,7 @@ fn with_entities_off_the_graph_draws_no_extracted_entity_but_keeps_the_others() 
     use rhebok::dashboard::core::graph::from_snapshot_for;
     let mut mentions = standard_mentions();
     mentions.push((0, "alpha", "project"));
-    let off = rhebok::config::Config::default();
+    let off = rhebok::shared::domain::config::Config::default();
     let f = entity_graph_fixture(&mentions);
     let snap = f.snap.clone();
     let g = from_snapshot_for(&off, snap, 1);
@@ -3327,7 +3365,7 @@ fn with_entities_off_the_graph_draws_no_extracted_entity_but_keeps_the_others() 
         .filter(|e| e.kind == "mentions")
         .all(|e| kept.contains(e.to.as_str())));
 
-    let mut on = rhebok::config::Config::default();
+    let mut on = rhebok::shared::domain::config::Config::default();
     on.entities.enabled = true;
     let g = from_snapshot_for(&on, f.snap, 1);
     let mut names: Vec<&str> = g.entities.iter().map(|e| e.name.as_str()).collect();
@@ -3458,7 +3496,10 @@ fn local_embedding_setup_is_refused_from_a_foreign_origin_and_its_failure_is_rec
     assert_ne!(setup["code"], 0, "{setup}");
     let error = setup["error"].as_str().unwrap_or_default();
     if cfg!(feature = "local-embed") {
-        assert!(error.contains(rhebok::onnx::RUNTIME_INSTALL), "{setup}");
+        assert!(
+            error.contains(rhebok::contexts::embedding::onnx::RUNTIME_INSTALL),
+            "{setup}"
+        );
     } else {
         assert!(!error.is_empty(), "{setup}");
     }
@@ -3467,7 +3508,10 @@ fn local_embedding_setup_is_refused_from_a_foreign_origin_and_its_failure_is_rec
     assert!(!dir.path().join("models").exists());
     let log = std::fs::read_to_string(dir.path().join("db.log")).unwrap();
     if cfg!(feature = "local-embed") {
-        assert!(log.contains(rhebok::onnx::RUNTIME_INSTALL), "{log}");
+        assert!(
+            log.contains(rhebok::contexts::embedding::onnx::RUNTIME_INSTALL),
+            "{log}"
+        );
     }
 }
 
@@ -3551,7 +3595,7 @@ fn local_embedding_setup_is_refused_for_a_saved_model_that_is_not_gemma() {
     assert_eq!(status, 409, "{body}");
     assert_eq!(
         json(&body)["error"],
-        rhebok::config::check::LOCAL_GEMMA_ONLY,
+        rhebok::contexts::embedding::LOCAL_GEMMA_ONLY,
         "{body}"
     );
     assert_eq!(std::fs::read_to_string(&config).unwrap(), qwen);
@@ -3574,7 +3618,7 @@ fn local_embedding_setup_is_refused_for_a_config_that_runs_the_default_model() {
     assert_eq!(status, 409, "{body}");
     assert_eq!(
         json(&body)["error"],
-        rhebok::config::check::LOCAL_GEMMA_ONLY,
+        rhebok::contexts::embedding::LOCAL_GEMMA_ONLY,
         "{body}"
     );
     assert_eq!(std::fs::read_to_string(&config).unwrap(), default_model);
@@ -3588,7 +3632,7 @@ fn the_local_embed_view_names_a_missing_runtime_once_the_model_files_are_in_plac
     std::fs::write(dir.path().join("config.toml"), GEMMA_CONFIG).unwrap();
     let models = dir.path().join("models").join("embeddinggemma-2");
     std::fs::create_dir_all(&models).unwrap();
-    for file in rhebok::local::files::FILES {
+    for file in rhebok::contexts::embedding::local_model::files::FILES {
         std::fs::File::create(models.join(file.local))
             .unwrap()
             .set_len(file.bytes)
@@ -3598,5 +3642,9 @@ fn the_local_embed_view_names_a_missing_runtime_once_the_model_files_are_in_plac
 
     let v = json(&get(dashboard.addr, "/api/embed/local").1);
     assert_eq!(v["files"], "ok", "{v}");
-    assert_eq!(v["process"], rhebok::status::PROCESS_NEEDS_RUNTIME, "{v}");
+    assert_eq!(
+        v["process"],
+        rhebok::contexts::embedding::onnx::PROCESS_NEEDS_RUNTIME,
+        "{v}"
+    );
 }

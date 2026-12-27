@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui_kit::base::input::InputState;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use rhebok::config::check::FieldError;
+use rhebok::shared::domain::field_error::FieldError;
 use serde_json::Value as Json;
 
 use super::nav::{field_id, Section};

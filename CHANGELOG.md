@@ -2,6 +2,44 @@
 
 ## Unreleased
 
+- **Memories survive a rhebok that is killed while it writes them.** Stopping
+  rhebok during a memory write could damage the memory store for good, so that
+  saving, forgetting and exporting all failed. A write now goes to a copy that
+  replaces the store when it is complete, and a swap that was interrupted is
+  finished by the next write. `rhebok memory rebuild` recovers a store that is
+  already damaged from the last published copy.
+
+- **Memories no longer lose text, scope or each other.** A long memory with
+  headings is listed, edited and promoted whole. A new memory replaces a
+  similar one only within the same project, or among global memories. Updating
+  the oldest session summary when `max_memories` is reached no longer deletes
+  it. A memory that is only a heading can be listed and forgotten.
+
+- **An agent's search can return linked notes too.** With `follow_links` set to
+  true, `rhebok_search_knowledge` adds up to three notes linked to the best
+  results, in a separate "Connected notes" section. The results do not change.
+  See [Notes linked to a result](docs/usage.md#notes-linked-to-a-result).
+
+- **`rhebok bench` can score questions that need several notes.** A golden case
+  may name every note its question needs with `expect_all`. These cases get a
+  table of their own at tiers 2, 3 and 4 and are not counted in recall@5. See
+  [The golden set](docs/configuration.md#the-golden-set).
+
+- **A new index works without downloading anything.** rhebok loaded
+  LadybugDB's `vector` extension to open every database, and LadybugDB has
+  removed the version rhebok needs from its download server. On a new machine
+  the first `rhebok index` then wrote an index that `rhebok status`, the
+  dashboard and other readers could not open. rhebok does not use that
+  extension for search, so it no longer downloads or loads it. The one
+  exception is a database from an early version that still holds a LadybugDB
+  vector index: rhebok loads the extension if you have it, and otherwise asks
+  you to run `rhebok index --compact` once.
+
+- **Graph expansion keeps the strongest match's neighbours first.** At tiers 2,
+  3 and 4 the few neighbour slots used to go to whichever document's id sorted
+  first. Adjacent chunks and linked notes still take turns, and within each the
+  strongest match's neighbours now come first.
+
 - **Long files can carry a one-line summary into search.** With
   `summarize_long_documents = true` under `[embed]`, rhebok asks the chat model
   in `enrich_model` once per file with more than `long_document_chunks` chunks

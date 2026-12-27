@@ -54,7 +54,7 @@ impl Scratch {
 
     fn place_model_files(&self) {
         std::fs::create_dir_all(self.model_dir()).unwrap();
-        for file in rhebok::local::files::FILES {
+        for file in rhebok::contexts::embedding::local_model::files::FILES {
             std::fs::write(self.model_dir().join(file.local), b"").unwrap();
         }
     }
@@ -164,7 +164,10 @@ fn a_cold_local_prompt_injects_nothing_says_why_and_exits_zero() {
     assert!(out.status.success(), "{err}");
     assert!(elapsed < Duration::from_secs(1), "{elapsed:?}");
     assert!(out.stdout.is_empty(), "{out:?}");
-    assert!(err.contains(rhebok::embed::local::LOADING_NOTE), "{err}");
+    assert!(
+        err.contains(rhebok::contexts::embedding::local::LOADING_NOTE),
+        "{err}"
+    );
     assert!(
         err.contains("local embedding model is loading"),
         "the brief's own words: {err}"
@@ -179,7 +182,7 @@ fn a_prompt_after_the_started_server_failed_to_load_names_the_reason_and_db_log(
     s.place_model_files();
     let first = s.run(&["hook", "prompt"], PROMPT);
     assert!(
-        stderr(&first).contains(rhebok::embed::local::LOADING_NOTE),
+        stderr(&first).contains(rhebok::contexts::embedding::local::LOADING_NOTE),
         "{first:?}"
     );
     assert_the_started_server_fails_on_the_checksum(&s);
@@ -189,7 +192,7 @@ fn a_prompt_after_the_started_server_failed_to_load_names_the_reason_and_db_log(
     assert!(out.status.success(), "{err}");
     assert!(out.stdout.is_empty(), "{out:?}");
     assert!(
-        err.contains(rhebok::embed::local::LOAD_FAILED_PREFIX),
+        err.contains(rhebok::contexts::embedding::local::LOAD_FAILED_PREFIX),
         "{err}"
     );
     assert!(
@@ -218,7 +221,10 @@ fn a_failure_older_than_the_current_start_still_reads_as_loading() {
     let out = s.run(&["hook", "prompt"], PROMPT);
     let err = stderr(&out);
     assert!(out.status.success(), "{err}");
-    assert!(err.contains(rhebok::embed::local::LOADING_NOTE), "{err}");
+    assert!(
+        err.contains(rhebok::contexts::embedding::local::LOADING_NOTE),
+        "{err}"
+    );
 }
 
 #[test]
@@ -261,7 +267,7 @@ fn a_local_prompt_without_model_files_starts_nothing_and_says_how_to_fix_it() {
     assert!(out.status.success(), "{err}");
     assert!(out.stdout.is_empty(), "{out:?}");
     assert!(
-        err.contains(rhebok::embed::local::MODEL_FILES_MISSING_NOTE),
+        err.contains(rhebok::contexts::embedding::local::MODEL_FILES_MISSING_NOTE),
         "{err}"
     );
     assert!(
@@ -325,7 +331,7 @@ fn session_start_without_model_files_starts_nothing_and_logs_the_fix() {
     assert!(!s.marker().exists(), "db.log: {}", s.log());
     assert!(
         s.log()
-            .contains(rhebok::embed::local::MODEL_FILES_MISSING_NOTE),
+            .contains(rhebok::contexts::embedding::local::MODEL_FILES_MISSING_NOTE),
         "db.log: {}",
         s.log()
     );
@@ -366,9 +372,9 @@ fn an_ollama_config_never_touches_the_embed_socket() {
 
 struct FakeGemma;
 
-impl rhebok::local::model::LocalModel for FakeGemma {
+impl rhebok::contexts::embedding::local_model::model::LocalModel for FakeGemma {
     fn embed_one(&mut self, _prefixed: &str) -> anyhow::Result<Vec<f32>> {
-        Ok(vec![0.044; rhebok::local::model::NATIVE_DIMS])
+        Ok(vec![0.044; rhebok::contexts::embedding::local_model::model::NATIVE_DIMS])
     }
 }
 
@@ -389,10 +395,10 @@ fn search_waits_for_an_embed_process_that_is_still_loading() {
     let server = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(1500));
         let listener = UnixListener::bind(&socket).unwrap();
-        rhebok::local::server::serve(
+        rhebok::contexts::embedding::local_model::server::serve(
             listener,
             Box::new(FakeGemma),
-            rhebok::local::server::ServeOptions {
+            rhebok::contexts::embedding::local_model::server::ServeOptions {
                 model_id: GEMMA.to_string(),
                 idle: Duration::from_secs(30),
             },
@@ -423,10 +429,10 @@ fn a_memory_save_waits_for_an_embed_process_that_is_still_loading() {
     let server = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(1500));
         let listener = UnixListener::bind(&socket).unwrap();
-        rhebok::local::server::serve(
+        rhebok::contexts::embedding::local_model::server::serve(
             listener,
             Box::new(FakeGemma),
-            rhebok::local::server::ServeOptions {
+            rhebok::contexts::embedding::local_model::server::ServeOptions {
                 model_id: GEMMA.to_string(),
                 idle: Duration::from_secs(30),
             },

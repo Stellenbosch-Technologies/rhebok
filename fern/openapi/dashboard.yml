@@ -70,8 +70,7 @@ info:
     Store reads open the index per request. When the store cannot be opened
     (for example in the moment a re-index swaps the new index in), a read
     answers `503 Service Unavailable`; the dashboard's own client retries a
-    503 once after 500 ms. When lbug's `vector` extension cannot be loaded,
-    the answer is `500` with `"stable": true`, because a retry cannot help.
+    503 once after 500 ms.
 
     Numbers that rhebok stores as 32-bit floats (relevance, thresholds,
     weights in some payloads) are sent as their exact 64-bit widening, so a
@@ -121,9 +120,8 @@ paths:
         found, the fused list that cleared the gate, and which chunks the hook
         would inject.
         It uses the hook's threshold and token budget. A failure the user can
-        act on (embedding model unavailable, a pack that must be rebuilt, a
-        missing vector extension, an empty query) is a 200 with only an
-        `error` field.
+        act on (embedding model unavailable, a pack that must be rebuilt, an
+        empty query) is a 200 with only an `error` field.
       parameters:
         - name: q
           in: query
@@ -313,8 +311,6 @@ paths:
                     memory: {}
         "421":
           $ref: "#/components/responses/MisdirectedRequest"
-        "500":
-          $ref: "#/components/responses/VectorExtensionMissing"
         "503":
           $ref: "#/components/responses/StoreUnavailable"
   /api/progress:
@@ -466,8 +462,6 @@ paths:
                   - /Users/me/vault/scans/lease.pdf
         "421":
           $ref: "#/components/responses/MisdirectedRequest"
-        "500":
-          $ref: "#/components/responses/VectorExtensionMissing"
         "503":
           $ref: "#/components/responses/StoreUnavailable"
   /api/memories:
@@ -559,8 +553,6 @@ paths:
                     error: no memory with id `zzz`
         "421":
           $ref: "#/components/responses/MisdirectedRequest"
-        "500":
-          $ref: "#/components/responses/VectorExtensionMissing"
         "503":
           $ref: "#/components/responses/StoreUnavailable"
   /api/memory/save:
@@ -823,8 +815,6 @@ paths:
                     kind: scoped-to
         "421":
           $ref: "#/components/responses/MisdirectedRequest"
-        "500":
-          $ref: "#/components/responses/VectorExtensionMissing"
         "503":
           $ref: "#/components/responses/StoreUnavailable"
   /api/document:
@@ -870,8 +860,6 @@ paths:
                     error: unknown document
         "421":
           $ref: "#/components/responses/MisdirectedRequest"
-        "500":
-          $ref: "#/components/responses/VectorExtensionMissing"
         "503":
           $ref: "#/components/responses/StoreUnavailable"
   /api/config:
@@ -981,8 +969,6 @@ paths:
                   error: null
         "421":
           $ref: "#/components/responses/MisdirectedRequest"
-        "500":
-          $ref: "#/components/responses/VectorExtensionMissing"
         "503":
           description: The config file could not be read.
           content:
@@ -1643,12 +1629,6 @@ components:
             $ref: "#/components/schemas/Error"
           example:
             error: database is locked
-    VectorExtensionMissing:
-      description: lbug's `vector` extension could not be loaded. This is a stable state, so `stable` is true and a retry will not help.
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/StableError"
     Internal:
       description: An unexpected server-side failure, such as failing to find the running binary, spawn a process, or read or write a file.
       content:
@@ -1721,17 +1701,6 @@ components:
         error:
           type: string
           description: What went wrong, in plain words.
-    StableError:
-      type: object
-      required: [error, stable]
-      properties:
-        error:
-          type: string
-          description: The message, which names the extension directory.
-        stable:
-          type: boolean
-          const: true
-          description: Always true. The state will not clear on retry.
     CliMissingError:
       type: object
       required: [error, fix]

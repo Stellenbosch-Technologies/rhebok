@@ -1,6 +1,6 @@
-use rhebok::config::Config;
 use rhebok::dashboard::core::config::{check, save, ConfigCheck, ConfigSave};
 use rhebok::dashboard::core::{ignore, DashboardError};
+use rhebok::shared::domain::config::Config;
 
 fn config_in(dir: &tempfile::TempDir, text: &str) -> std::path::PathBuf {
     let path = dir.path().join("config.toml");
@@ -9,7 +9,7 @@ fn config_in(dir: &tempfile::TempDir, text: &str) -> std::path::PathBuf {
 }
 
 fn etag(path: &std::path::Path) -> String {
-    rhebok::config::edit::etag_of(std::fs::read_to_string(path).ok().as_deref())
+    rhebok::contexts::settings::edit::etag_of(std::fs::read_to_string(path).ok().as_deref())
 }
 
 fn patch(etag: String, set: serde_json::Value) -> ConfigSave {
@@ -89,11 +89,12 @@ fn an_ignore_pattern_that_matches_nothing_is_explained_not_failed() {
 }
 
 mod agents {
+    use rhebok::contexts::agents::cursor::Cursor;
+    use rhebok::contexts::agents::AgentEnv;
     use rhebok::dashboard::core::agents::{connect, disconnect, list, AgentRequest};
-    use rhebok::dashboard::core::{AgentRefusal, DashboardError};
-    use rhebok::setup::agents::cursor::Cursor;
-    use rhebok::setup::agents::AgentEnv;
-    use rhebok::setup::Paths;
+    use rhebok::dashboard::core::DashboardError;
+    use rhebok::shared::domain::agent_refusal::AgentRefusal;
+    use rhebok::shared::infrastructure::install_paths::Paths;
 
     fn env() -> (tempfile::TempDir, AgentEnv) {
         let t = tempfile::tempdir().unwrap();

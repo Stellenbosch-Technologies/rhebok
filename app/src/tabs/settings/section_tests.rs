@@ -4,11 +4,11 @@ use std::time::Duration;
 use gpui_kit::base::Root;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{point, px, AppContext, Entity, SharedString, TestAppContext, WindowHandle};
-use rhebok::bench::BenchTier;
-use rhebok::config::check::FieldError;
+use rhebok::contexts::evaluation::bench::BenchTier;
 use rhebok::dashboard::core::config::{set_embed_endpoint, ConfigView, EmbedEndpoint};
 use rhebok::dashboard::core::embed::EmbedTest;
 use rhebok::dashboard::core::DashboardError;
+use rhebok::shared::domain::field_error::FieldError;
 use serde_json::json;
 use toml::Value;
 

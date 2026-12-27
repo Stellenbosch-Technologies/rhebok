@@ -14,9 +14,9 @@
 
 mod common;
 
-use rhebok::config::Config;
-use rhebok::index::{discover_stat_first, Deferral};
-use rhebok::loaders::transcript::TranscriptLoader;
+use rhebok::contexts::corpus::loaders::transcript::TranscriptLoader;
+use rhebok::contexts::corpus::{discover_stat_first, Deferral};
+use rhebok::shared::domain::config::Config;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -465,7 +465,7 @@ fn discover_never_defers_because_it_has_no_index_to_protect() {
         "control: this transcript is fresh enough to be deferrable"
     );
 
-    let corpus = rhebok::index::discover(&cfg).unwrap();
+    let corpus = rhebok::contexts::corpus::discover(&cfg).unwrap();
     assert!(
         corpus.iter().any(|d| d.uri == uri_of(&live)),
         "`discover` must enumerate the live transcript: {:?}",
@@ -713,7 +713,10 @@ fn the_ignore_list_reaches_session_transcripts_and_an_empty_one_is_typed() {
         .iter()
         .find(|s| s.path.ends_with("journal.jsonl"))
         .unwrap_or_else(|| panic!("the empty journal must be reported: {:?}", found.skipped));
-    assert_eq!(journal_skip.kind, rhebok::skip::SkipKind::Empty);
+    assert_eq!(
+        journal_skip.kind,
+        rhebok::shared::domain::skip::SkipKind::Empty
+    );
 
     let ignoring = Config {
         ignore: vec!["workflows/*/journal.jsonl".to_string()],

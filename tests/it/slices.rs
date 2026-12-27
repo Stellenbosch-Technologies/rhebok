@@ -165,7 +165,7 @@ fn a_mounted_document_never_gets_a_usage_record() {
             logged.push_str(&std::fs::read_to_string(entry.path()).unwrap_or_default());
         }
     }
-    let exported = rhebok::model::Document::new_id(&format!(
+    let exported = rhebok::shared::domain::model::Document::new_id(&format!(
         "file://{}",
         a.root.join("notes/adr-pool.md").display()
     ));
@@ -204,7 +204,7 @@ fn a_slice_from_a_different_embedding_model_is_refused() {
 
 #[test]
 fn config_check_accepts_an_import_of_a_mount_and_names_a_missing_one() {
-    let ok = rhebok::config::check::check(
+    let ok = rhebok::contexts::settings::check::check(
         "[projects.api]\nroots = [\"/tmp\"]\nimports = [\"team:adr\"]\n\n[mounts.\"team:adr\"]\npath = \"/nowhere\"\n",
     );
     let text: Vec<String> = ok.iter().map(|e| e.to_string()).collect();

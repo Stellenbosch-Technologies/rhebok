@@ -2,7 +2,7 @@ use chrono::{Local, TimeZone};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::*;
 use rhebok::dashboard::core::document::Document;
-use rhebok::store::query::DocumentDetail;
+use rhebok::shared::infrastructure::store::query::DocumentDetail;
 
 use crate::backend::{describe, run_backend};
 use crate::theme::{tokens, Type, SANS};

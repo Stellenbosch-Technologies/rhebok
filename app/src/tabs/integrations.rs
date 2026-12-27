@@ -687,11 +687,12 @@ mod tests {
         px, size, AppContext, Bounds, Entity, Point, SharedString, TestAppContext, WindowBounds,
         WindowHandle, WindowOptions,
     };
+    use rhebok::contexts::agents::Change;
     use rhebok::dashboard::core::agents::{AgentChanged, AgentList};
     use rhebok::dashboard::core::config::ConfigView;
     use rhebok::dashboard::core::stats::{Stats, Tiers};
-    use rhebok::dashboard::core::{AgentRefusal, DashboardError};
-    use rhebok::setup::agents::Change;
+    use rhebok::dashboard::core::DashboardError;
+    use rhebok::shared::domain::agent_refusal::AgentRefusal;
     use serde_json::{json, Value};
 
     use super::{missing_id, Integrations, SNIPPET_IDS};
@@ -1078,9 +1079,9 @@ mod tests {
 
     #[test]
     fn the_real_agent_list_parses_with_every_row_and_field() {
+        use rhebok::contexts::agents::AgentEnv;
         use rhebok::dashboard::core::agents::{connect, list, AgentRequest};
-        use rhebok::setup::agents::AgentEnv;
-        use rhebok::setup::Paths;
+        use rhebok::shared::infrastructure::install_paths::Paths;
 
         let t = tempfile::tempdir().unwrap();
         let home = t.path().join("home");

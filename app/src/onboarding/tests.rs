@@ -8,13 +8,13 @@ use gpui_kit::{
     px, size, AppContext, Bounds, Entity, Point, SharedString, TestAppContext, WindowBounds,
     WindowHandle, WindowOptions,
 };
+use rhebok::contexts::agents::Change;
 use rhebok::dashboard::core::agents::{AgentChanged, AgentList};
 use rhebok::dashboard::core::config::ConfigView;
 use rhebok::dashboard::core::graph::{Graph, Node};
 use rhebok::dashboard::core::index::{IndexRun, IndexRunView, IndexStarted};
 use rhebok::dashboard::core::stats::{Stats, Tiers};
 use rhebok::dashboard::core::DashboardError;
-use rhebok::setup::agents::Change;
 use serde_json::{json, Value};
 
 use super::{
@@ -746,7 +746,9 @@ fn a_conflict_reread_checks_the_pending_folder_again(cx: &mut TestAppContext) {
     backend
         .config_check
         .set(Ok(rhebok::dashboard::core::config::ConfigChecked {
-            errors: vec![rhebok::config::check::FieldError::new("sources", missing)],
+            errors: vec![rhebok::shared::domain::field_error::FieldError::new(
+                "sources", missing,
+            )],
             blocking: Vec::new(),
         }));
     backend.config_save.set(Err(DashboardError::ConfigChanged {

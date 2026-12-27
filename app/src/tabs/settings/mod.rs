@@ -22,9 +22,9 @@ use std::time::Duration;
 use gpui_kit::base::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use rhebok::config::check::FieldError;
 use rhebok::dashboard::core::config::{ConfigChecked, EmbedEndpoint};
 use rhebok::dashboard::core::DashboardError;
+use rhebok::shared::domain::field_error::FieldError;
 use serde_json::Value as Json;
 
 use crate::backend::{describe as describe_error, run_backend};

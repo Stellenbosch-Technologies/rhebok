@@ -1,4 +1,4 @@
-use rhebok::bench::{recall_at_k, separated_cleanly, suggest_threshold};
+use rhebok::contexts::evaluation::bench::{recall_at_k, separated_cleanly, suggest_threshold};
 
 #[test]
 fn recall_counts_a_query_as_hit_when_expected_uri_is_in_top_k() {
@@ -87,7 +87,9 @@ fn threshold_falls_back_to_the_shipped_default_when_classes_overlap() {
     );
     assert_eq!(
         t,
-        rhebok::config::Config::default().hook.threshold,
+        rhebok::shared::domain::config::Config::default()
+            .hook
+            .threshold,
         "an overlapping corpus must keep the shipped default"
     );
     // 0.63 and not 0.70: the old literal encoded a floor derived from four
@@ -95,7 +97,7 @@ fn threshold_falls_back_to_the_shipped_default_when_classes_overlap() {
     // cases at 650 documents, put the tier-1 answer floor at 0.623 and priced
     // 0.70 at 18% of answer cases. This guard's job is unchanged — the fallback
     // must not sink into the noise — and it tracks `default_threshold`'s own
-    // lower bound in src/config.rs rather than restating a number.
+    // lower bound in src/shared/domain/config/ rather than restating a number.
     assert!(
         t >= 0.63,
         "the fallback must sit above the noise floor, got {t}"
@@ -111,7 +113,9 @@ fn clean_separation_is_reported_as_clean() {
     assert!(separated_cleanly(&relevant, &irrelevant));
     assert_ne!(
         suggest_threshold(&relevant, &irrelevant),
-        rhebok::config::Config::default().hook.threshold,
+        rhebok::shared::domain::config::Config::default()
+            .hook
+            .threshold,
         "a clean separation must yield the measured midpoint, not the default"
     );
 }
@@ -127,14 +131,14 @@ fn bench_report_roundtrips_beside_the_config() {
     unsafe { std::env::set_var("RHEBOK_CONFIG", dir.path().join("config.toml")) };
 
     let tiers = vec![
-        rhebok::bench::BenchTier {
+        rhebok::contexts::evaluation::bench::BenchTier {
             tier: "fast".into(),
             recall_at_5: 0.82,
             p50_ms: 137,
             p95_ms: 161,
             absent: vec![],
         },
-        rhebok::bench::BenchTier {
+        rhebok::contexts::evaluation::bench::BenchTier {
             tier: "exhaustive".into(),
             recall_at_5: 0.89,
             p50_ms: 330,
@@ -142,8 +146,10 @@ fn bench_report_roundtrips_beside_the_config() {
             absent: vec![],
         },
     ];
-    let provenance = rhebok::bench::Provenance {
-        golden_sha256: rhebok::bench::golden_sha256("[[case]]\nquery = \"q\"\n"),
+    let provenance = rhebok::contexts::evaluation::bench::Provenance {
+        golden_sha256: rhebok::contexts::evaluation::bench::golden_sha256(
+            "[[case]]\nquery = \"q\"\n",
+        ),
         cases: 100,
         documents: Some(635),
         chunks: Some(33_648),
@@ -152,25 +158,32 @@ fn bench_report_roundtrips_beside_the_config() {
         project: None,
         keep_footprint: Some(false),
     };
-    rhebok::bench::write_report(&rhebok::bench::BenchReport {
-        provenance: Some(provenance.clone()),
-        tiers: tiers.clone(),
-    })
+    rhebok::contexts::evaluation::bench::write_report(
+        &rhebok::contexts::evaluation::bench::BenchReport {
+            provenance: Some(provenance.clone()),
+            tiers: tiers.clone(),
+            several: Vec::new(),
+        },
+    )
     .unwrap();
 
     assert_eq!(
-        rhebok::bench::report_path(),
+        rhebok::contexts::evaluation::bench::report_path(),
         dir.path().join("bench-latest.json"),
         "report must sit beside the config file"
     );
     // The dashboard's accessor is unchanged and still yields the bare table.
-    assert_eq!(rhebok::bench::read_report(), Some(tiers.clone()));
+    assert_eq!(
+        rhebok::contexts::evaluation::bench::read_report(),
+        Some(tiers.clone())
+    );
     // ...and the provenance rides along, reachable through its own accessor.
     assert_eq!(
-        rhebok::bench::read_report_full(),
-        Some(rhebok::bench::BenchReport {
+        rhebok::contexts::evaluation::bench::read_report_full(),
+        Some(rhebok::contexts::evaluation::bench::BenchReport {
             provenance: Some(provenance),
             tiers,
+            several: Vec::new(),
         })
     );
 
@@ -183,9 +196,10 @@ fn bench_report_roundtrips_beside_the_config() {
 // Case schema: several acceptable answers, and cases that must match nothing.
 // ---------------------------------------------------------------------------
 
-use rhebok::bench::{
-    missing_uris, parse_golden, positive_cases, recall_at_k_any, recommend_threshold,
-    Recommendation, MIN_NEGATIVE_CASES,
+use rhebok::contexts::evaluation::bench::{
+    missing_uris, next_documents, parse_golden, positive_cases, recall_at_k_any,
+    recommend_threshold, render_several, several_cases, Recommendation, SeveralRow,
+    MIN_NEGATIVE_CASES,
 };
 
 #[test]
@@ -376,7 +390,9 @@ fn a_case_cannot_be_both_negative_and_name_a_document() {
 fn too_few_negative_cases_recommends_nothing_and_says_so() {
     let relevant = vec![0.80, 0.75, 0.72];
     let negative = vec![0.30];
-    let keep = rhebok::config::Config::default().hook.threshold;
+    let keep = rhebok::shared::domain::config::Config::default()
+        .hook
+        .threshold;
     assert_eq!(
         recommend_threshold(&relevant, &negative, MIN_NEGATIVE_CASES - 1),
         Recommendation::TooFewNegatives {
@@ -404,7 +420,9 @@ fn enough_separated_negative_cases_yield_the_measured_midpoint() {
             assert_eq!(negative_cases, MIN_NEGATIVE_CASES);
             assert_ne!(
                 threshold,
-                rhebok::config::Config::default().hook.threshold,
+                rhebok::shared::domain::config::Config::default()
+                    .hook
+                    .threshold,
                 "a clean separation must be a measurement, not the default"
             );
         }
@@ -419,7 +437,9 @@ fn overlapping_negative_cases_keep_the_shipped_default() {
     match recommend_threshold(&relevant, &negative, MIN_NEGATIVE_CASES + 3) {
         Recommendation::Overlapping { keep, .. } => assert_eq!(
             keep,
-            rhebok::config::Config::default().hook.threshold,
+            rhebok::shared::domain::config::Config::default()
+                .hook
+                .threshold,
             "overlap must not move the gate"
         ),
         other => panic!("expected overlap, got {other:?}"),
@@ -434,7 +454,9 @@ fn enough_negative_cases_but_no_hits_at_all_recommends_nothing() {
     assert_eq!(
         recommend_threshold(&[0.8], &[], MIN_NEGATIVE_CASES),
         Recommendation::TooFewNegatives {
-            keep: rhebok::config::Config::default().hook.threshold,
+            keep: rhebok::shared::domain::config::Config::default()
+                .hook
+                .threshold,
             negative_cases: MIN_NEGATIVE_CASES
         }
     );
@@ -444,29 +466,29 @@ fn enough_negative_cases_but_no_hits_at_all_recommends_nothing() {
 // Provenance: `rhebok bench` refuses to compare across golden sets or corpora.
 // ---------------------------------------------------------------------------
 
-use rhebok::bench::{
+use rhebok::contexts::evaluation::bench::{
     comparability, golden_sha256, read_report_at, write_report_at, BenchReport, Change,
     Comparability, Provenance,
 };
 
 /// A three-tier table, so nothing here leans on a one-element fixture.
-fn tiers() -> Vec<rhebok::bench::BenchTier> {
+fn tiers() -> Vec<rhebok::contexts::evaluation::bench::BenchTier> {
     vec![
-        rhebok::bench::BenchTier {
+        rhebok::contexts::evaluation::bench::BenchTier {
             tier: "instant".into(),
             recall_at_5: 0.58,
             p50_ms: 53,
             p95_ms: 71,
             absent: vec![],
         },
-        rhebok::bench::BenchTier {
+        rhebok::contexts::evaluation::bench::BenchTier {
             tier: "fast".into(),
             recall_at_5: 0.81,
             p50_ms: 99,
             p95_ms: 141,
             absent: vec![],
         },
-        rhebok::bench::BenchTier {
+        rhebok::contexts::evaluation::bench::BenchTier {
             tier: "exhaustive".into(),
             recall_at_5: 0.90,
             p50_ms: 336,
@@ -494,6 +516,7 @@ fn previous(p: Provenance) -> BenchReport {
     BenchReport {
         provenance: Some(p),
         tiers: tiers(),
+        several: Vec::new(),
     }
 }
 
@@ -783,7 +806,7 @@ fn the_warning_stands_alone_when_pasted_somewhere_else() {
 // The shape of the two classes, and the threshold trade-off curve.
 // ---------------------------------------------------------------------------
 
-use rhebok::bench::{
+use rhebok::contexts::evaluation::bench::{
     candidate_thresholds, cheapest_clean_gate, origin_breakdown, origin_of, percentile,
     recall_at_k_gated, spread, trade_off, trade_off_table, GateSamples, Origin, OriginSample,
 };
@@ -850,7 +873,7 @@ fn the_spread_shows_mass_that_the_two_extremes_hide() {
 
 #[test]
 fn the_curve_counts_a_boundary_hit_exactly_as_the_gate_does() {
-    // `retrieve::run` gates with `hits.retain(|h| h.relevance >= t)`. A hit
+    // `Retriever::run` gates with `hits.retain(|h| h.relevance >= t)`. A hit
     // sitting exactly ON the threshold is therefore ADMITTED, and an answer
     // exactly on it is NOT cut. Both sides of that boundary are here, because
     // a curve off by the boundary hits is a curve that prices a different gate
@@ -1108,7 +1131,9 @@ fn the_printed_curve_carries_both_denominators_on_every_row() {
 #[test]
 fn the_candidate_ladder_always_prices_the_gate_the_user_is_running() {
     let ladder = candidate_thresholds();
-    let keep = rhebok::config::Config::default().hook.threshold;
+    let keep = rhebok::shared::domain::config::Config::default()
+        .hook
+        .threshold;
 
     assert!(
         ladder.iter().any(|t| (t - keep).abs() < 1e-6),
@@ -1124,7 +1149,7 @@ fn the_candidate_ladder_always_prices_the_gate_the_user_is_running() {
     );
 }
 
-use rhebok::bench::AbsentRow;
+use rhebok::contexts::evaluation::bench::AbsentRow;
 
 /// `expect_absent` names documents that must NOT be injected. It is not
 /// `expect_none`: the case has a right answer, and also a wrong one that must
@@ -1240,36 +1265,38 @@ text = "The notes vault lives at ~/notes/vault."
 queries = ["where is the notes vault on disk"]
 negatives = ["how do I bake sourdough"]
 "#;
-    let g = rhebok::bench::parse_golden(toml).unwrap();
+    let g = rhebok::contexts::evaluation::bench::parse_golden(toml).unwrap();
     assert_eq!(g.case.len(), 1);
     assert_eq!(g.memory_case.len(), 1);
     assert_eq!(
         g.memory_case[0].queries[0],
         "where is the notes vault on disk"
     );
-    let plain = rhebok::bench::parse_golden("[[case]]\nquery = \"q\"\nexpect = \"file:///a.md\"\n")
-        .unwrap();
+    let plain = rhebok::contexts::evaluation::bench::parse_golden(
+        "[[case]]\nquery = \"q\"\nexpect = \"file:///a.md\"\n",
+    )
+    .unwrap();
     assert!(plain.memory_case.is_empty());
 }
 
 #[test]
 fn the_memory_section_reports_hits_and_the_highest_negative() {
     let rows = vec![
-        rhebok::bench::MemoryOutcome {
+        rhebok::contexts::evaluation::bench::MemoryOutcome {
             text: "vault".into(),
             query: "where is the vault".into(),
             hit: true,
             negative: false,
             relevance: 0.81,
         },
-        rhebok::bench::MemoryOutcome {
+        rhebok::contexts::evaluation::bench::MemoryOutcome {
             text: "vault".into(),
             query: "how do I bake".into(),
             hit: false,
             negative: true,
             relevance: 0.58,
         },
-        rhebok::bench::MemoryOutcome {
+        rhebok::contexts::evaluation::bench::MemoryOutcome {
             text: "tabs".into(),
             query: "indentation rule".into(),
             hit: false,
@@ -1277,7 +1304,7 @@ fn the_memory_section_reports_hits_and_the_highest_negative() {
             relevance: 0.61,
         },
     ];
-    let s = rhebok::bench::render_memory_section(&rows, 0.66);
+    let s = rhebok::contexts::evaluation::bench::render_memory_section(&rows, 0.66);
     assert!(s.contains("memory cases (tier 1, hook gate 0.66)"));
     assert!(s.contains("1/2 queries retrieved their memory"));
     assert!(s.contains("highest negative relevance 0.580"));
@@ -1287,8 +1314,10 @@ fn the_memory_section_reports_hits_and_the_highest_negative() {
 #[test]
 fn the_no_graph_ablation_clears_graph_at_every_tier_and_changes_nothing_else() {
     for tier in 0..=4u8 {
-        let with = rhebok::config::Profile::tier(tier);
-        let without = rhebok::bench::without_graph(rhebok::config::Profile::tier(tier));
+        let with = rhebok::shared::domain::config::Profile::tier(tier);
+        let without = rhebok::contexts::evaluation::bench::without_graph(
+            rhebok::shared::domain::config::Profile::tier(tier),
+        );
 
         assert!(
             without.graph.is_none(),
@@ -1407,8 +1436,8 @@ fn a_report_from_before_the_footprint_was_left_out_counts_as_keeping_it() {
 }
 
 mod synthetic_pack {
-    use rhebok::bench::synthetic::{self, Query, Spec};
-    use rhebok::config::{Config, Profile};
+    use rhebok::contexts::evaluation::synthetic::{self, Query, Spec};
+    use rhebok::shared::domain::config::{Config, Profile};
     use std::collections::BTreeMap;
     use std::path::Path;
 
@@ -1636,4 +1665,172 @@ mod synthetic_pack {
         assert!(stderr.contains("is not empty"), "{stderr}");
         assert_eq!(std::fs::read(out.join("keep.me")).unwrap(), b"x");
     }
+}
+
+const SEVERAL: &str =
+    "[[case]]\nquery = \"q\"\nexpect_all = [\"file:///a.md\", \"file:///b.md\"]\n";
+
+#[test]
+fn an_expect_all_case_is_scored_apart_from_recall() {
+    let golden = parse_golden(SEVERAL).expect("expect_all must parse");
+    assert!(golden.case[0].needs_several());
+    assert!(!golden.case[0].is_negative());
+    assert!(golden.case[0].acceptable().is_empty());
+    assert!(positive_cases(&golden.case).is_empty());
+    assert_eq!(several_cases(&golden.case).len(), 1);
+}
+
+#[test]
+fn an_ordinary_case_does_not_need_several() {
+    let golden = parse_golden(
+        "[[case]]\nquery = \"q\"\nexpect_any = [\"file:///a.md\", \"file:///b.md\"]\n",
+    )
+    .unwrap();
+    assert!(!golden.case[0].needs_several());
+    assert_eq!(positive_cases(&golden.case).len(), 1);
+    assert!(several_cases(&golden.case).is_empty());
+}
+
+#[test]
+fn expect_all_refuses_a_single_document() {
+    for uris in ["[\"file:///a.md\"]", "[\"file:///a.md\", \"file:///a.md\"]"] {
+        let err = parse_golden(&format!("[[case]]\nquery = \"q\"\nexpect_all = {uris}\n"))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("at least two"), "{uris}: {err}");
+        assert!(err.contains("case 1"), "{uris}: {err}");
+    }
+}
+
+#[test]
+fn expect_all_does_not_mix_with_other_expectations() {
+    for other in [
+        "expect = \"file:///c.md\"",
+        "expect_any = [\"file:///c.md\"]",
+        "expect_none = true",
+        "expect_absent = [\"file:///c.md\"]",
+    ] {
+        let err = parse_golden(&format!("{SEVERAL}{other}\n"))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("expect_all"), "{other}: {err}");
+    }
+}
+
+#[test]
+fn a_mistyped_expect_all_uri_is_reported() {
+    let golden = parse_golden(SEVERAL).unwrap();
+    assert_eq!(
+        missing_uris(&golden.case, &["file:///a.md".to_string()]),
+        vec!["file:///b.md".to_string()]
+    );
+}
+
+fn strings(v: &[&str]) -> Vec<String> {
+    v.iter().map(|s| s.to_string()).collect()
+}
+
+fn pooled(doc: &str, relevance: f32) -> rhebok::contexts::retrieval::HitSummary {
+    rhebok::contexts::retrieval::HitSummary {
+        chunk_id: format!("{doc}:0"),
+        doc_id: doc.into(),
+        title: doc.into(),
+        heading: String::new(),
+        source_type: "markdown".into(),
+        relevance,
+        score: 0.0,
+        excerpt: String::new(),
+        memory_kind: None,
+    }
+}
+
+#[test]
+fn the_control_takes_the_next_unseen_documents_however_weak_they_are() {
+    let pool: Vec<_> = [
+        ("a", 0.9),
+        ("a", 0.8),
+        ("b", 0.7),
+        ("b", 0.65),
+        ("c", 0.6),
+        ("d", 0.1),
+        ("e", 0.05),
+    ]
+    .iter()
+    .map(|(doc, relevance)| pooled(doc, *relevance))
+    .collect();
+    let shown = strings(&["a"]);
+    assert_eq!(next_documents(&pool, &shown, 3), ["b", "c", "d"]);
+    assert_eq!(next_documents(&pool, &shown, 9), ["b", "c", "d", "e"]);
+}
+
+#[test]
+fn the_control_never_spends_a_slot_on_a_memory() {
+    let mut memory = pooled("m", 0.8);
+    memory.memory_kind = Some("lesson".into());
+    let pool = [memory, pooled("b", 0.7)];
+    assert_eq!(next_documents(&pool, &[], 1), ["b"]);
+}
+
+fn several_row(query: &str, tier: &str, today: &[&str], more: &[&str]) -> SeveralRow {
+    SeveralRow {
+        query: query.into(),
+        tier: tier.into(),
+        missing_today: strings(today),
+        missing_more_direct: strings(more),
+        more_direct: 3,
+        incomplete: false,
+    }
+}
+
+#[test]
+fn the_several_table_counts_the_questions_with_nothing_missing() {
+    let table = render_several(&[
+        several_row("q1", "balanced", &[], &[]),
+        several_row("q2", "balanced", &["file:///b.md"], &[]),
+        several_row("q3", "balanced", &["file:///b.md"], &["file:///b.md"]),
+        several_row("q1", "thorough", &["file:///b.md"], &["file:///b.md"]),
+        several_row("q2", "thorough", &["file:///b.md"], &["file:///b.md"]),
+        several_row("q3", "thorough", &["file:///b.md"], &["file:///b.md"]),
+    ]);
+    let lines: Vec<Vec<&str>> = table
+        .lines()
+        .map(|l| l.split_whitespace().collect())
+        .collect();
+    assert!(table.contains("every note found, of 3"), "{table}");
+    assert!(lines.contains(&vec!["balanced", "1", "2"]), "{table}");
+    assert!(lines.contains(&vec!["thorough", "0", "0"]), "{table}");
+    assert!(!table.contains("WARNING"), "{table}");
+}
+
+#[test]
+fn the_several_table_warns_when_a_search_or_the_control_fell_short() {
+    let mut short = several_row("q1", "balanced", &[], &[]);
+    short.more_direct = 1;
+    let mut incomplete = several_row("q2", "balanced", &[], &[]);
+    incomplete.incomplete = true;
+    let table = render_several(&[
+        short,
+        incomplete,
+        several_row("q1", "thorough", &[], &[]),
+        several_row("q2", "thorough", &[], &[]),
+    ]);
+    assert!(
+        table.contains("WARNING balanced: 1 of 2 searches did not finish"),
+        "{table}"
+    );
+    assert!(
+        table.contains("WARNING balanced: 1 of 2 questions had fewer than 3 more documents"),
+        "{table}"
+    );
+    assert!(!table.contains("WARNING thorough"), "{table}");
+}
+
+#[test]
+fn a_report_without_several_rows_still_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bench-latest.json");
+    std::fs::write(&path, r#"{"provenance": null, "tiers": []}"#).unwrap();
+    let report = rhebok::contexts::evaluation::bench::read_report_at(&path)
+        .expect("an older report must still read");
+    assert!(report.several.is_empty());
 }

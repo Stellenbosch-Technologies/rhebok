@@ -28,6 +28,11 @@ better than single terms.
 `quality` controls depth, 0 to 4. Omit it for the default. Raise it to 4 and
 search again only when a first pass returns thin or off-target results.
 
+Set `follow_links` to true when one note is unlikely to hold the whole answer, or
+when a first search answered only part of the question. The reply then ends with up
+to 3 notes linked to the best results. They were found by a link, not by
+similarity, so check that each one bears on the question.
+
 ## Following the graph
 
 Every result carries a `uri`. Passing that uri to `rhebok_list_related` returns notes

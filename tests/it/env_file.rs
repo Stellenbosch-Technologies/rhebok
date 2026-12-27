@@ -1,4 +1,4 @@
-use rhebok::env_file::{self, RemoteEmbed};
+use rhebok::shared::infrastructure::env_file::{self, RemoteEmbed};
 use std::io::Write;
 
 fn write(dir: &std::path::Path, name: &str, body: &str, mode: u32) -> std::path::PathBuf {

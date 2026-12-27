@@ -5,7 +5,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use rhebok::skip::{Skip, SkipKind};
+use rhebok::shared::domain::skip::{Skip, SkipKind};
 
 use super::ignore_editor::{short_path, EditorEvent, IgnoreEditor};
 use crate::shell::Shell;

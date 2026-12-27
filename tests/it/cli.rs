@@ -250,13 +250,14 @@ fn unknown_subcommand_fails_with_usage() {
 /// Needs no Ollama: `build_retriever` opens the pack before it ever reaches an
 /// embedder, so the process fails at validation with no round trip.
 fn publish_a_refused_pack(db: &std::path::Path) {
-    use rhebok::pack::records::Record;
+    use rhebok::shared::infrastructure::pack::records::Record;
 
     std::fs::create_dir_all(db).unwrap();
-    let cfg = rhebok::config::Config::default();
+    let cfg = rhebok::shared::domain::config::Config::default();
     let dims = cfg.embed.dimensions;
-    let model_id =
-        rhebok::embed::Embedder::model_id(&rhebok::embed::OllamaEmbedder::new(&cfg.embed));
+    let model_id = rhebok::contexts::embedding::Embedder::model_id(
+        &rhebok::contexts::embedding::OllamaEmbedder::new(&cfg.embed),
+    );
 
     // Sorted by `chunk_id`: `Pack::build` refuses anything else.
     let rows: Vec<(Record, Vec<f32>)> = (0..3)
@@ -277,23 +278,19 @@ fn publish_a_refused_pack(db: &std::path::Path) {
                     lifecycle: Default::default(),
                     last_used: None,
                     memory: None,
+                    memory_text: None,
                     superseded_by: None,
                 },
                 v,
             )
         })
         .collect();
-    rhebok::pack::Pack::build(
-        db,
-        &model_id,
-        dims,
-        rows,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
+    rhebok::shared::infrastructure::pack::PackBuilder::new(db, &model_id, dims)
+        .rows(rows)
+        .build()
+        .unwrap();
 
-    let mut m = rhebok::pack::manifest::Manifest::read(db).unwrap();
+    let mut m = rhebok::shared::infrastructure::pack::manifest::Manifest::read(db).unwrap();
     m.analyzer = "something-else/9".into();
     m.write(db).unwrap();
 
@@ -301,7 +298,8 @@ fn publish_a_refused_pack(db: &std::path::Path) {
     // whose cause is the analyzer. `Ok(None)` would be a degrade to the store
     // and `Ok(Some(_))` an accepted pack; either would make the assertions
     // below vacuous.
-    let err = rhebok::pack::open_pack_beside(db, &model_id, dims).unwrap_err();
+    let err =
+        rhebok::shared::infrastructure::pack::open_pack_beside(db, &model_id, dims).unwrap_err();
     assert!(format!("{err:#}").contains("analyzer"), "got: {err:#}");
 }
 
@@ -385,13 +383,14 @@ fn search_reports_a_refused_pack_on_stderr_instead_of_answering_empty() {
 /// has. Every other file is genuine, so `Pack::open` must take the
 /// mismatched-length branch and nothing else.
 fn publish_a_pack_with_a_mismatched_status_file(db: &std::path::Path) -> (String, usize) {
-    use rhebok::pack::records::Record;
+    use rhebok::shared::infrastructure::pack::records::Record;
 
     std::fs::create_dir_all(db).unwrap();
-    let cfg = rhebok::config::Config::default();
+    let cfg = rhebok::shared::domain::config::Config::default();
     let dims = cfg.embed.dimensions;
-    let model_id =
-        rhebok::embed::Embedder::model_id(&rhebok::embed::OllamaEmbedder::new(&cfg.embed));
+    let model_id = rhebok::contexts::embedding::Embedder::model_id(
+        &rhebok::contexts::embedding::OllamaEmbedder::new(&cfg.embed),
+    );
 
     let n = 3;
     let rows: Vec<(Record, Vec<f32>)> = (0..n)
@@ -412,29 +411,25 @@ fn publish_a_pack_with_a_mismatched_status_file(db: &std::path::Path) -> (String
                     lifecycle: Default::default(),
                     last_used: None,
                     memory: None,
+                    memory_text: None,
                     superseded_by: None,
                 },
                 v,
             )
         })
         .collect();
-    rhebok::pack::Pack::build(
-        db,
-        &model_id,
-        dims,
-        rows,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
+    rhebok::shared::infrastructure::pack::PackBuilder::new(db, &model_id, dims)
+        .rows(rows)
+        .build()
+        .unwrap();
 
     // Overwrite the side-file `Pack::build` just wrote with one covering
     // `n - 1` rows instead of `n` — a real generation mismatch, not a
     // truncated/corrupt file (that is `status::Reader::open`'s own error
     // branch, a different `eprintln!` a few lines below this one).
-    rhebok::pack::status::write(
+    rhebok::shared::infrastructure::pack::status::write(
         db,
-        &vec![rhebok::pack::status::Lifecycle::Superseded; n - 1],
+        &vec![rhebok::shared::domain::lifecycle::Lifecycle::Superseded; n - 1],
     )
     .unwrap();
 
@@ -453,13 +448,14 @@ fn publish_a_pack_with_a_mismatched_status_file(db: &std::path::Path) -> (String
 /// test above never reaches `status::Reader::open`'s own `Err` arm, and this
 /// one never reaches the `Ok(r) if r.rows() != m.rows` arm.
 fn publish_a_pack_with_a_corrupt_status_file(db: &std::path::Path) -> (String, usize) {
-    use rhebok::pack::records::Record;
+    use rhebok::shared::infrastructure::pack::records::Record;
 
     std::fs::create_dir_all(db).unwrap();
-    let cfg = rhebok::config::Config::default();
+    let cfg = rhebok::shared::domain::config::Config::default();
     let dims = cfg.embed.dimensions;
-    let model_id =
-        rhebok::embed::Embedder::model_id(&rhebok::embed::OllamaEmbedder::new(&cfg.embed));
+    let model_id = rhebok::contexts::embedding::Embedder::model_id(
+        &rhebok::contexts::embedding::OllamaEmbedder::new(&cfg.embed),
+    );
 
     let n = 3;
     let rows: Vec<(Record, Vec<f32>)> = (0..n)
@@ -480,21 +476,17 @@ fn publish_a_pack_with_a_corrupt_status_file(db: &std::path::Path) -> (String, u
                     lifecycle: Default::default(),
                     last_used: None,
                     memory: None,
+                    memory_text: None,
                     superseded_by: None,
                 },
                 v,
             )
         })
         .collect();
-    rhebok::pack::Pack::build(
-        db,
-        &model_id,
-        dims,
-        rows,
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
+    rhebok::shared::infrastructure::pack::PackBuilder::new(db, &model_id, dims)
+        .rows(rows)
+        .build()
+        .unwrap();
 
     // Overwrite the side-file with a 16-byte header (long enough to pass the
     // truncation check) whose first 8 bytes are not the magic `BRNSTAT1` —
@@ -503,7 +495,11 @@ fn publish_a_pack_with_a_corrupt_status_file(db: &std::path::Path) -> (String, u
     bad.extend_from_slice(b"NOTVALID");
     bad.extend_from_slice(&(n as u32).to_le_bytes());
     bad.extend_from_slice(&1u32.to_le_bytes());
-    std::fs::write(db.join(rhebok::pack::status::STATUS_FILE), &bad).unwrap();
+    std::fs::write(
+        db.join(rhebok::shared::infrastructure::pack::status::STATUS_FILE),
+        &bad,
+    )
+    .unwrap();
 
     (model_id, dims)
 }
@@ -651,7 +647,7 @@ fn corpus(dir: &std::path::Path) {
 }
 
 /// Delete every artifact the pack published beside the store (see
-/// `src/pack/{manifest,records,vectors,postings}.rs` for the `pack.*`
+/// `src/shared/infrastructure/pack/{manifest,records,vectors,postings}.rs` for the `pack.*`
 /// filenames), leaving a database that is still perfectly valid.
 ///
 /// This is the store-fallback condition: `open_pack_beside` finds no manifest,
@@ -729,7 +725,7 @@ fn search_reports_a_packless_index_on_stderr_instead_of_answering_empty() {
 /// It reads as run-to-run nondeterminism in retrieval, which sends you looking
 /// at the wrong code entirely.
 ///
-/// Same trigger as the hook's test, and for the same reason: `retrieve::run`'s
+/// Same trigger as the hook's test, and for the same reason: `Retriever::run`'s
 /// clock starts before the query embed, so a stub holding every response for
 /// 500ms blows the 220ms budget deterministically — no timing luck, no live
 /// Ollama.
@@ -1151,49 +1147,121 @@ fn a_missing_onnx_runtime_turns_ocr_off_instead_of_aborting_the_ocr_pass() {
     assert!(!err.contains("panicked"), "got: {err}");
 }
 
-#[test]
-fn status_names_a_missing_vector_extension_and_where_it_was_looked_for() {
-    let t = tempfile::tempdir().unwrap();
-    drop(rhebok::store::Store::open(&t.path().join("db"), 4).unwrap());
+fn home_where_no_lbug_extension_can_be_installed(tmp: &std::path::Path) -> std::path::PathBuf {
+    let home = tmp.join("home");
+    std::fs::create_dir_all(&home).unwrap();
     std::fs::write(
-        t.path().join("config.toml"),
-        "index_transcripts = false\n\n[embed]\ndimensions = 4\nollama_url = \"http://127.0.0.1:1\"\n",
+        home.join(".lbdb"),
+        "a file, so nothing can be installed under it",
     )
     .unwrap();
-    let home = t.path().join("home");
-    std::fs::create_dir_all(&home).unwrap();
+    home
+}
 
-    let out = rhebok(t.path())
-        .env("HOME", &home)
+fn kettle_config(tmp: &std::path::Path) {
+    let notes = tmp.join("notes");
+    std::fs::create_dir_all(&notes).unwrap();
+    std::fs::write(
+        notes.join("kettle.md"),
+        "# Kettle descaling\n\nCitric acid removes limescale from a kettle.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        tmp.join("config.toml"),
+        format!(
+            "index_transcripts = false\nsources = [\"{}\"]\n\n[embed]\nollama_url = \"{}\"\n",
+            notes.display(),
+            common::fake_ollama()
+        ),
+    )
+    .unwrap();
+}
+
+fn succeeds(tmp: &std::path::Path, home: &std::path::Path, args: &[&str]) -> String {
+    let out = rhebok(tmp)
+        .env("HOME", home)
         .env("CODEX_HOME", home.join(".codex"))
-        .arg("status")
+        .args(args)
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&out.stdout);
-    let looked_in = home.join(".lbdb/extension");
-    assert!(
-        text.contains(&format!(
-            "store:      UNAVAILABLE — lbug's `vector` extension is not installed under {}",
-            looked_in.display()
-        )),
-        "{text}\n{}",
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(text.contains("network access"), "{text}");
+    assert!(out.status.success(), "{args:?}: {text}");
+    assert!(!text.contains("extension"), "{args:?}: {text}");
+    text
 }
 
 #[test]
-fn the_dashboard_names_a_missing_vector_extension_instead_of_calling_the_index_busy() {
+fn a_new_index_is_built_updated_and_read_without_the_lbug_extension() {
+    let t = tempfile::tempdir().unwrap();
+    let home = home_where_no_lbug_extension_can_be_installed(t.path());
+    kettle_config(t.path());
+
+    succeeds(t.path(), &home, &["index", "--no-embed"]);
+    succeeds(t.path(), &home, &["index", "--backfill"]);
+    std::fs::write(
+        t.path().join("notes/kettle.md"),
+        "# Kettle descaling\n\nWhite vinegar removes limescale from a kettle.\n",
+    )
+    .unwrap();
+    succeeds(t.path(), &home, &["index"]);
+    succeeds(t.path(), &home, &["index", "--compact"]);
+
+    let status = succeeds(t.path(), &home, &["status"]);
+    assert!(!status.contains("UNAVAILABLE"), "{status}");
+    let documents = status.lines().find(|l| l.starts_with("documents")).unwrap();
+    assert_eq!(documents.split_whitespace().nth(1), Some("1"), "{status}");
+    let found = succeeds(t.path(), &home, &["search", "--quality", "4", "vinegar"]);
+    assert!(found.contains("Kettle descaling"), "{found}");
+}
+
+#[test]
+fn an_index_carrying_the_old_vector_index_is_readable_refuses_writes_and_is_repaired_by_compact() {
+    let t = tempfile::tempdir().unwrap();
+    let home = home_where_no_lbug_extension_can_be_installed(t.path());
+    kettle_config(t.path());
+    std::fs::create_dir_all(t.path().join("db")).unwrap();
+    std::fs::copy(
+        common::legacy_chunk_vec_database(),
+        t.path().join("db/graph.kz"),
+    )
+    .unwrap();
+
+    let status = succeeds(t.path(), &home, &["status"]);
+    assert!(!status.contains("UNAVAILABLE"), "{status}");
+
+    let refused = rhebok(t.path())
+        .env("HOME", &home)
+        .env("CODEX_HOME", home.join(".codex"))
+        .arg("index")
+        .output()
+        .unwrap();
+    let why = String::from_utf8_lossy(&refused.stderr);
+    assert_eq!(refused.status.code(), Some(1), "{why}");
+    assert!(why.contains("`rhebok index --compact`"), "{why}");
+
+    succeeds(t.path(), &home, &["index", "--compact"]);
+    succeeds(t.path(), &home, &["index"]);
+    let found = succeeds(t.path(), &home, &["search", "--quality", "4", "citric"]);
+    assert!(found.contains("Kettle descaling"), "{found}");
+}
+
+#[test]
+fn the_dashboard_reads_the_index_without_the_lbug_extension() {
     use std::io::{BufRead, Read, Write};
     let t = tempfile::tempdir().unwrap();
-    drop(rhebok::store::Store::open(&t.path().join("db"), 4).unwrap());
+    drop(
+        rhebok::shared::infrastructure::store::IndexWriter::open(&t.path().join("db"), 4).unwrap(),
+    );
     std::fs::write(
         t.path().join("config.toml"),
         "index_transcripts = false\n\n[embed]\ndimensions = 4\nollama_url = \"http://127.0.0.1:1\"\n",
     )
     .unwrap();
-    let home = t.path().join("home");
-    std::fs::create_dir_all(&home).unwrap();
+    let home = home_where_no_lbug_extension_can_be_installed(t.path());
 
     let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("rhebok"))
         .env("RHEBOK_DB", t.path().join("db"))
@@ -1229,22 +1297,8 @@ fn the_dashboard_names_a_missing_vector_extension_instead_of_calling_the_index_b
     child.kill().ok();
     child.wait().ok();
 
-    let looked_in = home.join(".lbdb/extension");
     for (path, raw) in answers {
-        let (head, body) = raw.split_once("\r\n\r\n").unwrap();
-        assert!(
-            head.starts_with("HTTP/1.1 500"),
-            "{path}: a missing extension is not a busy index to retry: {head}"
-        );
-        let v: serde_json::Value = serde_json::from_str(body).unwrap();
-        assert_eq!(v["stable"], true, "{path}: {v}");
-        assert!(
-            v["error"]
-                .as_str()
-                .unwrap()
-                .contains(&format!("not installed under {}", looked_in.display())),
-            "{path}: {v}"
-        );
+        assert!(raw.starts_with("HTTP/1.1 200"), "{path}: {raw}");
     }
 }
 

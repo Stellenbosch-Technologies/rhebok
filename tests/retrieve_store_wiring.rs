@@ -42,10 +42,10 @@ fn retrieve_for_opens_a_store_only_when_the_profile_needs_one() {
 
     // `model_id` is computed from config alone — no network call, so this is
     // safe to run with no Ollama anywhere nearby.
-    let mut cfg = rhebok::config::Config::default();
+    let mut cfg = rhebok::shared::domain::config::Config::default();
     cfg.embed.ollama_url = "http://127.0.0.1:1".to_string();
-    let embedder = rhebok::embed::OllamaEmbedder::new(&cfg.embed);
-    let model_id = rhebok::embed::Embedder::model_id(&embedder);
+    let embedder = rhebok::contexts::embedding::OllamaEmbedder::new(&cfg.embed);
+    let model_id = rhebok::contexts::embedding::Embedder::model_id(&embedder);
 
     // An empty pack is enough: this test only exercises the store-vs-pack
     // DECISION `retrieve_for` makes before any query runs, never a search.
@@ -53,15 +53,10 @@ fn retrieve_for_opens_a_store_only_when_the_profile_needs_one() {
     // if the wiring under test regressed to always opening a store, the
     // `authority = 0.0` case below would fail to open anything, not just
     // return the wrong `Option`.
-    rhebok::pack::Pack::build(
-        &db,
-        &model_id,
-        cfg.embed.dimensions,
-        Vec::new(),
-        &Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
+    rhebok::shared::infrastructure::pack::PackBuilder::new(&db, &model_id, cfg.embed.dimensions)
+        .rows(Vec::new())
+        .build()
+        .unwrap();
 
     let prev = std::env::var("RHEBOK_DB").ok();
     // SAFETY: this test is the only one in this binary that touches
@@ -82,8 +77,11 @@ fn retrieve_for_opens_a_store_only_when_the_profile_needs_one() {
     // authority = 0.0 (the shipped default): tier 1 at the hook surface needs
     // neither graph expansion nor authority weighting, so `retrieve_for` must
     // take the store-free path — no database exists at `db` for it to open.
-    let storeless = rhebok::retrieve_for(&cfg, rhebok::config::Surface::Hook)
-        .expect("a valid pack with no database must still succeed at tier 1");
+    let storeless = rhebok::contexts::retrieval::retrieve_for(
+        &cfg,
+        rhebok::shared::domain::config::Surface::Hook,
+    )
+    .expect("a valid pack with no database must still succeed at tier 1");
     assert!(
         storeless.store().is_none(),
         "authority = 0.0 must not open a store when a valid pack is present"
@@ -95,8 +93,11 @@ fn retrieve_for_opens_a_store_only_when_the_profile_needs_one() {
     // of a database. There is still no database at `db`, so a regression that
     // sent authority back to the store would fail to open one and error here.
     cfg.weights.authority = 0.3;
-    let with_authority = rhebok::retrieve_for(&cfg, rhebok::config::Surface::Hook)
-        .expect("authority reads the pack now, so a valid pack with no database must succeed");
+    let with_authority = rhebok::contexts::retrieval::retrieve_for(
+        &cfg,
+        rhebok::shared::domain::config::Surface::Hook,
+    )
+    .expect("authority reads the pack now, so a valid pack with no database must succeed");
     assert!(
         with_authority.store().is_none(),
         "authority weighting must read pack.links, not open a database"
@@ -105,7 +106,7 @@ fn retrieve_for_opens_a_store_only_when_the_profile_needs_one() {
     // NOT PINNED, deliberately, and stated so rather than faked: the
     // `&& pack.is_none()` half of the condition makes NO observable difference.
     // With no pack, `needs_store == false` falls into the `None` arm, which
-    // calls `Store::open_existing` itself (`src/lib.rs`), and `needs_store ==
+    // calls `IndexReader::open` itself (`src/contexts/retrieval/infrastructure/open_retriever.rs`), and `needs_store ==
     // true` calls the same thing in the else arm — both open a store, so no
     // assertion here can tell the two apart.
     //
@@ -123,20 +124,23 @@ fn an_index_with_no_pack_refuses_loudly_instead_of_searching_the_store() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("db");
 
-    let mut cfg = rhebok::config::Config::default();
+    let mut cfg = rhebok::shared::domain::config::Config::default();
     cfg.embed.ollama_url = common::fake_ollama();
-    let model_id =
-        rhebok::embed::Embedder::model_id(&rhebok::embed::OllamaEmbedder::new(&cfg.embed));
+    let model_id = rhebok::contexts::embedding::Embedder::model_id(
+        &rhebok::contexts::embedding::OllamaEmbedder::new(&cfg.embed),
+    );
 
     {
-        let store = rhebok::store::Store::open(&db, cfg.embed.dimensions).unwrap();
-        let idx = rhebok::index::Indexer::new(
+        let store =
+            rhebok::shared::infrastructure::store::IndexWriter::open(&db, cfg.embed.dimensions)
+                .unwrap();
+        let idx = rhebok::contexts::corpus::Indexer::new(
             store,
-            Box::new(rhebok::embed::OllamaEmbedder::new(&cfg.embed)),
+            Box::new(rhebok::contexts::embedding::OllamaEmbedder::new(&cfg.embed)),
             cfg.clone(),
         );
-        idx.index_documents(&[rhebok::model::Document::new(
-            rhebok::model::SourceType::Markdown,
+        idx.index_documents(&[rhebok::shared::domain::model::Document::new(
+            rhebok::shared::domain::model::SourceType::Markdown,
             "file:///review.md",
             "Review",
             "# Review\n\nHow do we review code before merging.",
@@ -144,19 +148,21 @@ fn an_index_with_no_pack_refuses_loudly_instead_of_searching_the_store() {
         .unwrap();
     }
     {
-        let store = rhebok::store::Store::open_existing(&db, cfg.embed.dimensions).unwrap();
+        let store =
+            rhebok::shared::infrastructure::store::IndexReader::open(&db, cfg.embed.dimensions)
+                .unwrap();
         let rows = store.all_rows_for_pack().unwrap();
-        rhebok::pack::Pack::build(
+        rhebok::shared::infrastructure::pack::PackBuilder::new(
             &db,
             &model_id,
             cfg.embed.dimensions,
-            rows,
-            &Default::default(),
-            &Default::default(),
         )
+        .rows(rows)
+        .build()
         .unwrap();
     }
-    std::fs::remove_file(db.join(rhebok::pack::manifest::MANIFEST_FILE)).unwrap();
+    std::fs::remove_file(db.join(rhebok::shared::infrastructure::pack::manifest::MANIFEST_FILE))
+        .unwrap();
 
     let prev = std::env::var("RHEBOK_DB").ok();
     unsafe { std::env::set_var("RHEBOK_DB", &db) };
@@ -171,16 +177,19 @@ fn an_index_with_no_pack_refuses_loudly_instead_of_searching_the_store() {
     }
     let _restore = RestoreEnv(prev);
 
-    let retriever = rhebok::retrieve_for(&cfg, rhebok::config::Surface::Hook)
-        .expect("a packless index still constructs a retriever; the refusal is at query time");
+    let retriever = rhebok::contexts::retrieval::retrieve_for(
+        &cfg,
+        rhebok::shared::domain::config::Surface::Hook,
+    )
+    .expect("a packless index still constructs a retriever; the refusal is at query time");
     let err = retriever
         .search(
             "how do we review code",
-            &cfg.profile_for(rhebok::config::Surface::Hook),
+            &cfg.profile_for(rhebok::shared::domain::config::Surface::Hook),
         )
         .expect_err("a packless index must refuse, not fall back to a store vector search");
     assert!(
-        err.downcast_ref::<rhebok::retrieve::PackRefused>()
+        err.downcast_ref::<rhebok::shared::infrastructure::pack::PackRefused>()
             .is_some(),
         "the refusal must be tagged PackRefused, not a plain error, or the dashboard \
          routes it down the transient 503 path instead of showing the repair; got: {err}"
@@ -240,8 +249,10 @@ impl McpWorld {
             .success();
     }
 
-    fn server(&self) -> rhebok::mcp::RhebokTools {
-        rhebok::mcp::RhebokTools::new(rhebok::config::Config::load_from(&self.cfg))
+    fn server(&self) -> rhebok::interfaces::mcp::RhebokTools {
+        rhebok::interfaces::mcp::RhebokTools::new(
+            rhebok::shared::domain::config::Config::load_from(&self.cfg),
+        )
     }
 }
 

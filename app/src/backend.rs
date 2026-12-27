@@ -9,7 +9,7 @@ const HOLD_LIMIT: Duration = Duration::from_secs(5);
 pub const READ_RETRY_PAUSE: Duration = Duration::from_millis(500);
 
 use gpui_kit::{App, Context, Global, Task};
-use rhebok::config::Config;
+use rhebok::contexts::agents::AgentEnv;
 use rhebok::dashboard::core::agents::{AgentChanged, AgentList, AgentRequest};
 use rhebok::dashboard::core::config::{
     ConfigCheck, ConfigChecked, ConfigSave, ConfigSaved, ConfigView, EmbedEndpoint,
@@ -19,19 +19,22 @@ use rhebok::dashboard::core::document::Document;
 use rhebok::dashboard::core::embed::EmbedTest;
 use rhebok::dashboard::core::graph::Graph;
 use rhebok::dashboard::core::ignore::IgnorePreview;
+use rhebok::dashboard::core::index::Progress;
 use rhebok::dashboard::core::index::{IndexRunView, IndexStarted};
 use rhebok::dashboard::core::install::{EmbedView, InstallConfig, InstallView};
-use rhebok::dashboard::core::memories::{Memories, MemoryReach};
+use rhebok::dashboard::core::memories::Memories;
 use rhebok::dashboard::core::memory_write::{
     DeleteOutcome, DeleteRequest, SaveOutcome, SaveRequest,
 };
+use rhebok::dashboard::core::search::MemoryReach;
 use rhebok::dashboard::core::search::{SearchOutcome, SearchQuery};
-use rhebok::dashboard::core::stats::{Progress, Stats};
+use rhebok::dashboard::core::stats::Stats;
 use rhebok::dashboard::core::update::UpdateStarted;
 use rhebok::dashboard::core::version::Version;
 use rhebok::dashboard::core::{self as core, DashboardError};
-use rhebok::setup::agents::AgentEnv;
-use rhebok::setup::Paths;
+use rhebok::shared::domain::config::Config;
+use rhebok::shared::infrastructure::index_paths::IndexPaths;
+use rhebok::shared::infrastructure::install_paths::Paths;
 
 pub type Answer<T> = Result<T, DashboardError>;
 
@@ -98,7 +101,7 @@ impl Backend for CoreBackend {
     }
 
     fn progress(&self) -> Answer<Progress> {
-        core::stats::progress()
+        core::index::progress()
     }
 
     fn graph(&self) -> Answer<Graph> {
@@ -122,7 +125,7 @@ impl Backend for CoreBackend {
     }
 
     fn memory_reach(&self, id: String) -> Answer<MemoryReach> {
-        core::memories::reach(&self.config(), &id)
+        core::search::reach(&self.config(), &id)
     }
 
     fn memory_save(&self, request: SaveRequest) -> Answer<SaveOutcome> {
@@ -184,11 +187,11 @@ impl Backend for CoreBackend {
     fn restart(&self) -> Answer<AppRestarted> {
         let paths = Paths::from_env();
         let mut report = Vec::new();
-        rhebok::restart::restart(&paths, &mut report)
+        rhebok::contexts::installation::restart::restart(&paths, &mut report)
             .map_err(|e| DashboardError::Conflict(format!("{e:#}")))?;
         let app = crate::relaunch::installed_app(&paths, std::env::current_exe().ok());
         let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
-        let pid = crate::relaunch::relaunch(&app, &args, &paths.db.with_extension("log"))
+        let pid = crate::relaunch::relaunch(&app, &args, &IndexPaths::of(&paths.db).log())
             .map_err(DashboardError::Internal)?;
         Ok(AppRestarted {
             pid,
@@ -416,9 +419,6 @@ pub fn copy_error(e: &DashboardError) -> DashboardError {
             message: message.clone(),
         },
         DashboardError::Unavailable(m) => DashboardError::Unavailable(m.clone()),
-        DashboardError::VectorExtensionMissing(m) => {
-            DashboardError::VectorExtensionMissing(m.clone())
-        }
         DashboardError::CliMissing { fix } => DashboardError::CliMissing { fix: fix.clone() },
         DashboardError::Internal(m) => DashboardError::Internal(m.clone()),
     }
@@ -739,7 +739,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use gpui_kit::{AppContext, Context, Entity, TestAppContext};
-    use rhebok::dashboard::core::stats::Progress;
+    use rhebok::dashboard::core::index::Progress;
     use rhebok::dashboard::core::DashboardError;
     use serde_json::json;
 
