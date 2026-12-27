@@ -17,10 +17,11 @@ use crate::contexts::corpus::infrastructure::query_markers::sweep_dead_query_mar
 use crate::contexts::corpus::infrastructure::scopes::{rescope_if_stale, write_scopes};
 use crate::contexts::corpus::infrastructure::stamps::{load_stamps, save_stamps};
 use crate::contexts::corpus::loaders::transcript;
-use crate::contexts::corpus::{usage, IndexLock};
+use crate::contexts::corpus::usage;
 use crate::contexts::embedding::{self, bulk, Embedder};
 use crate::shared::domain::config::{self, Config};
 use crate::shared::infrastructure::files::{copy_dir, publish_shadow};
+use crate::shared::infrastructure::index_lock::IndexLock;
 use crate::shared::infrastructure::index_paths::IndexPaths;
 use crate::shared::infrastructure::store::IndexWriter;
 use crate::shared::infrastructure::{pack, prehook_markers};
@@ -263,7 +264,7 @@ pub fn reindex(cfg: &Config, run: IndexRun) -> Result<IndexStats> {
     // reentrant lock, so `_lock` above must be dropped EXPLICITLY here: it is
     // a plain local still in scope at this point, and `ocr_pass` below opens
     // its own `IndexLock` on the same path. Left implicit, that acquire reads
-    // the pidfile THIS process just wrote, sees its own pid via `pid_alive`,
+    // the pidfile THIS process just wrote, sees its own pid via `pid_is_alive`,
     // and refuses — phase 2 would fail every single time with "another
     // `rhebok index` is already running", never actually running. Verified by
     // acquiring the same path twice in one process: the second call returns

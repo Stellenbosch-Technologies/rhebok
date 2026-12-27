@@ -9,19 +9,20 @@ use gpui_kit::{
     px, size, AppContext, Bounds, Entity, Point, SharedString, TestAppContext, WindowBounds,
     WindowHandle, WindowOptions,
 };
+use rhebok::contexts::corpus::index_runs::{
+    IndexRun, IndexRunView, IndexStarted, Progress, RunningProgress,
+};
+use rhebok::contexts::diagnostics::stats::{Stats, Tiers};
+use rhebok::contexts::diagnostics::{EmbedView, InstallCheckView, InstallConfig, InstallView};
+use rhebok::contexts::installation::embed_setup::EmbedTest;
 use rhebok::contexts::installation::install::Fix;
 use rhebok::contexts::installation::update::Status;
-use rhebok::dashboard::core::embed::EmbedTest;
-use rhebok::dashboard::core::index::{IndexRun, IndexRunView, IndexStarted};
-use rhebok::dashboard::core::index::{Progress, RunningProgress};
-use rhebok::dashboard::core::install::{EmbedView, InstallCheckView, InstallConfig, InstallView};
-use rhebok::dashboard::core::stats::{Stats, Tiers};
-use rhebok::dashboard::core::version::Version;
-use rhebok::dashboard::core::DashboardError;
+use rhebok::contexts::installation::version::Version;
+use rhebok::shared::domain::dashboard_error::DashboardError;
 
+use rhebok::contexts::corpus::ignore_preview::IgnorePreview;
 use rhebok::contexts::evaluation::bench::BenchTier;
-use rhebok::dashboard::core::config::ConfigView;
-use rhebok::dashboard::core::ignore::IgnorePreview;
+use rhebok::contexts::settings::ConfigView;
 use rhebok::shared::domain::skip::{Skip, SkipKind};
 
 use rhebok::contexts::corpus::IndexPhase;

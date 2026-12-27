@@ -50,7 +50,7 @@ impl RhebokTools {
         // call and can differ from `[mcp] quality`'s configured default.
         // `configured_from_opened` decides store-vs-pack against the tier
         // actually about to run, not the surface's default — see the same
-        // reasoning on the dashboard's tier override in `dashboard.rs`.
+        // reasoning on the dashboard's tier override in `explain_search.rs`.
         let found = self
             .retriever_for(config::Surface::Mcp, &profile)
             .and_then(|r| Ok(r.build()?))

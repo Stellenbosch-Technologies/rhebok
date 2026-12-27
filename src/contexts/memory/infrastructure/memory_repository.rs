@@ -1,7 +1,7 @@
 use super::embedded_memory::EmbeddedMemory;
 use super::memory_reader::{default_root, pack_dir, store_dir, MemoryReader};
 use super::store_draft::{finish_an_interrupted_swap, publish_pack, republish_pack, StoreDraft};
-use crate::contexts::corpus::{IndexLock, Indexer};
+use crate::contexts::corpus::Indexer;
 use crate::contexts::embedding::Embedder;
 use crate::contexts::memory::domain::error::MemoryBusy;
 use crate::contexts::memory::domain::memory::ExportRow;
@@ -9,6 +9,7 @@ use crate::shared::domain::config::Config;
 use crate::shared::domain::model::Document;
 use crate::shared::infrastructure::clock::now_secs;
 use crate::shared::infrastructure::files::{copy_dir, publish_shadow};
+use crate::shared::infrastructure::index_lock::IndexLock;
 use crate::shared::infrastructure::pack::manifest::Manifest;
 use crate::shared::infrastructure::store::IndexWriter;
 use anyhow::Result;

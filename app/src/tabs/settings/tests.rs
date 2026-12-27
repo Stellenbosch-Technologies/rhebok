@@ -8,10 +8,10 @@ use gpui_kit::{
     px, size, AppContext, Bounds, Entity, Point, SharedString, TestAppContext, WindowBounds,
     WindowHandle, WindowOptions,
 };
-use rhebok::dashboard::core::config::{ConfigChecked, ConfigView};
-use rhebok::dashboard::core::index::{IndexRun, IndexRunView, IndexStarted};
-use rhebok::dashboard::core::stats::{Stats, Tiers};
-use rhebok::dashboard::core::DashboardError;
+use rhebok::contexts::corpus::index_runs::{IndexRun, IndexRunView, IndexStarted};
+use rhebok::contexts::diagnostics::stats::{Stats, Tiers};
+use rhebok::contexts::settings::{ConfigChecked, ConfigView};
+use rhebok::shared::domain::dashboard_error::DashboardError;
 use rhebok::shared::domain::field_error::FieldError;
 use toml::Value;
 
@@ -61,7 +61,7 @@ impl Folder {
     pub fn view(&self, body: &str) -> ConfigView {
         let config = self.0.path().join("config.toml");
         std::fs::write(&config, format!("sources = [\"{}\"]\n{body}", self.path())).unwrap();
-        rhebok::dashboard::core::config::view(&config).unwrap()
+        rhebok::contexts::settings::show_config(&config).unwrap()
     }
 }
 
@@ -673,7 +673,7 @@ fn a_save_through_the_real_core_writes_the_pending_edits() {
     );
     let config = folder.0.path().join("config.toml");
     let saved =
-        rhebok::dashboard::core::config::save(&config, pending.to_save(state.etag())).unwrap();
+        rhebok::contexts::settings::save_config(&config, pending.to_save(state.etag())).unwrap();
     let written = std::fs::read_to_string(&config).unwrap();
     assert!(written.contains("index_transcripts = true"), "{written}");
     assert!(
@@ -688,6 +688,6 @@ fn a_save_through_the_real_core_writes_the_pending_edits() {
         saved.file()["index_transcripts_max_age_days"],
         serde_json::json!(30)
     );
-    let stale = rhebok::dashboard::core::config::save(&config, pending.to_save(state.etag()));
+    let stale = rhebok::contexts::settings::save_config(&config, pending.to_save(state.etag()));
     assert!(matches!(stale, Err(DashboardError::ConfigChanged { .. })));
 }

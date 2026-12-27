@@ -235,8 +235,8 @@ fn a_run_that_loses_the_index_lock_announces_and_records_nothing() {
     s.write_local_config("local");
     s.place_placeholder_model_files();
     std::fs::create_dir_all(s.db()).unwrap();
-    let _held =
-        rhebok::contexts::corpus::IndexLock::acquire(&s.db()).expect("a fresh scratch lock");
+    let _held = rhebok::shared::infrastructure::index_lock::IndexLock::acquire(&s.db())
+        .expect("a fresh scratch lock");
     let out = s.run(&["index"]);
     let err = stderr(&out);
     assert!(err.contains("already running"), "{err}");

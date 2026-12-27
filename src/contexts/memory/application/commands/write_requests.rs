@@ -5,6 +5,7 @@ use crate::contexts::memory::{
 use crate::contexts::{corpus, embedding};
 use crate::shared::domain::config::Config;
 use crate::shared::domain::dashboard_error::DashboardError;
+use crate::shared::infrastructure::index_lock::IndexLock;
 
 static MEMORY_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -38,8 +39,7 @@ pub struct DeleteOutcome {
 
 fn memory_busy() -> Option<DashboardError> {
     let db = memory::store_dir(&memory::default_root());
-    corpus::IndexLock::is_held(&db)
-        .then(|| DashboardError::Conflict(memory::MemoryBusy.to_string()))
+    IndexLock::is_held(&db).then(|| DashboardError::Conflict(memory::MemoryBusy.to_string()))
 }
 
 fn memory_failure(e: anyhow::Error) -> DashboardError {

@@ -249,7 +249,7 @@ impl MarkdownLoader {
                     .to_string()
             });
 
-        // Lifecycle relations into `meta`, the carrier `index.rs` already reads
+        // Lifecycle relations into `meta`, the carrier `indexer_links.rs` already reads
         // for `domain` (-> Source node) and `project` (-> Entity). Only
         // non-empty values become keys, so a document declaring none of them
         // keeps `meta` NULL and its `pack.rec` bytes unchanged.

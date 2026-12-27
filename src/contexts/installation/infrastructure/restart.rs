@@ -1,6 +1,8 @@
-use crate::contexts::corpus::{index_runs, pid_is_alive, IndexLock};
+use crate::contexts::corpus::index_runs;
 use crate::contexts::installation::update;
+use crate::shared::infrastructure::index_lock::IndexLock;
 use crate::shared::infrastructure::index_paths::IndexPaths;
+use crate::shared::infrastructure::processes::pid_is_alive;
 use crate::shared::infrastructure::{files, install_paths, log_file};
 use anyhow::{bail, Context, Result};
 use std::io::Write;

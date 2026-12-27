@@ -9,30 +9,29 @@ const HOLD_LIMIT: Duration = Duration::from_secs(5);
 pub const READ_RETRY_PAUSE: Duration = Duration::from_millis(500);
 
 use gpui_kit::{App, Context, Global, Task};
-use rhebok::contexts::agents::AgentEnv;
-use rhebok::dashboard::core::agents::{AgentChanged, AgentList, AgentRequest};
-use rhebok::dashboard::core::config::{
+use rhebok::contexts::agents::{AgentChanged, AgentEnv, AgentList, AgentRequest};
+use rhebok::contexts::corpus::ignore_preview::IgnorePreview;
+use rhebok::contexts::corpus::index_runs::{IndexRunView, IndexStarted, Progress};
+use rhebok::contexts::diagnostics::graph::Graph;
+use rhebok::contexts::diagnostics::stats::Stats;
+use rhebok::contexts::diagnostics::{EmbedView, InstallConfig, InstallView};
+use rhebok::contexts::installation::embed_setup::EmbedTest;
+use rhebok::contexts::installation::update_runs::UpdateStarted;
+use rhebok::contexts::installation::version::Version;
+use rhebok::contexts::memory::view_memories::Memories;
+use rhebok::contexts::memory::write_requests::{
+    DeleteOutcome, DeleteRequest, SaveOutcome, SaveRequest,
+};
+use rhebok::contexts::retrieval::explain_search::{SearchOutcome, SearchQuery};
+use rhebok::contexts::retrieval::reach_of_memory::MemoryReach;
+use rhebok::contexts::retrieval::show_document::Document;
+use rhebok::contexts::settings::{
     ConfigCheck, ConfigChecked, ConfigSave, ConfigSaved, ConfigView, EmbedEndpoint,
     EmbedEndpointSaved,
 };
-use rhebok::dashboard::core::document::Document;
-use rhebok::dashboard::core::embed::EmbedTest;
-use rhebok::dashboard::core::graph::Graph;
-use rhebok::dashboard::core::ignore::IgnorePreview;
-use rhebok::dashboard::core::index::Progress;
-use rhebok::dashboard::core::index::{IndexRunView, IndexStarted};
-use rhebok::dashboard::core::install::{EmbedView, InstallConfig, InstallView};
-use rhebok::dashboard::core::memories::Memories;
-use rhebok::dashboard::core::memory_write::{
-    DeleteOutcome, DeleteRequest, SaveOutcome, SaveRequest,
-};
-use rhebok::dashboard::core::search::MemoryReach;
-use rhebok::dashboard::core::search::{SearchOutcome, SearchQuery};
-use rhebok::dashboard::core::stats::Stats;
-use rhebok::dashboard::core::update::UpdateStarted;
-use rhebok::dashboard::core::version::Version;
-use rhebok::dashboard::core::{self as core, DashboardError};
+use rhebok::contexts::{agents, corpus, diagnostics, installation, memory, retrieval, settings};
 use rhebok::shared::domain::config::Config;
+use rhebok::shared::domain::dashboard_error::DashboardError;
 use rhebok::shared::infrastructure::index_paths::IndexPaths;
 use rhebok::shared::infrastructure::install_paths::Paths;
 
@@ -97,97 +96,97 @@ impl CoreBackend {
 
 impl Backend for CoreBackend {
     fn stats(&self) -> Answer<Stats> {
-        core::stats::stats(&self.config())
+        diagnostics::stats::stats(&self.config())
     }
 
     fn progress(&self) -> Answer<Progress> {
-        core::index::progress()
+        corpus::index_runs::progress()
     }
 
     fn graph(&self) -> Answer<Graph> {
-        core::graph::graph(&self.config(), core::graph::DEFAULT_MIN_DOCS)
+        diagnostics::graph::graph(&self.config(), diagnostics::graph::DEFAULT_MIN_DOCS)
     }
 
     fn document(&self, id: String) -> Answer<Document> {
-        core::document::document(&self.config(), &id)
+        retrieval::show_document::show_document(&self.config(), &id)
     }
 
     fn version(&self, refresh: bool) -> Answer<Version> {
-        core::version::version(refresh)
+        installation::version::version(refresh)
     }
 
     fn search(&self, query: SearchQuery) -> Answer<SearchOutcome> {
-        core::search::search(&self.config(), &query)
+        retrieval::explain_search::explain_search(&self.config(), &query)
     }
 
     fn memories(&self) -> Memories {
-        core::memories::list(&self.config())
+        memory::view_memories::list(&self.config())
     }
 
     fn memory_reach(&self, id: String) -> Answer<MemoryReach> {
-        core::search::reach(&self.config(), &id)
+        retrieval::reach_of_memory::reach_of_memory(&self.config(), &id)
     }
 
     fn memory_save(&self, request: SaveRequest) -> Answer<SaveOutcome> {
-        core::memory_write::save(&self.config(), request)
+        memory::write_requests::save(&self.config(), request)
     }
 
     fn memory_delete(&self, request: DeleteRequest) -> Answer<DeleteOutcome> {
-        core::memory_write::delete(&self.config(), request)
+        memory::write_requests::delete(&self.config(), request)
     }
 
     fn config_view(&self) -> Answer<ConfigView> {
-        core::config::view(&self.config_path)
+        settings::show_config(&self.config_path)
     }
 
     fn config_save(&self, request: ConfigSave) -> Answer<ConfigSaved> {
-        core::config::save(&self.config_path, request)
+        settings::save_config(&self.config_path, request)
     }
 
     fn config_check(&self, request: ConfigCheck) -> Answer<ConfigChecked> {
-        core::config::check(&self.config_path, request)
+        settings::check_config(&self.config_path, request)
     }
 
     fn set_embed_endpoint(&self, request: EmbedEndpoint) -> Answer<EmbedEndpointSaved> {
-        core::config::set_embed_endpoint(&self.config_path, request)
+        settings::set_embed_endpoint(&self.config_path, request)
     }
 
     fn embed_test(&self) -> EmbedTest {
-        core::embed::test(&self.config_path)
+        installation::embed_setup::test(&self.config_path)
     }
 
     fn ignore_preview(&self, pattern: String) -> Answer<IgnorePreview> {
-        core::ignore::preview(&self.config(), &pattern)
+        corpus::ignore_preview::preview(&self.config(), &pattern)
     }
 
     fn agents(&self) -> AgentList {
-        core::agents::list(&self.agent_env())
+        agents::list_agents(&self.agent_env())
     }
 
     fn agent_connect(&self, request: AgentRequest) -> Answer<AgentChanged> {
-        core::agents::connect(&self.agent_env(), request)
+        agents::connect_agent(&self.agent_env(), request)
     }
 
     fn agent_disconnect(&self, request: AgentRequest) -> Answer<AgentChanged> {
-        core::agents::disconnect(&self.agent_env(), request)
+        agents::disconnect_agent(&self.agent_env(), request)
     }
 
     fn index_start(&self, reindex: bool) -> Answer<IndexStarted> {
-        core::index::start(&Config::db_path(), &self.cli, reindex)
+        corpus::index_runs::start(&Config::db_path(), &self.cli, reindex)
     }
 
     fn index_status(&self) -> IndexRunView {
-        core::index::run_status(&Config::db_path())
+        corpus::index_runs::run_status(&Config::db_path())
     }
 
     fn update_start(&self) -> Answer<UpdateStarted> {
-        core::update::start(&Paths::from_env(), &self.cli)
+        installation::update_runs::start(&Paths::from_env(), &self.cli)
     }
 
     fn restart(&self) -> Answer<AppRestarted> {
         let paths = Paths::from_env();
         let mut report = Vec::new();
-        rhebok::contexts::installation::restart::restart(&paths, &mut report)
+        installation::restart::restart(&paths, &mut report)
             .map_err(|e| DashboardError::Conflict(format!("{e:#}")))?;
         let app = crate::relaunch::installed_app(&paths, std::env::current_exe().ok());
         let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
@@ -200,7 +199,7 @@ impl Backend for CoreBackend {
     }
 
     fn install(&self) -> InstallView {
-        core::install::view(&self.config_path, &self.agent_env(), &self.cli)
+        diagnostics::show_installation(&self.config_path, &self.agent_env(), &self.cli)
     }
 }
 
@@ -739,8 +738,8 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use gpui_kit::{AppContext, Context, Entity, TestAppContext};
-    use rhebok::dashboard::core::index::Progress;
-    use rhebok::dashboard::core::DashboardError;
+    use rhebok::contexts::corpus::index_runs::Progress;
+    use rhebok::shared::domain::dashboard_error::DashboardError;
     use serde_json::json;
 
     use super::{

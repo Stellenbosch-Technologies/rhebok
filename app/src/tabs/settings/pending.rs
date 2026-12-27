@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use rhebok::dashboard::core::config::{ConfigCheck, ConfigSave};
+use rhebok::contexts::settings::{ConfigCheck, ConfigSave};
 use rhebok::shared::domain::field_error::FieldError;
 use serde_json::{Map, Value as Json};
 use toml::Value;

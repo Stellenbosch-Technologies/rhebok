@@ -100,7 +100,7 @@ fn the_memory_skill_names_both_tools_and_when_to_use_them() {
 
 #[test]
 fn the_memory_skill_names_every_origin_as_rhebok_renders_it() {
-    use rhebok::memory::{saved_by, Origin};
+    use rhebok::contexts::memory::{saved_by, Origin};
     let s = std::fs::read_to_string("plugin/skills/rhebok-memory/SKILL.md")
         .unwrap()
         .split_whitespace()

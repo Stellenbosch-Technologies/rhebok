@@ -7,6 +7,8 @@ use crate::contexts::embedding::local_model::protocol;
 use crate::contexts::embedding::{bulk, onnx};
 use crate::shared::domain::config::{self, Config, Profile};
 use crate::shared::domain::skip::Skip;
+use crate::shared::infrastructure::index_lock::backfill_is_running;
+use crate::shared::infrastructure::index_lock::IndexLock;
 use crate::shared::infrastructure::index_paths::IndexPaths;
 use crate::shared::infrastructure::pack;
 use std::collections::BTreeMap;
@@ -71,9 +73,9 @@ impl IndexRun {
     pub(crate) fn read(db: &Path) -> IndexRun {
         if let Some(progress) = read_progress(&IndexPaths::of(db).progress()) {
             IndexRun::Running { progress }
-        } else if corpus::IndexLock::is_held(db) {
+        } else if IndexLock::is_held(db) {
             IndexRun::Starting
-        } else if corpus::backfill_is_running(db) {
+        } else if backfill_is_running(db) {
             IndexRun::BackfillBetweenBatches
         } else {
             IndexRun::Idle

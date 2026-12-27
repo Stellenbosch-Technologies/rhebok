@@ -1,6 +1,6 @@
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use rhebok::dashboard::core::memories::MemoryView;
+use rhebok::contexts::memory::view_memories::MemoryView;
 
 use super::{
     day, first_line, kind_chip, scope_of, Leave, Memories, EVERY_SCOPE, FILTER_KINDS,

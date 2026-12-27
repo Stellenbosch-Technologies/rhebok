@@ -1,7 +1,7 @@
 use crate::contexts::agents::claude::ClaudeCli;
 use crate::contexts::agents::unregister;
-use crate::contexts::corpus;
 use crate::contexts::installation::app;
+use crate::shared::infrastructure::index_lock::IndexLock;
 use crate::shared::infrastructure::install_paths::Paths;
 use anyhow::{bail, Context, Result};
 use std::path::PathBuf;
@@ -22,7 +22,7 @@ pub struct UninstallReport {
 }
 
 pub fn uninstall(paths: &Paths, opts: &UninstallOpts) -> Result<UninstallReport> {
-    if corpus::IndexLock::is_held(&paths.db) {
+    if IndexLock::is_held(&paths.db) {
         bail!("an index is running; wait for it to finish (`rhebok status` shows progress), then run `rhebok uninstall` again");
     }
     if opts.purge && !opts.yes && !(opts.confirm)("remove the index and the config as well?", false)

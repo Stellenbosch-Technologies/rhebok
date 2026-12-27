@@ -332,7 +332,7 @@ pub(crate) fn read_progress(path: &std::path::Path) -> Option<String> {
             .unwrap_or(0.0)
     };
     let pid = num("pid") as u32;
-    if pid != 0 && !crate::contexts::corpus::pid_is_alive(pid) {
+    if pid != 0 && !crate::shared::infrastructure::processes::pid_is_alive(pid) {
         let _ = std::fs::remove_file(path);
         return None;
     }

@@ -451,7 +451,8 @@ fn restoring_the_index_while_indexing_runs_is_refused_and_changes_nothing() {
     back_up(&with_index(), &remote, None).unwrap();
     seed_index(&fx.db(), b"live");
 
-    let _indexing = rhebok::contexts::corpus::IndexLock::acquire(&fx.db()).unwrap();
+    let _indexing =
+        rhebok::shared::infrastructure::index_lock::IndexLock::acquire(&fx.db()).unwrap();
     let opts = RestoreOptions {
         index: true,
         ..files()
@@ -677,11 +678,11 @@ impl Fixture {
     }
 
     fn memory_store(&self) -> PathBuf {
-        rhebok::memory::store_dir(&self.memory())
+        rhebok::contexts::memory::store_dir(&self.memory())
     }
 
     fn memory_pack(&self) -> PathBuf {
-        rhebok::memory::pack_dir(&self.memory())
+        rhebok::contexts::memory::pack_dir(&self.memory())
     }
 }
 
@@ -854,7 +855,8 @@ fn a_dry_run_proves_the_memory_snapshot_decrypts_and_writes_nothing() {
 fn a_backup_waits_for_no_memory_write_and_fails_loudly_while_one_holds_the_lock() {
     let fx = Fixture::new();
     seed_memory(&fx, b"mid-write", None);
-    let _writing = rhebok::contexts::corpus::IndexLock::acquire(&fx.memory_store()).unwrap();
+    let _writing =
+        rhebok::shared::infrastructure::index_lock::IndexLock::acquire(&fx.memory_store()).unwrap();
     let remote = FakeRemote::new();
 
     let err = format!("{:#}", back_up(&files_only(), &remote, None).unwrap_err());
@@ -874,7 +876,8 @@ fn restoring_memories_while_a_memory_write_holds_the_lock_changes_nothing() {
     seed_memory(&fx, b"live", None);
     std::fs::write(fx.config(), "edited since the backup\n").unwrap();
 
-    let _writing = rhebok::contexts::corpus::IndexLock::acquire(&fx.memory_store()).unwrap();
+    let _writing =
+        rhebok::shared::infrastructure::index_lock::IndexLock::acquire(&fx.memory_store()).unwrap();
     let forced = RestoreOptions {
         force: true,
         memories: true,
@@ -926,7 +929,8 @@ fn an_unchanged_memory_store_is_not_uploaded_twice() {
 
 #[test]
 fn a_real_memory_store_survives_the_round_trip_and_stays_writable() {
-    use rhebok::memory::{forget_at, list_at, remember_at, Filter, MemoryKind, Origin, Remember};
+    use crate::common::memory::{forget_at, list_at, remember_at, Remember};
+    use rhebok::contexts::memory::{Filter, MemoryKind, Origin};
     let fx = Fixture::new();
     let mut cfg = files_only();
     cfg.embed.dimensions = 4;

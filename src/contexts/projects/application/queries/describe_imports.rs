@@ -1,7 +1,7 @@
 use crate::contexts::projects::domain::project::Project;
-use crate::contexts::projects::infrastructure::resolve_project::{all_projects, scope_definitions};
 use crate::contexts::projects::infrastructure::slices::read_slice;
 use crate::shared::domain::config;
+use crate::shared::infrastructure::project_scopes::{all_projects, scope_definitions};
 
 pub const IMPORT_WARNING: usize = 5;
 

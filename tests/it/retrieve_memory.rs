@@ -1,8 +1,8 @@
 use crate::common;
 
 use rhebok::contexts::corpus::Indexer;
+use rhebok::contexts::memory::{MemoryFacts, MemoryKind, Origin};
 use rhebok::contexts::retrieval::Retriever;
-use rhebok::memory::{MemoryFacts, MemoryKind, Origin};
 use rhebok::shared::domain::config::{MemoryConfig, Profile};
 use rhebok::shared::domain::model::{Document, SourceType};
 use rhebok::shared::infrastructure::pack::records::Record;
@@ -95,9 +95,14 @@ fn a_memory_found_only_by_keyword_gets_its_cosine_from_the_memory_pack() {
         1,
         "An unrelated decoy that vector search prefers.",
         MemoryKind::Fact,
-        rhebok::memory::now_secs(),
+        rhebok::shared::infrastructure::clock::now_secs(),
     );
-    let target = memory_record(2, text, MemoryKind::Fact, rhebok::memory::now_secs());
+    let target = memory_record(
+        2,
+        text,
+        MemoryKind::Fact,
+        rhebok::shared::infrastructure::clock::now_secs(),
+    );
     let rows = vec![
         (decoy, common::hash_vec(query)),
         (
@@ -289,7 +294,7 @@ fn episodes_decay_and_lessons_do_not() {
                 1,
                 text,
                 MemoryKind::Episode,
-                rhebok::memory::now_secs() - old,
+                rhebok::shared::infrastructure::clock::now_secs() - old,
             ),
             common::hash_vec(text),
         ),
@@ -298,7 +303,7 @@ fn episodes_decay_and_lessons_do_not() {
                 2,
                 text,
                 MemoryKind::Lesson,
-                rhebok::memory::now_secs() - old,
+                rhebok::shared::infrastructure::clock::now_secs() - old,
             ),
             common::hash_vec(text),
         ),
@@ -390,7 +395,7 @@ fn the_vector_stage_breaks_a_main_memory_relevance_tie_on_chunk_id() {
         1,
         "PgBouncer runs in transaction mode.",
         MemoryKind::Fact,
-        rhebok::memory::now_secs(),
+        rhebok::shared::infrastructure::clock::now_secs(),
     );
     let memory_pack = build_pack(&dir.path().join("memory-pack"), vec![(mem, qv.clone())]);
 
@@ -449,7 +454,7 @@ fn a_memory_claude_saved_below_the_confidence_floor_is_not_retrieved() {
             n,
             &format!("quoxle release checklist memory {n}"),
             MemoryKind::Lesson,
-            rhebok::memory::now_secs(),
+            rhebok::shared::infrastructure::clock::now_secs(),
         );
         r.memory = r.memory.map(|f| MemoryFacts {
             origin,

@@ -8,14 +8,13 @@ use gpui_kit::{
     point, px, size, AppContext, Background, Bounds, Entity, Point, ScrollDelta, SharedString,
     TestAppContext, WindowBounds, WindowHandle, WindowOptions,
 };
-use rhebok::dashboard::core::document::Document;
-use rhebok::dashboard::core::graph::EntityNode;
-use rhebok::dashboard::core::graph::{Graph, Node};
-use rhebok::dashboard::core::memories::{Memories as MemoryList, MemoryView};
-use rhebok::dashboard::core::search::MemoryReach;
-use rhebok::dashboard::core::stats::{Stats, Tiers};
-use rhebok::dashboard::core::DashboardError;
-use rhebok::memory::{Memory, MemoryFacts, MemoryKind, Origin};
+use rhebok::contexts::diagnostics::graph::{EntityNode, Graph, Node};
+use rhebok::contexts::diagnostics::stats::{Stats, Tiers};
+use rhebok::contexts::memory::view_memories::{Memories as MemoryList, MemoryView};
+use rhebok::contexts::memory::{Memory, MemoryFacts, MemoryKind, Origin};
+use rhebok::contexts::retrieval::reach_of_memory::MemoryReach;
+use rhebok::contexts::retrieval::show_document::Document;
+use rhebok::shared::domain::dashboard_error::DashboardError;
 use rhebok::shared::infrastructure::store::query::GraphEdge;
 
 use super::GraphTab;

@@ -362,7 +362,8 @@ fn the_mcp_index_path_goes_through_the_locked_swap() {
         ..Config::default()
     };
 
-    let held = rhebok::contexts::corpus::IndexLock::acquire(&db_path).expect("lock must be free");
+    let held = rhebok::shared::infrastructure::index_lock::IndexLock::acquire(&db_path)
+        .expect("lock must be free");
     let refused = rhebok::contexts::corpus::index_now(&cfg);
     drop(held);
 
@@ -1002,7 +1003,7 @@ fn the_ocr_pass_counts_each_pdf_it_reads_and_nothing_else() {
     )
     .unwrap();
 
-    let running: rhebok::dashboard::core::index::RunningProgress =
+    let running: rhebok::contexts::corpus::index_runs::RunningProgress =
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(
         running.phase,
@@ -1593,7 +1594,7 @@ fn a_query_marker_is_seen_within_its_window_and_not_after() {
 
 #[test]
 fn dropping_a_lock_leaves_another_holders_lock_file_in_place() {
-    use rhebok::index::IndexLock;
+    use rhebok::shared::infrastructure::index_lock::IndexLock;
 
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("db");
@@ -1610,7 +1611,7 @@ fn dropping_a_lock_leaves_another_holders_lock_file_in_place() {
 
 #[test]
 fn threads_racing_for_the_index_lock_never_both_hold_it() {
-    use rhebok::contexts::corpus::IndexLock;
+    use rhebok::shared::infrastructure::index_lock::IndexLock;
     use std::sync::{Arc, Barrier};
 
     let dir = tempfile::tempdir().unwrap();
@@ -1644,7 +1645,7 @@ fn threads_racing_for_the_index_lock_never_both_hold_it() {
 fn the_dead_pid_helper_returns_a_pid_no_process_can_hold() {
     let pid = common::dead_pid();
     assert!(
-        !rhebok::contexts::corpus::pid_is_alive(pid),
+        !rhebok::shared::infrastructure::processes::pid_is_alive(pid),
         "dead_pid() returned {pid}, which is still alive"
     );
 }

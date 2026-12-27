@@ -1,7 +1,7 @@
 use crate::contexts::projects::infrastructure::indexed_document::{indexed_document, uri_for};
-use crate::contexts::projects::infrastructure::resolve_project::scope_definitions;
 use crate::shared::domain::config;
 use crate::shared::infrastructure::pack;
+use crate::shared::infrastructure::project_scopes::scope_definitions;
 use anyhow::Result;
 
 pub fn explain(cfg: &config::Config, target: &str) -> Result<String> {

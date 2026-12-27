@@ -1,18 +1,13 @@
-use rhebok::memory::{MemoryKind, Origin, Remember};
+use rhebok::contexts::memory::write_requests::{save, SaveRequest};
 use rhebok::shared::domain::config::Config;
 
-fn lesson(text: &str) -> Remember {
-    Remember {
-        kind: MemoryKind::Lesson,
+fn lesson(id: Option<&str>, text: &str) -> SaveRequest {
+    SaveRequest {
+        id: id.map(str::to_string),
+        kind: "lesson".into(),
         text: text.into(),
-        title: None,
-        project: None,
-        confidence: 100,
-        origin: Origin::User,
-        session: None,
-        source_hash: None,
-        source_stamp: None,
-        created: None,
+        scope: "global".into(),
+        confidence: None,
     }
 }
 
@@ -26,8 +21,11 @@ fn saving_and_editing_embed_through_the_configured_backend() {
     let broken = "the remote embedding endpoint is misconfigured";
     cfg.embed.remote_error = Some(broken.into());
 
-    let saved = rhebok::memory::remember(&cfg, lesson("Never comment code unless asked."));
-    let edited = rhebok::memory::edit(&cfg, "0", lesson("Never comment code unless asked to."));
+    let saved = save(&cfg, lesson(None, "Never comment code unless asked."));
+    let edited = save(
+        &cfg,
+        lesson(Some("0"), "Never comment code unless asked to."),
+    );
 
     for (write, result) in [
         ("remember", saved.map(|_| ())),
@@ -35,8 +33,8 @@ fn saving_and_editing_embed_through_the_configured_backend() {
     ] {
         let err = result.expect_err(write);
         assert!(
-            format!("{err:#}").contains(broken),
-            "{write} must build its embedder from the configured backend, which refuses here; got: {err:#}"
+            format!("{err:?}").contains(broken),
+            "{write} must build its embedder from the configured backend, which refuses here; got: {err:?}"
         );
     }
     assert!(

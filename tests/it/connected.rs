@@ -308,10 +308,10 @@ fn a_memory_or_mounted_hit_is_never_followed() {
 
     let memories = tempfile::tempdir().unwrap();
     let mut rows = rows_of(&[(7, 0, 1.0)]);
-    rows[0].0.memory = Some(rhebok::memory::MemoryFacts {
-        kind: rhebok::memory::MemoryKind::Lesson,
+    rows[0].0.memory = Some(rhebok::contexts::memory::MemoryFacts {
+        kind: rhebok::contexts::memory::MemoryKind::Lesson,
         created: 0,
-        origin: rhebok::memory::Origin::User,
+        origin: rhebok::contexts::memory::Origin::User,
         confidence: 100,
         project: None,
         session: None,

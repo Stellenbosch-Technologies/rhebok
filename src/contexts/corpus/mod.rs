@@ -2,7 +2,6 @@ mod application;
 mod domain;
 mod infrastructure;
 
-pub use crate::index::{an_index_run_is_in_progress, backfill_is_running, pid_is_alive, IndexLock};
 pub use application::commands::add_document::{add_document, AddedDocument};
 pub use application::commands::backfill_vectors::backfill_vectors;
 pub use application::commands::run_index::{index_now, run_index};

@@ -1,13 +1,14 @@
 use clap::ValueEnum;
+use rhebok::contexts::agents as core_agents;
 use rhebok::contexts::agents::files::{backup_path, Unparseable};
 use rhebok::contexts::agents::{
     self, api, claude_desktop, claude_desktop::ClaudeDesktop, codex, codex::Codex, cursor::Cursor,
     gemini::Gemini, hermes::Hermes, Agent, AgentEnv, AgentError, AgentId, ConnectOptions, Status,
 };
-use rhebok::dashboard::core::agents::{self as core_agents, AgentChanged, AgentRequest};
-use rhebok::dashboard::core::DashboardError;
+use rhebok::contexts::agents::{AgentChanged, AgentRequest};
 use rhebok::interfaces::hook::PromptAgent;
 use rhebok::shared::domain::agent_refusal::AgentRefusal;
+use rhebok::shared::domain::dashboard_error::DashboardError;
 use rhebok::shared::infrastructure::install_paths::Paths;
 use std::path::{Path, PathBuf};
 
@@ -175,7 +176,7 @@ fn a_file_that_does_not_parse_is_refused_and_left_byte_identical() {
     Cursor.disconnect(&fx.env).unwrap_err();
     assert_eq!(read(&file), garbage);
 
-    let (kind, message) = refused(core_agents::connect(&fx.env, request("cursor")));
+    let (kind, message) = refused(core_agents::connect_agent(&fx.env, request("cursor")));
     assert_eq!(kind, AgentRefusal::Unparseable, "{message}");
     assert_eq!(read(&file), garbage);
 }
@@ -488,8 +489,8 @@ fn the_api_lists_every_agent_and_round_trips_a_connect() {
         .unwrap()
         .contains("[mcp_servers.rhebok]"));
 
-    let v =
-        serde_json::to_value(core_agents::connect(&fx.env, request("cursor")).unwrap()).unwrap();
+    let v = serde_json::to_value(core_agents::connect_agent(&fx.env, request("cursor")).unwrap())
+        .unwrap();
     assert_eq!(v["agent"]["status"]["state"], "connected");
     assert_eq!(
         v["change"]["files"][0],
@@ -498,14 +499,15 @@ fn the_api_lists_every_agent_and_round_trips_a_connect() {
     assert_eq!(v["change"]["backups"], serde_json::json!([]));
 
     let v =
-        serde_json::to_value(core_agents::disconnect(&fx.env, request("cursor")).unwrap()).unwrap();
+        serde_json::to_value(core_agents::disconnect_agent(&fx.env, request("cursor")).unwrap())
+            .unwrap();
     assert_eq!(v["agent"]["status"]["state"], "not_connected");
 
     assert_eq!(
-        refused(core_agents::connect(&fx.env, request("vim"))).0,
+        refused(core_agents::connect_agent(&fx.env, request("vim"))).0,
         AgentRefusal::UnknownAgent
     );
-    match core_agents::connect(&fx.env, request("")) {
+    match core_agents::connect_agent(&fx.env, request("")) {
         Err(DashboardError::BadRequest(m)) => assert_eq!(m, "no agent id given"),
         other => panic!("a blank id is a bad request: {other:?}"),
     }
@@ -514,11 +516,11 @@ fn the_api_lists_every_agent_and_round_trips_a_connect() {
         instructions: true,
     };
     assert_eq!(
-        refused(core_agents::connect(&fx.env, with_instructions)).0,
+        refused(core_agents::connect_agent(&fx.env, with_instructions)).0,
         AgentRefusal::BadOption
     );
     assert_eq!(
-        refused(core_agents::connect(&fx.env, request("claude-code"))).0,
+        refused(core_agents::connect_agent(&fx.env, request("claude-code"))).0,
         AgentRefusal::Unavailable
     );
 }
@@ -773,7 +775,10 @@ fn the_agents_api_answers_409_while_claude_desktop_runs() {
     let mut fx = fixture();
     desktop_running(&mut fx);
     write(&ClaudeDesktop::config_file(&fx.env), DESKTOP);
-    let (kind, message) = refused(core_agents::connect(&fx.env, request("claude-desktop")));
+    let (kind, message) = refused(core_agents::connect_agent(
+        &fx.env,
+        request("claude-desktop"),
+    ));
     assert_eq!(kind, AgentRefusal::Unavailable, "{message}");
     assert!(message.contains("Claude Desktop is running"), "{message}");
 }
@@ -920,12 +925,18 @@ fn only_an_unparseable_file_is_flagged_as_one_to_fix_by_hand() {
     let mut fx = fixture();
     let file = ClaudeDesktop::config_file(&fx.env);
     write(&file, "{ // not json\n}\n");
-    let (kind, message) = refused(core_agents::connect(&fx.env, request("claude-desktop")));
+    let (kind, message) = refused(core_agents::connect_agent(
+        &fx.env,
+        request("claude-desktop"),
+    ));
     assert_eq!(kind, AgentRefusal::Unparseable, "{message}");
 
     write(&file, DESKTOP);
     desktop_running(&mut fx);
-    let (kind, message) = refused(core_agents::connect(&fx.env, request("claude-desktop")));
+    let (kind, message) = refused(core_agents::connect_agent(
+        &fx.env,
+        request("claude-desktop"),
+    ));
     assert_eq!(kind, AgentRefusal::Unavailable, "{message}");
 }
 

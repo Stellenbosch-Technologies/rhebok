@@ -1,7 +1,8 @@
-use crate::contexts::corpus;
 use crate::contexts::installation::{app, download, release};
 use crate::shared::infrastructure::files;
+use crate::shared::infrastructure::index_lock::IndexLock;
 use crate::shared::infrastructure::install_paths::Paths;
+use crate::shared::infrastructure::processes::pid_is_alive;
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -102,7 +103,7 @@ impl Status {
 
     pub fn running(p: &Path) -> Option<Status> {
         let s = Status::read(p)?;
-        (!s.done && corpus::pid_is_alive(s.pid)).then_some(s)
+        (!s.done && pid_is_alive(s.pid)).then_some(s)
     }
 
     fn write(&self, p: &Path) {
@@ -216,7 +217,7 @@ impl Phase<'_> {
 
 pub fn run(opts: &UpdateOpts) -> Result<Outcome> {
     let paths = &opts.paths;
-    if !opts.check_only && corpus::IndexLock::is_held(&paths.db) {
+    if !opts.check_only && IndexLock::is_held(&paths.db) {
         bail!("an index is running; wait for it to finish (`rhebok status` shows progress), then run `rhebok update` again");
     }
     if let Some(s) = Status::running(&paths.update_status) {

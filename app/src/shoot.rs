@@ -93,7 +93,7 @@ impl WritePaths {
                 rhebok::shared::infrastructure::env_file::env_path(&self.config),
             ),
             ("RHEBOK_DB", self.db.clone()),
-            ("the memory store", rhebok::memory::root(&self.db)),
+            ("the memory store", rhebok::contexts::memory::root(&self.db)),
             ("the app state", app_state::path_beside(&self.db)),
         ];
         if let Some(codex) = &self.codex_home {
@@ -242,103 +242,111 @@ struct Staged {
 }
 
 impl Backend for Staged {
-    fn stats(&self) -> Answer<rhebok::dashboard::core::stats::Stats> {
+    fn stats(&self) -> Answer<rhebok::contexts::diagnostics::stats::Stats> {
         self.core.stats()
     }
-    fn progress(&self) -> Answer<rhebok::dashboard::core::index::Progress> {
+    fn progress(&self) -> Answer<rhebok::contexts::corpus::index_runs::Progress> {
         if self.held_index {
-            Ok(rhebok::dashboard::core::index::Progress::Idle { idle: true })
+            Ok(rhebok::contexts::corpus::index_runs::Progress::Idle { idle: true })
         } else {
             self.core.progress()
         }
     }
-    fn graph(&self) -> Answer<rhebok::dashboard::core::graph::Graph> {
+    fn graph(&self) -> Answer<rhebok::contexts::diagnostics::graph::Graph> {
         if self.failed_graph {
-            Err(rhebok::dashboard::core::DashboardError::Unavailable(
-                "parity: the graph load fails".to_string(),
-            ))
+            Err(
+                rhebok::shared::domain::dashboard_error::DashboardError::Unavailable(
+                    "parity: the graph load fails".to_string(),
+                ),
+            )
         } else {
             self.core.graph()
         }
     }
-    fn document(&self, id: String) -> Answer<rhebok::dashboard::core::document::Document> {
+    fn document(&self, id: String) -> Answer<rhebok::contexts::retrieval::show_document::Document> {
         self.core.document(id)
     }
-    fn version(&self, refresh: bool) -> Answer<rhebok::dashboard::core::version::Version> {
+    fn version(&self, refresh: bool) -> Answer<rhebok::contexts::installation::version::Version> {
         self.core.version(refresh)
     }
     fn search(
         &self,
-        query: rhebok::dashboard::core::search::SearchQuery,
-    ) -> Answer<rhebok::dashboard::core::search::SearchOutcome> {
+        query: rhebok::contexts::retrieval::explain_search::SearchQuery,
+    ) -> Answer<rhebok::contexts::retrieval::explain_search::SearchOutcome> {
         self.core.search(query)
     }
-    fn memories(&self) -> rhebok::dashboard::core::memories::Memories {
+    fn memories(&self) -> rhebok::contexts::memory::view_memories::Memories {
         self.core.memories()
     }
-    fn memory_reach(&self, id: String) -> Answer<rhebok::dashboard::core::search::MemoryReach> {
+    fn memory_reach(
+        &self,
+        id: String,
+    ) -> Answer<rhebok::contexts::retrieval::reach_of_memory::MemoryReach> {
         self.core.memory_reach(id)
     }
     fn memory_save(
         &self,
-        request: rhebok::dashboard::core::memory_write::SaveRequest,
-    ) -> Answer<rhebok::dashboard::core::memory_write::SaveOutcome> {
+        request: rhebok::contexts::memory::write_requests::SaveRequest,
+    ) -> Answer<rhebok::contexts::memory::write_requests::SaveOutcome> {
         self.core.memory_save(request)
     }
     fn memory_delete(
         &self,
-        request: rhebok::dashboard::core::memory_write::DeleteRequest,
-    ) -> Answer<rhebok::dashboard::core::memory_write::DeleteOutcome> {
+        request: rhebok::contexts::memory::write_requests::DeleteRequest,
+    ) -> Answer<rhebok::contexts::memory::write_requests::DeleteOutcome> {
         self.core.memory_delete(request)
     }
-    fn config_view(&self) -> Answer<rhebok::dashboard::core::config::ConfigView> {
+    fn config_view(&self) -> Answer<rhebok::contexts::settings::ConfigView> {
         self.core.config_view()
     }
     fn config_save(
         &self,
-        request: rhebok::dashboard::core::config::ConfigSave,
-    ) -> Answer<rhebok::dashboard::core::config::ConfigSaved> {
+        request: rhebok::contexts::settings::ConfigSave,
+    ) -> Answer<rhebok::contexts::settings::ConfigSaved> {
         self.core.config_save(request)
     }
     fn config_check(
         &self,
-        request: rhebok::dashboard::core::config::ConfigCheck,
-    ) -> Answer<rhebok::dashboard::core::config::ConfigChecked> {
+        request: rhebok::contexts::settings::ConfigCheck,
+    ) -> Answer<rhebok::contexts::settings::ConfigChecked> {
         self.core.config_check(request)
     }
     fn set_embed_endpoint(
         &self,
-        request: rhebok::dashboard::core::config::EmbedEndpoint,
-    ) -> Answer<rhebok::dashboard::core::config::EmbedEndpointSaved> {
+        request: rhebok::contexts::settings::EmbedEndpoint,
+    ) -> Answer<rhebok::contexts::settings::EmbedEndpointSaved> {
         self.core.set_embed_endpoint(request)
     }
-    fn embed_test(&self) -> rhebok::dashboard::core::embed::EmbedTest {
+    fn embed_test(&self) -> rhebok::contexts::installation::embed_setup::EmbedTest {
         self.core.embed_test()
     }
     fn ignore_preview(
         &self,
         pattern: String,
-    ) -> Answer<rhebok::dashboard::core::ignore::IgnorePreview> {
+    ) -> Answer<rhebok::contexts::corpus::ignore_preview::IgnorePreview> {
         self.core.ignore_preview(pattern)
     }
-    fn agents(&self) -> rhebok::dashboard::core::agents::AgentList {
+    fn agents(&self) -> rhebok::contexts::agents::AgentList {
         self.core.agents()
     }
     fn agent_connect(
         &self,
-        request: rhebok::dashboard::core::agents::AgentRequest,
-    ) -> Answer<rhebok::dashboard::core::agents::AgentChanged> {
+        request: rhebok::contexts::agents::AgentRequest,
+    ) -> Answer<rhebok::contexts::agents::AgentChanged> {
         self.core.agent_connect(request)
     }
     fn agent_disconnect(
         &self,
-        request: rhebok::dashboard::core::agents::AgentRequest,
-    ) -> Answer<rhebok::dashboard::core::agents::AgentChanged> {
+        request: rhebok::contexts::agents::AgentRequest,
+    ) -> Answer<rhebok::contexts::agents::AgentChanged> {
         self.core.agent_disconnect(request)
     }
-    fn index_start(&self, reindex: bool) -> Answer<rhebok::dashboard::core::index::IndexStarted> {
+    fn index_start(
+        &self,
+        reindex: bool,
+    ) -> Answer<rhebok::contexts::corpus::index_runs::IndexStarted> {
         if self.fake_start {
-            Ok(rhebok::dashboard::core::index::IndexStarted {
+            Ok(rhebok::contexts::corpus::index_runs::IndexStarted {
                 started: true,
                 pid: PARITY_PID,
                 reindex,
@@ -347,20 +355,20 @@ impl Backend for Staged {
             self.core.index_start(reindex)
         }
     }
-    fn index_status(&self) -> rhebok::dashboard::core::index::IndexRunView {
+    fn index_status(&self) -> rhebok::contexts::corpus::index_runs::IndexRunView {
         if self.held_index {
-            rhebok::dashboard::core::index::IndexRunView { run: None }
+            rhebok::contexts::corpus::index_runs::IndexRunView { run: None }
         } else {
             self.core.index_status()
         }
     }
-    fn update_start(&self) -> Answer<rhebok::dashboard::core::update::UpdateStarted> {
+    fn update_start(&self) -> Answer<rhebok::contexts::installation::update_runs::UpdateStarted> {
         self.core.update_start()
     }
     fn restart(&self) -> Answer<crate::backend::AppRestarted> {
         self.core.restart()
     }
-    fn install(&self) -> rhebok::dashboard::core::install::InstallView {
+    fn install(&self) -> rhebok::contexts::diagnostics::InstallView {
         self.core.install()
     }
 }

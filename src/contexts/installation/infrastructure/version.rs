@@ -1,7 +1,7 @@
-use crate::contexts::corpus;
 use crate::contexts::installation::{release, update, update_runs};
 use crate::shared::domain::dashboard_error::DashboardError;
 use crate::shared::infrastructure::install_paths;
+use crate::shared::infrastructure::processes::pid_is_alive;
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Version {
@@ -32,7 +32,7 @@ pub fn version(refresh: bool) -> Result<Version, DashboardError> {
     }
     let check = update::UpdateCheck::read(&paths.update_json);
     let running = update_runs::status_now(&paths)
-        .filter(|s| s.done || corpus::pid_is_alive(s.pid))
+        .filter(|s| s.done || pid_is_alive(s.pid))
         .filter(|s| !(s.ok == Some(true) && s.to.as_deref() == Some(installed)));
     Ok(Version {
         pid: std::process::id(),

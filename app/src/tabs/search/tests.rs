@@ -7,11 +7,11 @@ use gpui_kit::{
     px, size, AppContext, Bounds, Entity, Focusable, Point, SharedString, TestAppContext,
     WindowBounds, WindowHandle, WindowOptions,
 };
+use rhebok::contexts::diagnostics::stats::{Stats, Tiers};
+use rhebok::contexts::retrieval::explain_search::SearchOutcome;
+use rhebok::contexts::retrieval::show_document::Document;
 use rhebok::contexts::retrieval::{Explain, HitSummary, StageTrace};
-use rhebok::dashboard::core::document::Document;
-use rhebok::dashboard::core::search::SearchOutcome;
-use rhebok::dashboard::core::stats::{Stats, Tiers};
-use rhebok::dashboard::core::DashboardError;
+use rhebok::shared::domain::dashboard_error::DashboardError;
 use rhebok::shared::domain::lifecycle::Lifecycle;
 use rhebok::shared::infrastructure::store::query::DocumentDetail;
 

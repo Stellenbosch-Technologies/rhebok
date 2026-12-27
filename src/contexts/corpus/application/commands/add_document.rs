@@ -1,9 +1,9 @@
-use crate::contexts::corpus;
 use crate::contexts::corpus::infrastructure::discover::discover;
 use crate::contexts::corpus::infrastructure::indexer::open_live_index;
 use crate::contexts::corpus::infrastructure::loaders::load_target;
 use crate::contexts::embedding::bulk;
 use crate::shared::domain::config::Config;
+use crate::shared::infrastructure::index_lock::IndexLock;
 use anyhow::Result;
 
 pub struct AddedDocument {
@@ -21,7 +21,7 @@ pub fn add_document(cfg: &Config, target: &str) -> Result<AddedDocument> {
     // `SessionStart` spawns an indexer every session, so that race is
     // routine, not theoretical.
     let bulk = bulk::for_bulk(cfg)?;
-    let _lock = corpus::IndexLock::acquire(&Config::db_path())
+    let _lock = IndexLock::acquire(&Config::db_path())
         .ok_or_else(|| anyhow::anyhow!("`rhebok index` is running; try again once it finishes"))?;
     bulk.announcement.announce(&Config::db_path());
     let idx = open_live_index(cfg, bulk.embedder)?;

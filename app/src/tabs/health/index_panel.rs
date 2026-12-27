@@ -4,11 +4,10 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::widgets::baseline;
+use rhebok::contexts::corpus::index_runs::{IndexRun, Progress, RunningProgress};
 use rhebok::contexts::corpus::IndexPhase;
-use rhebok::dashboard::core::index::IndexRun;
-use rhebok::dashboard::core::index::{Progress, RunningProgress};
-use rhebok::dashboard::core::stats::Stats;
-use rhebok::dashboard::core::DashboardError;
+use rhebok::contexts::diagnostics::stats::Stats;
+use rhebok::shared::domain::dashboard_error::DashboardError;
 
 use crate::backend::run_backend;
 use crate::shell::grouped;
@@ -89,7 +88,7 @@ pub fn slices(stats: &Stats, t: &Tokens) -> Vec<Slice> {
     out
 }
 
-pub fn progress_line(p: &rhebok::dashboard::core::index::RunningProgress) -> String {
+pub fn progress_line(p: &rhebok::contexts::corpus::index_runs::RunningProgress) -> String {
     format!(
         "{}%, {}/{} documents, about {} min left",
         to_fixed(p.pct, 1),
@@ -99,7 +98,7 @@ pub fn progress_line(p: &rhebok::dashboard::core::index::RunningProgress) -> Str
     )
 }
 
-pub fn running_line(p: &rhebok::dashboard::core::index::RunningProgress) -> String {
+pub fn running_line(p: &rhebok::contexts::corpus::index_runs::RunningProgress) -> String {
     let (lead, unit) = match p.phase {
         IndexPhase::Index => ("", "docs"),
         IndexPhase::OcrRecognize => ("OCR pass · ", "PDFs"),

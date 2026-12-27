@@ -1,4 +1,4 @@
-use crate::contexts::projects::domain::project::{RepoProjectFile, LEGACY_REPO_FILE, REPO_FILE};
+use crate::shared::domain::repo_project::{RepoProjectFile, LEGACY_REPO_FILE, REPO_FILE};
 use anyhow::{Context as _, Result};
 use std::path::{Path, PathBuf};
 

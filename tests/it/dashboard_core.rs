@@ -1,6 +1,9 @@
-use rhebok::dashboard::core::config::{check, save, ConfigCheck, ConfigSave};
-use rhebok::dashboard::core::{ignore, DashboardError};
+use rhebok::contexts::corpus::ignore_preview as ignore;
+use rhebok::contexts::settings::{
+    check_config as check, save_config as save, ConfigCheck, ConfigSave,
+};
 use rhebok::shared::domain::config::Config;
+use rhebok::shared::domain::dashboard_error::DashboardError;
 
 fn config_in(dir: &tempfile::TempDir, text: &str) -> std::path::PathBuf {
     let path = dir.path().join("config.toml");
@@ -90,10 +93,12 @@ fn an_ignore_pattern_that_matches_nothing_is_explained_not_failed() {
 
 mod agents {
     use rhebok::contexts::agents::cursor::Cursor;
-    use rhebok::contexts::agents::AgentEnv;
-    use rhebok::dashboard::core::agents::{connect, disconnect, list, AgentRequest};
-    use rhebok::dashboard::core::DashboardError;
+    use rhebok::contexts::agents::{
+        connect_agent as connect, disconnect_agent as disconnect, list_agents as list, AgentEnv,
+        AgentRequest,
+    };
     use rhebok::shared::domain::agent_refusal::AgentRefusal;
+    use rhebok::shared::domain::dashboard_error::DashboardError;
     use rhebok::shared::infrastructure::install_paths::Paths;
 
     fn env() -> (tempfile::TempDir, AgentEnv) {

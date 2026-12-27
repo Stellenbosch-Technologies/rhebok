@@ -1,5 +1,5 @@
-use crate::contexts::corpus;
 use crate::shared::infrastructure::index_paths::IndexPaths;
+use crate::shared::infrastructure::processes::pid_is_alive;
 use std::path::Path;
 
 pub struct BackupLock(std::path::PathBuf);
@@ -9,7 +9,7 @@ impl BackupLock {
         let path = IndexPaths::of(db).backup_lock();
         if let Ok(existing) = std::fs::read_to_string(&path) {
             if let Ok(pid) = existing.trim().parse::<u32>() {
-                if corpus::pid_is_alive(pid) {
+                if pid_is_alive(pid) {
                     return None;
                 }
             }
@@ -25,7 +25,7 @@ impl BackupLock {
         std::fs::read_to_string(IndexPaths::of(db).backup_lock())
             .ok()
             .and_then(|s| s.trim().parse::<u32>().ok())
-            .is_some_and(corpus::pid_is_alive)
+            .is_some_and(pid_is_alive)
     }
 }
 

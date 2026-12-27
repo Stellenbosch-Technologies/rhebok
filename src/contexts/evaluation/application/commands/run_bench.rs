@@ -27,6 +27,7 @@ use crate::contexts::evaluation::infrastructure::report_file::{
 use crate::contexts::evaluation::infrastructure::score_absent::score_absent;
 use crate::contexts::{memory, projects, retrieval};
 use crate::shared::domain::config::{Config, Profile, Surface};
+use crate::shared::infrastructure::project_scopes;
 use anyhow::{Context, Result};
 
 pub fn run(
@@ -41,7 +42,7 @@ pub fn run(
         .with_context(|| format!("could not parse `{}` as TOML", golden_file.display()))?;
     retrieval::ready_for_cli(cfg)?;
     let golden_queries: Vec<String> = golden.case.iter().map(|c| c.query.clone()).collect();
-    let projects = projects::all_projects(cfg);
+    let projects = project_scopes::all_projects(cfg);
     let unmeasured: Vec<&String> = projects
         .keys()
         .filter(|name| {

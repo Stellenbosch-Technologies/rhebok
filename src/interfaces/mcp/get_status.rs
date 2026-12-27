@@ -1,9 +1,10 @@
 use super::reply::{output_schema, reply};
 use super::RhebokTools;
+use crate::contexts::memory;
 use crate::contexts::settings::{check, edit};
-use crate::contexts::{corpus, memory};
 use crate::shared::domain::config::Config;
 use crate::shared::domain::skip;
+use crate::shared::infrastructure::index_lock::an_index_run_is_in_progress;
 use crate::shared::infrastructure::pack;
 use crate::shared::infrastructure::store::{self, IndexReader};
 use anyhow::Result;
@@ -113,7 +114,7 @@ pub fn status_at(
         vectors_pending: snapshot.vectors_pending,
         model: snapshot.model,
         last_indexed,
-        indexing: corpus::an_index_run_is_in_progress(db),
+        indexing: an_index_run_is_in_progress(db),
         sources: cfg
             .sources
             .iter()

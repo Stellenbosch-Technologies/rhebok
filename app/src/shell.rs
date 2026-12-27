@@ -4,7 +4,7 @@ use std::sync::{Arc, LazyLock};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use rhebok::dashboard::core::stats::Stats;
+use rhebok::contexts::diagnostics::stats::Stats;
 
 use crate::app_state::{self, AppState};
 use crate::backend::{describe, run_backend};
@@ -675,8 +675,8 @@ mod tests {
         MouseUpEvent, Pixels, PlatformInput, Point, SharedString, TestAppContext, WindowBounds,
         WindowHandle, WindowOptions,
     };
-    use rhebok::dashboard::core::stats::{Stats, Tiers};
-    use rhebok::dashboard::core::DashboardError;
+    use rhebok::contexts::diagnostics::stats::{Stats, Tiers};
+    use rhebok::shared::domain::dashboard_error::DashboardError;
 
     use super::{gate_message, grouped, Shell, TabId};
     use crate::backend::{self, FixtureBackend};

@@ -1,8 +1,9 @@
-use crate::contexts::corpus;
 use crate::contexts::installation::{restart, update};
 use crate::shared::domain::dashboard_error::DashboardError;
+use crate::shared::infrastructure::index_lock::IndexLock;
 use crate::shared::infrastructure::index_paths::IndexPaths;
 use crate::shared::infrastructure::own_binary::require_cli;
+use crate::shared::infrastructure::processes::pid_is_alive;
 use crate::shared::infrastructure::{install_paths, log_file};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -126,7 +127,7 @@ fn resolve(file: Option<update::Status>, run: Option<UpdateRun>) -> Option<updat
     let Some(run) = run else {
         return file;
     };
-    let alive = file.as_ref().is_some_and(|s| corpus::pid_is_alive(s.pid));
+    let alive = file.as_ref().is_some_and(|s| pid_is_alive(s.pid));
     match file {
         Some(s) if s.pid == run.pid => return Some(settle(s, Some(run), alive)),
         Some(s) if alive && !s.done => return Some(s),
@@ -175,7 +176,7 @@ pub fn status_now(paths: &install_paths::Paths) -> Option<update::Status> {
 }
 
 fn running_now(paths: &install_paths::Paths, run: Option<UpdateRun>) -> Option<String> {
-    if let Some(s) = status_with(paths, run).filter(|s| !s.done && corpus::pid_is_alive(s.pid)) {
+    if let Some(s) = status_with(paths, run).filter(|s| !s.done && pid_is_alive(s.pid)) {
         return Some(s.phase);
     }
     run.filter(|r| r.ended.is_none())
@@ -183,7 +184,7 @@ fn running_now(paths: &install_paths::Paths, run: Option<UpdateRun>) -> Option<S
 }
 
 fn refusal(paths: &install_paths::Paths, run: Option<UpdateRun>) -> Option<String> {
-    if corpus::IndexLock::is_held(&paths.db) {
+    if IndexLock::is_held(&paths.db) {
         return Some("an index is running; wait for it to finish".to_string());
     }
     running_now(paths, run).map(|what| format!("an update is already running ({what})"))

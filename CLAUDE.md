@@ -73,15 +73,9 @@ stored database with the index, because CI cannot build one any more.
 ## Where new code goes
 
 Every file belongs to one business area, called a context, and to one layer
-inside it. `tests/it/architecture.rs` fails on a misplaced file, a new
-wrong-way dependency and a broken layer.
-
-Five files sit outside that structure, listed in `architecture/old_files.txt`.
-`src/main.rs` and `src/lib.rs` are the crate's two roots. `src/index.rs` holds
-the index lock, which still has to move to `shared/infrastructure`. `src/dashboard.rs` and
-`src/memory.rs` only forward old names for the tests and the Mac app, so
-nothing in `src/` may use them. `architecture/violations.txt` lists the
-wrong-way dependencies that remain. Both lists only shrink.
+inside it. `tests/it/architecture.rs` fails on a misplaced file, a wrong-way
+dependency and a broken layer, and it allows no exceptions. Only `src/main.rs`
+and `src/lib.rs`, the crate's two roots, sit outside the folders.
 
 The test reads names, not types, so it cannot see I/O reached through a method
 or a function of another module (`path.exists()`, `Config::load()`). That is
@@ -93,7 +87,7 @@ src/
     corpus/          documents, chunks, links, entities, loaders, index runs, usage
     retrieval/       search, ranking, the context block
     memory/          lessons, facts, episodes, distillation
-    projects/        scopes, slices, mounts
+    projects/        which project a folder is in, trust, slices, mounts
     embedding/       Ollama, OpenAI-compatible, local model, ONNX
     agents/          connecting Claude Code, Codex, Cursor and the rest
     settings/        check, edit and view the config
@@ -103,7 +97,7 @@ src/
     evaluation/      bench, golden set, injection audit
   shared/
     domain/          types that several contexts use
-    infrastructure/  store, pack, files, paths, clock, logs
+    infrastructure/  store, pack, index lock, project scopes, files, paths, clock, logs
   interfaces/        parse input, call a context, print output
     cli/             one file per command
     mcp/             one file per tool
@@ -144,6 +138,8 @@ is the context. What kind of code is it? That is the folder inside it:
 | A database read | a method on `IndexReader` in `shared/infrastructure/store/query.rs` |
 | A database write | a method on `IndexWriter` in `shared/infrastructure/store/index_writer.rs` |
 | A file in the pack | one value per row: `PackBuilder` in `shared/infrastructure/pack/builder.rs`; a file derived from the database: written where `reindex.rs` and `compact.rs` in `corpus/infrastructure/` publish; read either in `Pack::open` |
+| Something that must not run beside an index | `IndexLock` in `shared/infrastructure/index_lock.rs`, taken before the first write |
+| A rule in a project file | `ProjectConfig` in `shared/domain/project_rules.rs` and `RepoProjectFile` in `repo_project.rs` beside it; checked by `validate_repo` in `projects/domain/project.rs`; applied in `resolve_project.rs` (the active project) and `shared/infrastructure/project_scopes.rs` (every project, for indexing) |
 | A fact stored with a memory | `MemoryFacts` in `shared/domain/memory_facts.rs`, because the pack stores it |
 
 A context's `mod.rs` is its public API: its folders are private, and the rest

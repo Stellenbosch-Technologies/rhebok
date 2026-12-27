@@ -1,5 +1,5 @@
-use crate::index::pid_alive;
 use crate::shared::infrastructure::index_paths::IndexPaths;
+use crate::shared::infrastructure::processes::pid_is_alive;
 
 /// Marker a query-serving process drops while it embeds, so bulk indexing
 /// yields the (single-slot) Ollama queue to it.
@@ -115,7 +115,7 @@ pub fn sweep_dead_query_markers(db: &std::path::Path) {
             .to_str()
             .and_then(|n| n.strip_prefix(&prefix))
             .and_then(|pid| pid.parse::<u32>().ok());
-        if owner.is_some_and(|pid| !pid_alive(pid)) {
+        if owner.is_some_and(|pid| !pid_is_alive(pid)) {
             let _ = std::fs::remove_file(entry.path());
         }
     }

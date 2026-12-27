@@ -4,9 +4,9 @@ use gpui_kit::base::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use rhebok::dashboard::core::config::ConfigSave;
-use rhebok::dashboard::core::ignore::IgnorePreview;
-use rhebok::dashboard::core::DashboardError;
+use rhebok::contexts::corpus::ignore_preview::IgnorePreview;
+use rhebok::contexts::settings::ConfigSave;
+use rhebok::shared::domain::dashboard_error::DashboardError;
 use rhebok::shared::domain::skip::Skip;
 
 use crate::backend::{describe, run_backend, Backend};

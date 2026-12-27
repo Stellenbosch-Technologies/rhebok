@@ -5,10 +5,10 @@ use crate::contexts::corpus::infrastructure::query_markers::yield_to_queries;
 use crate::contexts::corpus::infrastructure::reindex::{
     another_index_is_running, embeds_locally, reindex,
 };
-use crate::contexts::corpus::IndexLock;
 use crate::contexts::embedding::{self, bulk, Embedder};
-use crate::index::BackfillMarker;
 use crate::shared::domain::config::Config;
+use crate::shared::infrastructure::index_lock::BackfillMarker;
+use crate::shared::infrastructure::index_lock::IndexLock;
 use crate::shared::infrastructure::pack;
 use crate::shared::infrastructure::store::{IndexReader, IndexWriter};
 use anyhow::{Context, Result};

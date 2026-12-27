@@ -5,9 +5,9 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use rhebok::dashboard::core::graph::{Graph as GraphData, Node};
-use rhebok::dashboard::core::memories::Memories as MemoryList;
-use rhebok::dashboard::core::search::ReachedDocument;
+use rhebok::contexts::diagnostics::graph::{Graph as GraphData, Node};
+use rhebok::contexts::memory::view_memories::Memories as MemoryList;
+use rhebok::contexts::retrieval::reach_of_memory::ReachedDocument;
 
 use crate::backend::{describe, run_backend};
 use crate::graph::layout::{Layout, Lcg, NodeSeed};

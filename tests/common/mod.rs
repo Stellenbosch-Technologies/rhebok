@@ -7,6 +7,8 @@
 // file happens to link this module in.
 #![allow(dead_code)]
 
+pub mod memory;
+
 use rhebok::contexts::corpus::Indexer;
 use rhebok::contexts::embedding::Embedder;
 use rhebok::contexts::retrieval::Retriever;

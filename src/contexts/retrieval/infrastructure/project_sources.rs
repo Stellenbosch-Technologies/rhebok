@@ -1,6 +1,7 @@
-use crate::contexts::projects::{open_mount, scope_definitions, Project};
+use crate::contexts::projects::{open_mount, Project};
 use crate::shared::domain::config::Config;
 use crate::shared::infrastructure::pack::Pack;
+use crate::shared::infrastructure::project_scopes::scope_definitions;
 use anyhow::Result;
 use std::sync::Arc;
 

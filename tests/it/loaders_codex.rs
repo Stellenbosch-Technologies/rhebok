@@ -1,11 +1,11 @@
 use crate::common;
 use rhebok::shared::domain::session_agent::SessionAgent;
 
+use crate::common::memory::{distill_pending_at, list_at};
 use rhebok::contexts::corpus::loaders::codex::{is_injected_context, CodexSessionLoader};
 use rhebok::contexts::corpus::loaders::transcript::SessionRoots;
 use rhebok::contexts::corpus::{discover_stat_first_at, Deferral, Discovered, OcrPass};
-use rhebok::memory::distill::{candidates, distill_input, distill_pending_at};
-use rhebok::memory::{list_at, Filter, MemoryKind};
+use rhebok::contexts::memory::{candidates, distill_input, Filter, MemoryKind};
 use rhebok::shared::domain::config::Config;
 use rhebok::shared::domain::model::SourceType;
 use std::collections::HashMap;
