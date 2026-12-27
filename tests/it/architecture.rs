@@ -501,6 +501,7 @@ const NAMED_ELSEWHERE: &[&str] = &[
     "contexts/installation/infrastructure/update.rs: lock",
     "contexts/projects/infrastructure/trust.rs: json.tmp",
     "index.rs: lock",
+    "index.rs: lock.reclaim.{}.{}",
     "index.rs: lock.{}.{}",
     "shared/infrastructure/log_file.rs: log.1",
 ];
