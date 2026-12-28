@@ -33,7 +33,7 @@ jobs:
         run: |
           changed=$(git diff --name-only HEAD^1 HEAD)
           workflow='^\.github/workflows/audit\.yml$'
-          cargo='^(app/)?Cargo\.(lock|toml)$'
+          cargo='^(app/)?(Cargo\.(lock|toml)|\.cargo/audit\.toml)$'
           npm='^dashboard/package(-lock)?\.json$'
           if grep -Eq "$cargo|$workflow" <<<"$changed"; then echo cargo=true; else echo cargo=false; fi >>"$GITHUB_OUTPUT"
           if grep -Eq "$npm|$workflow" <<<"$changed"; then echo npm=true; else echo npm=false; fi >>"$GITHUB_OUTPUT"

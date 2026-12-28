@@ -1,0 +1,5 @@
+# RUSTSEC-2026-0724: zbus 5 has no fixed version. gpui needs it for Linux only,
+# and the app is built for macOS only, so no released program contains it.
+# Remove this line once `cargo tree --target all -i zbus@5` finds nothing.
+[advisories]
+ignore = ["RUSTSEC-2026-0724"]
