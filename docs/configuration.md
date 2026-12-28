@@ -655,8 +655,8 @@ run, so it is the way to check the setting took effect.
 
 ### Local embedding (no Ollama)
 
-rhebok can embed on your own Mac with no Ollama. It runs EmbeddingGemma-2 on
-the CPU through ONNX Runtime. This is opt-in. The default stays Ollama, and
+rhebok can embed on your own computer with no Ollama. It runs EmbeddingGemma-2
+on the CPU through ONNX Runtime. This is opt-in. The default stays Ollama, and
 with `backend = "ollama"` nothing changes.
 
 ```toml
