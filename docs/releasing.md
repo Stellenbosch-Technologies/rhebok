@@ -303,3 +303,18 @@ downloads a Rust toolchain, the crates and the embedding model into named
 volumes and takes about fifteen minutes; later runs reuse them.
 `--clean` removes those volumes, and `--keep` leaves the containers running
 so you can look inside.
+
+## Local embedding on Linux
+
+`scripts/local-embed-linux-test.sh <binary>` runs local embedding with the
+real EmbeddingGemma-2 model in a new Ubuntu 24.04 container, by the steps in
+[Local embedding](configuration.md#local-embedding-no-ollama). It installs,
+indexes, prompts and searches with no Ollama, and compares the vectors with
+the stored Ollama reference. It takes a rhebok built for the Linux
+architecture of the machine Docker runs on, for example the
+`binary-rhebok-<target>` artifact of a release dry run. It downloads about
+1.1 GB and needs about 3 GB of free memory.
+
+The `local-embed` workflow builds rhebok and runs the script on GitHub's
+x86_64 and arm64 Linux runners when a pull request changes the local embedding
+code. Start it by hand with `gh workflow run local-embed.yml`.

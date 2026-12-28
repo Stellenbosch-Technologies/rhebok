@@ -1,0 +1,38 @@
+name: local-embed
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - src/contexts/embedding/infrastructure/local.rs
+      - src/contexts/embedding/infrastructure/local_model/**
+      - src/contexts/embedding/infrastructure/onnx.rs
+      - src/contexts/installation/infrastructure/local.rs
+      - tests/fixtures/gemma2-ollama-reference.json
+      - scripts/local-embed-linux-test.sh
+      - scripts/local-embed-agreement.py
+      - .github/workflows/local-embed.yml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust-setup
+        with:
+          toolchain: stable
+      - run: cargo build --locked
+      - run: scripts/local-embed-linux-test.sh target/debug/rhebok
