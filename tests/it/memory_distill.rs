@@ -1,10 +1,10 @@
 use crate::common;
 use rhebok::shared::domain::session_agent::SessionAgent;
 
-use crate::common::memory::{distill_pending_at, distill_session_at, list_at};
+use crate::common::memory::{distill_pending_at, distill_session_at, forget_at, list_at};
 use rhebok::contexts::corpus::loaders::transcript::SessionRoots;
 use rhebok::contexts::memory::{
-    build_prompt, candidates, distill_input, Filter, Known, MemoryKind, Outcome,
+    build_prompt, candidates, distill_input, DistillReport, Filter, Known, MemoryKind, Outcome,
 };
 use rhebok::shared::domain::config::Config;
 use std::collections::HashMap;
@@ -234,7 +234,7 @@ fn a_matching_source_stamp_skips_reparsing_even_when_the_stored_hash_is_wrong() 
             dir.path().join("projects").as_path(),
         )],
         3.0,
-        &known,
+        &[known],
     )
     .unwrap();
     assert!(
@@ -335,4 +335,244 @@ fn the_distill_model_is_optional_and_wanted_only_when_distillation_runs() {
             ollama_models(&c)
         );
     }
+}
+
+fn make_quiet(path: &Path) {
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(5 * 3600);
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(old).unwrap();
+}
+
+fn add_a_second_session(first: &Path) {
+    let second = first.with_file_name("22222222-2222-3333-4444-555555555555.jsonl");
+    std::fs::copy(first, &second).unwrap();
+    make_quiet(&second);
+}
+
+fn add_a_turn(path: &Path) {
+    use std::io::Write;
+    let turn = serde_json::json!({
+        "cwd": "/Users/x/repo",
+        "timestamp": "2026-09-01T11:00:00Z",
+        "message": { "role": "user", "content": "And also add a test please." },
+    });
+    let mut file = std::fs::File::options().append(true).open(path).unwrap();
+    writeln!(file, "{turn}").unwrap();
+    drop(file);
+    make_quiet(path);
+}
+
+fn distill_one(dir: &Path, cfg: &Config) -> DistillReport {
+    distill_pending_at(&dir.join("memory"), cfg, &roots(dir), 1, false).unwrap()
+}
+
+fn episode_texts(dir: &Path) -> Vec<String> {
+    let episodes = Filter {
+        kind: Some(MemoryKind::Episode),
+        project: None,
+    };
+    let listed = list_at(&dir.join("memory"), &episodes).unwrap();
+    listed.into_iter().map(|m| m.text).collect()
+}
+
+fn ollama_with_a_server_error() -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let _ = stream.read(&mut [0u8; 65536]);
+            let _ = write!(
+                stream,
+                "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+            );
+        }
+    });
+    format!("http://{addr}")
+}
+
+#[test]
+fn a_declined_session_is_not_a_candidate_again_so_the_next_one_is_distilled() {
+    let (dir, path) = fixture_root();
+    add_a_second_session(&path);
+    let trivial = cfg(&common::fake_ollama_generate("NOTHING"));
+    assert_eq!(distill_one(dir.path(), &trivial).distilled, 0);
+
+    let summary = cfg(&common::fake_ollama_generate(
+        "- The second session summary.",
+    ));
+    let report = distill_one(dir.path(), &summary);
+    assert_eq!(
+        report.candidates, 1,
+        "the declined session must not be a candidate again"
+    );
+    assert_eq!(report.distilled, 1);
+    assert_eq!(episode_texts(dir.path()), ["- The second session summary."]);
+}
+
+#[test]
+fn a_near_duplicate_session_is_not_a_candidate_again() {
+    let (dir, path) = fixture_root();
+    add_a_second_session(&path);
+    let same_summary = cfg(&common::fake_ollama_generate("- The same summary."));
+    assert_eq!(distill_one(dir.path(), &same_summary).distilled, 1);
+    let second = distill_one(dir.path(), &same_summary);
+    assert_eq!((second.candidates, second.distilled), (1, 0));
+    assert_eq!(distill_one(dir.path(), &same_summary).candidates, 0);
+}
+
+#[test]
+fn a_declined_session_that_grows_is_a_candidate_again() {
+    let (dir, path) = fixture_root();
+    let trivial = cfg(&common::fake_ollama_generate("NOTHING"));
+    distill_one(dir.path(), &trivial);
+    assert_eq!(distill_one(dir.path(), &trivial).candidates, 0);
+
+    add_a_turn(&path);
+    let summary = cfg(&common::fake_ollama_generate("- Now there is a summary."));
+    let report = distill_one(dir.path(), &summary);
+    assert_eq!((report.candidates, report.distilled), (1, 1));
+}
+
+#[test]
+fn a_session_with_an_episode_that_grows_and_is_declined_is_not_a_candidate_again() {
+    for reply_after_it_grew in ["- First summary.", "NOTHING"] {
+        let (dir, path) = fixture_root();
+        let first = cfg(&common::fake_ollama_generate("- First summary."));
+        assert_eq!(distill_one(dir.path(), &first).distilled, 1);
+
+        add_a_turn(&path);
+        let after = cfg(&common::fake_ollama_generate(reply_after_it_grew));
+        let declined = distill_one(dir.path(), &after);
+        assert_eq!((declined.candidates, declined.distilled), (1, 0));
+        assert_eq!(
+            distill_one(dir.path(), &after).candidates,
+            0,
+            "the episode of the shorter session must not hide that {reply_after_it_grew:?} declined it"
+        );
+        assert_eq!(episode_texts(dir.path()), ["- First summary."]);
+    }
+}
+
+#[test]
+fn a_connection_failure_is_not_recorded_so_the_next_run_retries_the_session() {
+    let (dir, _) = fixture_root();
+    let report = distill_one(dir.path(), &cfg("http://127.0.0.1:1"));
+    assert!(report.latched.is_some());
+
+    let summary = cfg(&common::fake_ollama_generate("- The session summary."));
+    let report = distill_one(dir.path(), &summary);
+    assert_eq!((report.candidates, report.distilled), (1, 1));
+}
+
+#[test]
+fn a_server_error_is_not_recorded_so_the_next_run_retries_the_session() {
+    let (dir, _) = fixture_root();
+    let report = distill_one(dir.path(), &cfg(&ollama_with_a_server_error()));
+    assert_eq!((report.candidates, report.distilled), (1, 0));
+    assert!(report.latched.is_none(), "{report:?}");
+
+    let summary = cfg(&common::fake_ollama_generate("- The session summary."));
+    let report = distill_one(dir.path(), &summary);
+    assert_eq!((report.candidates, report.distilled), (1, 1));
+}
+
+#[test]
+fn a_session_cut_off_at_the_token_limit_waits_for_another_model() {
+    let (dir, _) = fixture_root();
+    let mut reasoning = cfg(&common::fake_ollama_generate_reply(serde_json::json!({
+        "response": "We are given a session log. The task is to write 3 to",
+        "done_reason": "length",
+    })));
+    reasoning.memory.distill_model = "a-reasoning-model".into();
+    assert_eq!(distill_one(dir.path(), &reasoning).candidates, 1);
+    assert_eq!(distill_one(dir.path(), &reasoning).candidates, 0);
+
+    let instruct = cfg(&common::fake_ollama_generate("- The session summary."));
+    let report = distill_one(dir.path(), &instruct);
+    assert_eq!((report.candidates, report.distilled), (1, 1));
+}
+
+#[test]
+fn disabled_memory_declines_no_session() {
+    let (dir, _) = fixture_root();
+    let mut summary = cfg(&common::fake_ollama_generate("- The session summary."));
+    summary.memory.enabled = false;
+    let report = distill_one(dir.path(), &summary);
+    assert_eq!(report.distilled, 0);
+    assert!(report.latched.unwrap().contains("disabled"));
+
+    summary.memory.enabled = true;
+    let report = distill_one(dir.path(), &summary);
+    assert_eq!((report.candidates, report.distilled), (1, 1));
+}
+
+#[test]
+fn a_reply_that_never_finished_is_not_a_verdict() {
+    let (dir, _) = fixture_root();
+    let unfinished = serde_json::json!({ "done": true });
+    let unfinished = cfg(&common::fake_ollama_generate_reply(unfinished));
+    let report = distill_one(dir.path(), &unfinished);
+    assert_eq!((report.candidates, report.distilled), (1, 0));
+
+    let summary = cfg(&common::fake_ollama_generate("- The session summary."));
+    let report = distill_one(dir.path(), &summary);
+    assert_eq!((report.candidates, report.distilled), (1, 1));
+}
+
+#[test]
+fn a_finished_but_empty_reply_does_not_block_the_queue() {
+    let (dir, _) = fixture_root();
+    let empty = cfg(&common::fake_ollama_generate(""));
+    assert_eq!(distill_one(dir.path(), &empty).candidates, 1);
+    assert_eq!(distill_one(dir.path(), &empty).candidates, 0);
+}
+
+fn copy_into_another_project(session: &Path, project: &str, file_name: &str) -> PathBuf {
+    let folder = session.parent().unwrap().with_file_name(project);
+    std::fs::create_dir_all(&folder).unwrap();
+    let copy = folder.join(file_name);
+    std::fs::copy(session, &copy).unwrap();
+    make_quiet(&copy);
+    copy
+}
+
+#[test]
+fn two_sessions_with_one_file_name_do_not_block_the_one_after_them() {
+    let (dir, path) = fixture_root();
+    let same_name = path.file_name().unwrap().to_str().unwrap();
+    let twin = copy_into_another_project(&path, "-Users-x-worktree", same_name);
+    add_a_turn(&twin);
+    let last = "33333333-2222-3333-4444-555555555555";
+    copy_into_another_project(&path, "-Users-z", &format!("{last}.jsonl"));
+
+    for reply in [
+        "- Alpha fixed the parser.",
+        "- Beta rewrote the deployment.",
+        "- Gamma tuned the database.",
+    ] {
+        let mut summary = cfg(&common::fake_ollama_generate(reply));
+        summary.memory.duplicate_similarity = 1.5;
+        assert_eq!(distill_one(dir.path(), &summary).distilled, 1, "{reply}");
+    }
+    let after = distill_one(dir.path(), &cfg(&common::fake_ollama_generate("NOTHING")));
+    assert_eq!(after.candidates, 0, "every session had its turn");
+    let texts = episode_texts(dir.path());
+    assert!(
+        texts.contains(&"- Gamma tuned the database.".to_string()),
+        "{texts:?}"
+    );
+}
+
+#[test]
+fn a_session_whose_episode_is_gone_is_a_candidate_again() {
+    let (dir, _) = fixture_root();
+    let summary = cfg(&common::fake_ollama_generate("- The session summary."));
+    assert_eq!(distill_one(dir.path(), &summary).distilled, 1);
+    assert_eq!(distill_one(dir.path(), &summary).candidates, 0);
+
+    let id = "11111111-2222-3333-4444-555555555555";
+    forget_at(&dir.path().join("memory"), &summary, id).unwrap();
+    assert_eq!(distill_one(dir.path(), &summary).candidates, 1);
 }

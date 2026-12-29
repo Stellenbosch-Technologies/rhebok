@@ -382,12 +382,7 @@ fn a_finished_rollout_is_distilled_into_an_episode_keyed_by_its_session() {
         "rollout-2026-09-20T10-15-00-0199aaaa-bbbb-7ccc-8ddd-eeeeffff0001.jsonl",
         Duration::from_secs(5 * 3600),
     );
-    let found = candidates(
-        &[(SessionAgent::Codex, w.roots.codex.as_path())],
-        3.0,
-        &HashMap::new(),
-    )
-    .unwrap();
+    let found = candidates(&[(SessionAgent::Codex, w.roots.codex.as_path())], 3.0, &[]).unwrap();
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].1.uri, codex_uri(&path));
 

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Memory
+
+- **One session no longer stops the others from being distilled.** Automatic
+  distillation takes one session per index run. A session with nothing worth
+  keeping, a near repeat of another episode, or a summary cut off at the
+  400-token limit left no record, so every later run tried it again and never
+  reached the next one. rhebok now records it and moves on. It tries the session
+  again when the transcript grows or when you change `distill_model`. Two
+  transcripts with the same file name in different project folders no longer
+  take turns forever either.
+
 ## 0.4.0 — 2026-12-28
 
 ### First index

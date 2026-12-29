@@ -1,3 +1,4 @@
+pub mod distill_ledger;
 pub mod embedded_memory;
 pub mod memory_reader;
 pub mod memory_repository;

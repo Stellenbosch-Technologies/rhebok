@@ -26,7 +26,7 @@ pub struct Known {
 pub fn candidates(
     sessions: &[(SessionAgent, &Path)],
     after_hours: f32,
-    known: &HashMap<String, Known>,
+    known: &[HashMap<String, Known>],
 ) -> Result<Vec<(PathBuf, Document)>> {
     let mut out = Vec::new();
     for (agent, transcripts) in sessions {
@@ -40,7 +40,7 @@ fn candidates_in(
     agent: SessionAgent,
     transcripts: &Path,
     after_hours: f32,
-    known: &HashMap<String, Known>,
+    known: &[HashMap<String, Known>],
     out: &mut Vec<(PathBuf, Document)>,
 ) {
     if !transcripts.exists() {
@@ -66,23 +66,27 @@ fn candidates_in(
         }
         if let (Some(stamp), Ok(canon)) = (corpus::stamp(p), p.canonicalize()) {
             let uri = agent.uri_for(&canon);
-            if known
-                .get(&uri)
-                .and_then(|k| k.source_stamp.as_deref())
-                .is_some_and(|known_stamp| known_stamp == stamp)
-            {
+            if any_known(known, &uri, |k| k.source_stamp.as_ref() == Some(&stamp)) {
                 continue;
             }
         }
         let Ok(doc) = agent.load_session(p) else {
             continue;
         };
-        if known
-            .get(&doc.uri)
-            .is_some_and(|k| k.source_hash == doc.content_hash)
-        {
+        if any_known(known, &doc.uri, |k| k.source_hash == doc.content_hash) {
             continue;
         }
         out.push((p.to_path_buf(), doc));
     }
+}
+
+fn any_known(
+    known: &[HashMap<String, Known>],
+    uri: &str,
+    is_unchanged: impl Fn(&Known) -> bool,
+) -> bool {
+    known
+        .iter()
+        .filter_map(|sessions| sessions.get(uri))
+        .any(is_unchanged)
 }
