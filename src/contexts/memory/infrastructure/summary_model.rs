@@ -1,5 +1,5 @@
 use crate::contexts::embedding::chat::{generate_reply, GenerateOpts};
-use crate::contexts::memory::domain::error::DistillModelMissing;
+use crate::contexts::memory::domain::error::{DistillModelMissing, SummaryCutOff};
 use crate::shared::domain::config::Config;
 use anyhow::{bail, Context, Result};
 
@@ -46,12 +46,17 @@ impl<'a> SummaryModel<'a> {
             }
         })?;
         if reply.hit_token_limit {
+            return Err(SummaryCutOff {
+                model: self.cfg.memory.distill_model.clone(),
+                limit: NUM_PREDICT,
+            }
+            .into());
+        }
+        if reply.text.trim().is_empty() && !reply.finished {
             bail!(
-            "{} stopped at its {NUM_PREDICT}-token limit before finishing a summary, so nothing \
-             was saved; a model that reasons before it answers cannot fit, so set \
-             memory.distill_model to an instruct model",
-            self.cfg.memory.distill_model
-        );
+                "Ollama sent no answer from {}, so nothing was saved",
+                self.cfg.memory.distill_model
+            );
         }
         Ok(reply.text)
     }

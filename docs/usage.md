@@ -170,6 +170,12 @@ is there, `rhebok status` lists it as optional, and each background index
 writes a line to `db.log` saying distillation stopped and why. Set
 `distill_episodes = false` to stop distilling.
 
+Some sessions are skipped from then on, and `db.log` says why: a session with
+nothing worth keeping, one whose summary nearly repeats another episode, and
+one whose summary was cut off because it ran past the model's 400-token limit.
+A session that was cut off can be a valuable one. rhebok tries a skipped session
+again when its transcript grows or when you change `distill_model`.
+
 ### Exploring memories
 
 ![The Memories tab: every memory with its kind, date and scope, and one lesson open for editing](images/memories.png)

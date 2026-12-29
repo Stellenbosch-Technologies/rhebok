@@ -33,7 +33,10 @@ impl<'a> DistillSessionHandler<'a> {
         let input = distill_input(&doc.text);
         let reply = SummaryModel::new(self.cfg).reply(&build_prompt(&input))?;
         let summary = clip_summary(&reply);
-        if summary.is_empty() || summary.eq_ignore_ascii_case("nothing") {
+        if summary.is_empty() {
+            return Ok(Outcome::Rejected("the model gave no usable summary".into()));
+        }
+        if summary.eq_ignore_ascii_case("nothing") {
             return Ok(Outcome::Rejected(
                 "the model judged the session trivial".into(),
             ));

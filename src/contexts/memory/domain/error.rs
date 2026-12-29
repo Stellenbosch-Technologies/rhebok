@@ -53,3 +53,14 @@ impl std::error::Error for MemoryBusy {}
 pub struct DistillModelMissing {
     pub model: String,
 }
+
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "{model} stopped at its {limit}-token limit before finishing a summary, so nothing was \
+     saved; a model that reasons before it answers cannot fit, so set memory.distill_model to an \
+     instruct model"
+)]
+pub struct SummaryCutOff {
+    pub model: String,
+    pub limit: u32,
+}

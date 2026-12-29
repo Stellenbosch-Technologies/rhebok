@@ -58,6 +58,7 @@ pub fn request_body(model: &str, prompt: &str, opts: &GenerateOpts) -> serde_jso
 pub struct Generated {
     pub text: String,
     pub hit_token_limit: bool,
+    pub finished: bool,
 }
 
 pub fn generate(
@@ -86,5 +87,6 @@ pub fn generate_reply(
     Ok(Generated {
         text: resp["response"].as_str().unwrap_or_default().to_string(),
         hit_token_limit: resp["done_reason"] == "length",
+        finished: resp["done_reason"] == "stop",
     })
 }

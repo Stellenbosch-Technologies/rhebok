@@ -48,3 +48,24 @@ user saved or distillation wrote are never held back, and `rhebok memory
 list` still shows all of them.
 `a_memory_claude_saved_below_the_confidence_floor_is_not_retrieved`
 (`tests/it/retrieve_memory.rs`) pins the read-time floor.
+
+**Every verdict on a session is recorded, and only a verdict is recorded.**
+Automatic distillation takes one session per run, in path order, so a session
+that leaves no trace is first again on every run and blocks the rest.
+`distill-ledger.json` in the memory folder (`infrastructure/distill_ledger.rs`)
+holds, per transcript path, each session that was distilled, was judged
+trivial, got a finished but unusable answer, was a near duplicate of an
+episode, or hit the token limit. An entry counts only while the transcript is
+unchanged. A declined one also needs `distill_model` to be the model that
+declined it, and a distilled one needs its episode to exist still. An error that
+can pass (a busy store, a server error, a reply that never finished, a refused
+token) is logged and never recorded, because an old transcript never changes
+and would be skipped for good.
+
+`candidates` checks the episodes and the ledger separately, and both are
+needed. A session can have an episode of its shorter self and a later verdict
+on what it grew into. And an episode's id is the transcript's file name, so two
+transcripts with one name in two project folders share one episode, which names
+only the last one distilled: without the ledger each makes the other look new,
+and no session after them gets a turn. `tests/it/memory_distill.rs` covers
+these cases.
