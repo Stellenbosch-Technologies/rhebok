@@ -14,7 +14,8 @@ export async function suggestQuery(): Promise<string> {
     const graph = await getGraph();
     const notes = graph.nodes.filter((n) => !NOT_NOTES.has(n.source_type) && n.title.trim() !== "");
     notes.sort((a, b) => b.chunks - a.chunks || a.title.localeCompare(b.title));
-    return notes[0]?.title.trim() ?? GENERIC_QUERY;
+    const title = notes[0]?.title.trim();
+    return title ? `what do my notes say about ${title}` : GENERIC_QUERY;
   } catch {
     return GENERIC_QUERY;
   }
@@ -26,7 +27,7 @@ function Steps({ step }: { step: number }) {
       {STEPS.map((s, i) => (
         <li key={s} className="flex items-center gap-2" aria-current={i === step ? "step" : undefined}>
           <span
-            className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-semibold ${i < step ? "bg-accent text-white" : i === step ? "bg-accent-soft text-accent border border-accent" : "bg-sunken text-muted"}`}
+            className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-semibold ${i < step ? "bg-accent text-on-accent" : i === step ? "bg-accent-soft text-accent border border-accent" : "bg-sunken text-muted"}`}
           >
             {i + 1}
           </span>
@@ -153,9 +154,12 @@ function Folders({ onNext }: { onNext: () => void }) {
   );
 }
 
-function Connect({ onNext }: { onNext: () => void }) {
+function Connect({ onNext, onAgentsChanged }: { onNext: () => void; onAgentsChanged: () => void }) {
   const { agents, err, reload } = useAgents();
-  const actions = useAgentActions(reload);
+  const actions = useAgentActions(() => {
+    onAgentsChanged();
+    return reload();
+  });
   const busy = Object.values(actions.busy).some((b) => b !== undefined);
   if (err && !agents) return <ErrorBanner>{err}</ErrorBanner>;
   if (!agents) return <p className="text-sm text-muted">Looking for coding agents on this machine…</p>;
@@ -210,7 +214,9 @@ function Index({ onDone }: { onDone: (query: string) => void }) {
   );
 }
 
-export default function Onboarding({ onSkip, onDone }: { onSkip: () => void; onDone: (query: string) => void }) {
+type Props = { onSkip: () => void; onDone: (query: string) => void; onAgentsChanged: () => void };
+
+export default function Onboarding({ onSkip, onDone, onAgentsChanged }: Props) {
   const [step, setStep] = useState(0);
   return (
     <div className="h-full overflow-auto" data-testid="onboarding">
@@ -226,7 +232,7 @@ export default function Onboarding({ onSkip, onDone }: { onSkip: () => void; onD
         <section className="bg-surface border border-line rounded-lg p-6 flex flex-col gap-4">
           <h2 className="font-display font-semibold text-xl">{STEPS[step]}</h2>
           {step === 0 && <Folders onNext={() => setStep(1)} />}
-          {step === 1 && <Connect onNext={() => setStep(2)} />}
+          {step === 1 && <Connect onNext={() => setStep(2)} onAgentsChanged={onAgentsChanged} />}
           {step === 2 && <Index onDone={onDone} />}
         </section>
       </div>

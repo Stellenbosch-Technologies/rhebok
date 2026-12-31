@@ -1,0 +1,242 @@
+/* The parts of a page. Colours and sizes come from tokens.css, the icons of the labels from status.css. */
+
+/* A page follows the computer's light or dark setting. data-product and data-theme on an element change the colours from there on.
+   Put class="base" on that element too: it then has its own ground, and words that can be read on it. */
+.base {
+  background: var(--base-canvas);
+  color: var(--base-text);
+  font: var(--base-font-text);
+  accent-color: var(--base-accent);
+  -webkit-text-size-adjust: 100%;
+  /* On a cover too, such as a small window that opens from the menu, it has its own quiet words and its own ring. */
+  --base-focus: var(--base-accent);
+  --base-words-quiet: initial;
+}
+body.base { margin: 0; }
+/* What has the attribute hidden stays hidden, and so does a popover or a dialog that is closed, although many parts set how they are laid out.
+   hidden="until-found" belongs on a plain element round a part: on the part itself its empty frame would stay. */
+:is([class*="base-"], .base *)[hidden]:not([hidden="until-found"]) { display: none !important; }
+:is([class*="base-"], .base *)[popover]:not(:popover-open) { display: none !important; }
+dialog:is([class*="base-"], .base *):not([open]) { display: none !important; }
+
+.base-quiet { color: var(--base-words-quiet, var(--base-text-quiet)); }
+.base-note { font: var(--base-font-note); }
+.base-read { max-width: 30em; font: var(--base-font-read); }
+.base-title { margin: 0; font: var(--base-font-title); letter-spacing: -0.012em; text-wrap: balance; }
+.base-part { margin: 0; font: var(--base-font-part); }
+.base-code { font-family: var(--base-mono); }
+.base-number { font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* The large title on a cover. On a page the title is .base-title. */
+.base-cover-title { margin: 0; font: var(--base-font-cover); letter-spacing: -0.01em; text-wrap: balance; }
+
+/* What you press: 6 px corners, 40 px high, 44 px on a phone. One main button on a screen. */
+.base-button {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: var(--base-control);
+  padding: 0.25rem 1rem;
+  border: 1px solid var(--base-line-control);
+  border-radius: var(--base-corner);
+  background: var(--base-raised);
+  color: var(--base-text);
+  font: 600 1rem/1.25 var(--base-sans);
+  text-decoration: none;
+  cursor: pointer;
+}
+.base-button-main {
+  border-color: var(--base-action);
+  background: var(--base-action);
+  color: var(--base-on-accent);
+}
+.base-button:disabled,
+.base-button[aria-disabled="true"] {
+  border-color: var(--base-line-strong);
+  background: var(--base-quiet);
+  color: var(--base-text-quiet);
+  cursor: default;
+}
+@media (hover: hover) {
+  .base-button:not(:disabled, [aria-disabled="true"], .base-button-main):hover { background: var(--base-quiet); }
+  .base-button-main:not(:disabled, [aria-disabled="true"]):hover { background: color-mix(in srgb, var(--base-action) 86%, var(--base-on-accent)); }
+  .base-link:hover { text-decoration-thickness: 2px; }
+  .base-tabs > :hover { color: var(--base-text); }
+}
+
+.base-field {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--base-control);
+  padding: 0.375rem 0.75rem;
+  border: 1px solid var(--base-line-control);
+  border-radius: var(--base-corner);
+  background: var(--base-raised);
+  color: var(--base-text);
+  font: 400 1rem/1.4 var(--base-sans);
+}
+.base-field::placeholder { color: var(--base-text-quiet); opacity: 1; }
+/* What was typed cannot stay so. Say why in words under the field, and join the two with aria-describedby. */
+.base-field[aria-invalid="true"] { border-color: var(--base-blocked-text); box-shadow: inset 0 0 0 1px var(--base-blocked-text); }
+.base-field:disabled { border-color: var(--base-line-strong); background-color: var(--base-quiet); color: var(--base-text-quiet); opacity: 1; -webkit-text-fill-color: currentColor; }
+/* It can be read and copied, but not changed. */
+.base-field[readonly] { background-color: transparent; }
+/* A list to choose from: the arrow is drawn with two short lines, so it needs no picture. */
+select.base-field {
+  --down: transparent 42%, currentColor 42% 58%, transparent 58%;
+  appearance: none;
+  padding-right: 2.25rem;
+  background-image: linear-gradient(45deg, var(--down)), linear-gradient(-45deg, var(--down));
+  background-position: right 1.125rem center, right 0.75rem center;
+  background-size: 0.375rem 0.375rem;
+  background-repeat: no-repeat;
+}
+
+.base-link {
+  color: var(--base-accent);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+/* A link that stands alone, not in a sentence: its place is as high as a button. */
+.base-link-alone { display: inline-flex; align-items: center; min-height: var(--base-control); }
+
+/* On a cover the ring has the colour of its words: covers.css sets --base-focus. */
+:is(.base-button, .base-field, .base-link, .base-tabs > *, .base-item, .base-top-home, .base-top-menu > *, .base-scroll):focus-visible {
+  outline: 3px solid var(--base-focus, var(--base-accent));
+  outline-offset: 2px;
+}
+
+/* A status label is the word, and an icon that the word brings with it: <span class="base-status" data-status="review">Needs review</span>
+   Filled: a person must act. Outlined: someone else has it. Plain: it needs nothing. */
+.base-status {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  /* On one line, also in a narrow column of a table. It takes a second line only where its whole place is too narrow. */
+  flex-shrink: 0;
+  width: max-content;
+  max-width: 100%;
+  min-height: var(--base-status);
+  padding: 0.125rem 0.625rem 0.125rem 0.375rem;
+  border-radius: calc(var(--base-status) / 2);
+  color: var(--base-idle);
+  font: 500 0.875rem/1.15 var(--base-sans);
+}
+/* A status that is not in the list has no icon, also in a row or a notice that has one. Its word still shows. */
+:where(.base-status) { --base-icon: initial; }
+.base-status::before,
+.base-icon {
+  content: "";
+  flex: none;
+  display: inline-block;
+  width: 1rem;
+  height: 1rem;
+  background: currentColor;
+  -webkit-mask: var(--base-icon, linear-gradient(transparent, transparent)) center / contain no-repeat;
+  mask: var(--base-icon, linear-gradient(transparent, transparent)) center / contain no-repeat;
+}
+.base-status:is([data-status="blocked"], [data-status="failed"]) { background: var(--base-blocked); color: var(--base-on-blocked); font-weight: 600; }
+.base-status[data-status="review"] { background: var(--base-review); color: var(--base-on-review); font-weight: 600; }
+.base-status:is([data-status="awaiting"], [data-status="running"], [data-status="approval"]) { box-shadow: inset 0 0 0 1px var(--base-review-line); color: var(--base-review-text); font-weight: 600; }
+.base-status:is([data-status="done"], [data-status="permitted"]) { color: var(--base-done); }
+/* An approval that waits for the person who is looking */
+.base-status[data-status="awaiting"][data-mine]:not([data-mine="false"]) { background: var(--base-review); box-shadow: none; color: var(--base-on-review); }
+
+.base-panel {
+  box-sizing: border-box;
+  padding: 0.875rem 1.125rem;
+  border: 1px solid var(--base-line-strong);
+  border-radius: var(--base-corner-panel);
+  background: var(--base-page);
+}
+/* What has a ground of its own also has its own words and its own ring, wherever it stands: on a page, on a cover, in another theme. */
+.base-panel,
+.base-notice { --base-focus: var(--base-accent); --base-words-quiet: initial; color: var(--base-text); }
+
+/* A notice says what happened, what it means and what to do. data-status brings the icon, data-kind the colour. */
+.base-notice {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: 1.25rem minmax(0, 1fr);
+  gap: 0 0.875rem;
+  padding: 1rem 1.25rem 1.125rem;
+  border: 1px solid var(--base-line-strong);
+  border-radius: var(--base-corner-panel);
+  background: var(--base-page);
+}
+.base-notice > .base-icon { width: 1.25rem; height: 1.25rem; margin-top: 0.125rem; color: var(--base-done); }
+.base-notice > div > p { margin: 0.375rem 0 0; }
+.base-notice > div > .base-button { margin-top: 0.75rem; }
+.base-notice[data-kind="review"] { border-color: var(--base-review-line); background: var(--base-review-soft); }
+.base-notice[data-kind="review"] > .base-icon { color: var(--base-review-text); }
+.base-notice[data-kind="blocked"] { border-color: var(--base-blocked-text); background: var(--base-blocked-soft); }
+.base-notice[data-kind="blocked"] > .base-icon { color: var(--base-blocked-text); }
+
+/* A dense table: 14 px words in rows of 32 px, each on one line. Put it in .base-scroll, because it can be wider than its place.
+   .base-long on a cell lets a sentence take more lines. */
+.base-table { width: 100%; border-collapse: collapse; font: var(--base-font-note); font-variant-numeric: tabular-nums; }
+.base-table :is(th, td) { box-sizing: border-box; height: var(--base-row); padding: 0.1875rem 0.8125rem 0.1875rem 0; border-bottom: 1px solid var(--base-line); text-align: left; white-space: nowrap; }
+.base-table .base-long { min-width: 16rem; white-space: normal; }
+/* A label is as high as a line and half a line more. At the top of its line it does not make the row higher. */
+.base-table .base-status { vertical-align: top; }
+.base-table th { border-bottom-color: var(--base-line-strong); color: var(--base-text-quiet); font-weight: 600; }
+.base-table :is(th, td):first-child { padding-left: 0.625rem; }
+.base-table .base-number { padding-right: 1.1875rem; text-align: right; }
+.base-table tr[data-selected]:not([data-selected="false"]) :is(th, td) { background: var(--base-soft); color: var(--base-text); }
+.base-scroll { overflow-x: auto; min-width: 0; }
+
+/* Each tab has some room at both sides for the ring, and the first word still stands at the edge. */
+.base-tabs { display: flex; gap: 1.125rem; margin-inline: -0.25rem; border-bottom: 1px solid var(--base-line-strong); overflow-x: auto; scrollbar-width: none; }
+.base-tabs > * { padding: 0.5625rem 0.25rem; border: 0; background: none; color: var(--base-text-quiet); font: var(--base-font-text); white-space: nowrap; text-decoration: none; cursor: pointer; }
+.base-tabs > :is([aria-selected="true"], [aria-current]:not([aria-current="false"])) { box-shadow: inset 0 -2px var(--base-accent); color: var(--base-text); font-weight: 600; }
+.base-tabs > :focus-visible { outline-offset: -3px; }
+
+/* The evidence line: from a claim to its proof. It starts after the last word, and runs to the proof beside it.
+   Where there is no room beside the claim, the proof stands below it, on a short elbow of the same line. */
+.base-evidence { container-type: inline-size; margin-inline: -5px; padding-inline: 5px; overflow-x: clip; }
+.base-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, var(--base-proof, 20rem)); column-gap: 2rem; }
+.base-claim { min-width: 0; padding: 1.0625rem 0 1.125rem; border-top: 1px solid var(--base-line); clip-path: inset(0 -1.75rem 0 -5px); font: var(--base-font-claim); }
+.base-claim > p { margin: 0; font: var(--base-font-text); }
+.base-lead { position: relative; display: inline-block; width: 100vw; height: 1px; margin: 0 calc(-100vw - 0.75rem) 0 0.75rem; background: var(--base-accent); vertical-align: 0.31em; }
+.base-lead::before { content: ""; position: absolute; top: -3px; left: 0; width: 7px; height: 7px; background: var(--base-accent); }
+.base-proof { min-width: 0; padding: 1.0625rem 0 1.125rem; color: var(--base-text-quiet); font: var(--base-font-note); }
+.base-proof > b { display: block; color: var(--base-text); font-weight: 600; line-height: 1.625rem; }
+@container (max-width: 40rem) {
+  .base-pair { grid-template-columns: minmax(0, 1fr); }
+  .base-claim { padding-bottom: 0; clip-path: none; }
+  .base-lead { display: none; }
+  .base-proof { position: relative; margin-left: 3px; padding: 0.625rem 0 1.125rem 1.5rem; }
+  .base-proof::before { content: ""; position: absolute; top: 6px; left: 3px; width: calc(1.5rem - 10px); height: calc(1.3125rem - 6px); border: solid var(--base-accent); border-width: 0 0 1px 1px; }
+  .base-proof::after { content: ""; position: absolute; top: 2px; left: 0; width: 7px; height: 7px; background: var(--base-accent); }
+  .base-proof > b { line-height: 1.3125rem; }
+}
+
+/* High contrast: labels keep an edge, icons and evidence lines take the reader's own colour, and what is off or selected still shows.
+   A pseudo-element must stand in the list itself: inside :is() a browser leaves it out. */
+@media (forced-colors: active) {
+  .base-status { outline: 1px solid; outline-offset: -1px; }
+  .base-status::before,
+  .base-icon,
+  .base-lead,
+  .base-lead::before,
+  .base-proof::after { forced-color-adjust: none; background: CanvasText; }
+  .base-tabs > :is([aria-selected="true"], [aria-current]:not([aria-current="false"])):not(:focus-visible) { outline: 2px solid; outline-offset: -2px; }
+  .base-table tr[data-selected]:not([data-selected="false"]) { outline: 2px solid; outline-offset: -2px; }
+  :is(.base-button, .base-field, .base-item, .base-top-menu > *):is(:disabled, [aria-disabled="true"]) { border-color: GrayText; color: GrayText; }
+  /* The drawn arrow is left out there, so the browser's own comes back. */
+  select.base-field { appearance: auto; }
+}
+
+/* On paper every page is light. A browser leaves out grounds when it prints, but a label, an icon and an evidence line are made of one. */
+@media print {
+  :root, .base, [data-theme] { color-scheme: light !important; }
+  .base-status,
+  .base-icon,
+  .base-lead,
+  .base-proof { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}

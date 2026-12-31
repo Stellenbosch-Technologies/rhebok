@@ -1,0 +1,7 @@
+# The shared design base 0.1.1
+
+Copied for rhebok by take.mjs in the design repository. Do not edit it here: change it there, and copy it again.
+
+Load products/rhebok/all.css, and write <body class="base" data-product="rhebok"> on every page. Without the class a page keeps the ground and the typeface of the browser, and does not follow a computer that is set to dark.
+
+The typefaces have the SIL Open Font Licence: see fonts/.

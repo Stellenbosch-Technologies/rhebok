@@ -39,6 +39,9 @@ pub struct HitSummary {
     pub score: f32,
     pub excerpt: String,
     pub memory_kind: Option<String>,
+    pub memory_project: Option<String>,
+    pub superseded: bool,
+    pub superseded_by: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -60,6 +63,7 @@ pub struct Explain {
     /// four injected ones. Both sides count with the same helper
     /// (`hook::fit_to_budget`) so this cannot drift back apart.
     pub injected: Vec<String>,
+    pub cut: Option<String>,
     pub degraded: bool,
     pub bm25_unavailable: Option<String>,
     /// See `StageReport::vectors_unavailable`.
@@ -96,5 +100,67 @@ pub fn summarize(h: &Hit) -> HitSummary {
         score: h.score.value(),
         excerpt,
         memory_kind: h.memory.as_ref().map(|f| f.kind.as_str().to_string()),
+        memory_project: h.memory.as_ref().and_then(|f| f.project.clone()),
+        superseded: h.is_superseded(),
+        superseded_by: h.superseded_by.as_ref().map(|s| s.title.clone()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shared::domain::hit::Successor;
+    use crate::shared::domain::hit_builder::HitBuilder;
+    use crate::shared::domain::lifecycle::Lifecycle;
+    use crate::shared::domain::memory_facts::{MemoryFacts, MemoryKind, Origin};
+
+    #[test]
+    fn a_summary_says_that_a_note_was_replaced_and_names_the_newer_one() {
+        let named = summarize(&Hit {
+            superseded_by: Some(Successor {
+                title: "Tide app".into(),
+                uri: "file:///notes/tide-app.md".into(),
+            }),
+            ..HitBuilder::new("old:0").build()
+        });
+        assert!(named.superseded);
+        assert_eq!(named.superseded_by.as_deref(), Some("Tide app"));
+
+        let by_status = summarize(&Hit {
+            lifecycle: Lifecycle::Superseded,
+            ..HitBuilder::new("old:0").build()
+        });
+        assert!(by_status.superseded);
+        assert_eq!(by_status.superseded_by, None);
+
+        let current = summarize(&HitBuilder::new("new:0").build());
+        assert!(!current.superseded);
+        assert_eq!(current.superseded_by, None);
+    }
+
+    #[test]
+    fn a_summary_of_a_memory_names_the_project_it_was_saved_for() {
+        let saved_for = |project: Option<&str>| {
+            summarize(&Hit {
+                memory: Some(MemoryFacts {
+                    kind: MemoryKind::Lesson,
+                    created: 0,
+                    project: project.map(str::to_string),
+                    origin: Origin::User,
+                    confidence: 100,
+                    session: None,
+                    source_hash: None,
+                    source_stamp: None,
+                }),
+                ..HitBuilder::new("memory:0").build()
+            })
+            .memory_project
+        };
+        assert_eq!(saved_for(Some("/code/shop")).as_deref(), Some("/code/shop"));
+        assert_eq!(saved_for(None), None);
+        assert_eq!(
+            summarize(&HitBuilder::new("note:0").build()).memory_project,
+            None
+        );
     }
 }

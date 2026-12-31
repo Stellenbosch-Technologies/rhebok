@@ -1,0 +1,90 @@
+/* Made by build.mjs from tokens.json. Do not edit. */
+
+:root {
+  --base-sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --base-serif: "Instrument Serif", "Georgia", "Times New Roman", serif;
+  --base-mono: "IBM Plex Mono", ui-monospace, "Menlo", "Consolas", monospace;
+  --base-font-note: 400 0.875rem/1.5 var(--base-sans);
+  --base-font-text: 400 1rem/1.625 var(--base-sans);
+  --base-font-read: 400 1.125rem/1.667 var(--base-sans);
+  --base-font-claim: 600 1.0625rem/1.53 var(--base-sans);
+  --base-font-part: 600 1.125rem/1.35 var(--base-sans);
+  --base-font-title: 600 1.875rem/1.2 var(--base-sans);
+  --base-font-name: 400 2.125rem/1 var(--base-serif);
+  --base-font-cover: 400 2.75rem/1.05 var(--base-serif);
+  --base-font-read-phone: 400 1.0625rem/1.647 var(--base-sans);
+  --base-font-title-phone: 600 1.625rem/1.2 var(--base-sans);
+  --base-font-name-phone: 400 1.8125rem/1 var(--base-serif);
+  --base-font-cover-phone: 400 2.125rem/1.05 var(--base-serif);
+  --base-corner: 6px;
+  --base-corner-panel: 8px;
+  --base-control: 2.5rem;
+  --base-status: 1.5rem;
+  --base-row: 2rem;
+  --base-text: #1D2923;
+  --base-text-quiet: #55605A;
+  --base-line-control: #7A867F;
+  --base-blocked: #8E1F45;
+  --base-on-blocked: #FFFFFF;
+  --base-blocked-text: #8E1F45;
+  --base-blocked-soft: #F8E6EB;
+  --base-review: #F0C24B;
+  --base-on-review: #1D2923;
+  --base-review-text: #735200;
+  --base-review-line: #A67C1A;
+  --base-review-soft: #FBF1D6;
+  --base-done: #1B6F22;
+  --base-done-soft: #D3E8D2;
+  --base-idle: #4B554F;
+}
+
+@supports (color: light-dark(#000, #fff)) {
+  :root {
+    --base-text: light-dark(#1D2923, #ECEFE8);
+    --base-text-quiet: light-dark(#55605A, #A9B5AC);
+    --base-line-control: light-dark(#7A867F, #7F8C84);
+    --base-blocked: light-dark(#8E1F45, #B83C62);
+    --base-blocked-text: light-dark(#8E1F45, #F2A0B8);
+    --base-blocked-soft: light-dark(#F8E6EB, #3A1D28);
+    --base-review: light-dark(#F0C24B, #E3B54A);
+    --base-on-review: light-dark(#1D2923, #17221D);
+    --base-review-text: light-dark(#735200, #E7BE62);
+    --base-review-line: light-dark(#A67C1A, #A98634);
+    --base-review-soft: light-dark(#FBF1D6, #352B14);
+    --base-done: light-dark(#1B6F22, #7EDB8A);
+    --base-done-soft: light-dark(#D3E8D2, #21422A);
+    --base-idle: light-dark(#4B554F, #C3CCC4);
+  }
+}
+
+/* A page or a part with class="base" follows the computer. data-theme on an element holds for all that is inside it. A browser without
+   light-dark() shows both in light. */
+.base:not([data-theme], [data-theme] *),
+[data-theme] {
+  color-scheme: light;
+}
+
+@supports (color: light-dark(#000, #fff)) {
+  .base:not([data-theme], [data-theme] *) { color-scheme: light dark; }
+  [data-theme="dark"] { color-scheme: dark; }
+  /* The bar for scrolling belongs to the page itself. */
+  :root:not([data-theme]):has(> body.base:not([data-theme])) { color-scheme: light dark; }
+  :root:not([data-theme]):has(> body.base[data-theme="dark"]) { color-scheme: dark; }
+}
+
+/* On a phone, large text is a little smaller, and what you press is a little larger. */
+
+@media (max-width: 40rem) {
+  :root {
+    --base-font-read: var(--base-font-read-phone);
+    --base-font-title: var(--base-font-title-phone);
+    --base-font-name: var(--base-font-name-phone);
+    --base-font-cover: var(--base-font-cover-phone);
+  }
+}
+
+@media (max-width: 40rem), (pointer: coarse) {
+  :root {
+    --base-control: 2.75rem;
+  }
+}

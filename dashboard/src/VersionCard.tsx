@@ -99,8 +99,8 @@ export default function VersionCard({ active, indexing }: { active: boolean; ind
       {indexing && !running && !confirming && !restarting && <span className="text-xs text-muted">an index is running</span>}
       {confirming && <button className={`${btn} text-warn border-warn`} disabled={busy} onClick={restart}>Stop the index and restart</button>}
       {confirming && <button className={btn} disabled={busy} onClick={() => setConfirming(false)}>Cancel</button>}
-      {showRestart && <button className={updateSucceeded ? `${btn} bg-accent text-white border-accent` : btn} disabled={busy} onClick={askToRestart}>Restart</button>}
-      {showUpdate && !restarting && !confirming && <button className={`${btn} bg-accent text-white border-accent`} disabled={busy || indexing} onClick={update}>Update</button>}
+      {showRestart && <button className={updateSucceeded ? `${btn} bg-accent text-on-accent border-accent` : btn} disabled={busy} onClick={askToRestart}>Restart</button>}
+      {showUpdate && !restarting && !confirming && <button className={`${btn} bg-accent text-on-accent border-accent`} disabled={busy || indexing} onClick={update}>Update</button>}
       {showCheck && <button className={btn} disabled={busy} onClick={check}>Check now</button>}
     </div>
   );

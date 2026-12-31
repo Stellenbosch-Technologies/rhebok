@@ -48,14 +48,19 @@ export default function IntegrationsTab({
   stats,
   active,
   onOpenSources,
+  onAgentsChanged,
 }: {
   stats: Stats | null;
   active: boolean;
   onOpenSources: () => void;
+  onAgentsChanged: () => void;
 }) {
   const { agents, err, reload } = useAgents();
   const [config, setConfig] = useState<ConfigState | null>(null);
-  const actions = useAgentActions(reload);
+  const actions = useAgentActions(() => {
+    onAgentsChanged();
+    return reload();
+  });
   useEffect(() => {
     if (!active) return;
     getConfig().then(setConfig).catch(() => setConfig(null));

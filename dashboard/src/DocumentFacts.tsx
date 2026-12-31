@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { describeError, getDocument, type DocumentDetail } from "./api";
+import { moment } from "./dates";
 
 /// The document facts panel, shared by the graph node panel and an expanded
 /// search result. Fetches on mount and whenever `id` changes.
@@ -22,15 +23,15 @@ export function DocumentFacts({ id }: { id: string }) {
     return () => { live = false; };
   }, [id]);
 
-  if (failure) return <div className="text-[11px] text-muted">{failure}</div>;
-  if (!d) return <div className="text-[11px] text-muted">Loading…</div>;
-  if (d.error) return <div className="text-[11px] text-muted">{d.error}</div>;
+  if (failure) return <div className="text-sm text-muted">{failure}</div>;
+  if (!d) return <div className="text-sm text-muted">Loading…</div>;
+  if (d.error) return <div className="text-sm text-muted">{d.error}</div>;
   return (
-    <dl className="text-[11px] grid grid-cols-[auto_1fr] gap-x-2 gap-y-1">
+    <dl className="text-sm grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 wrap-anywhere">
       <dt className="text-muted">Path</dt>
-      <dd className="font-mono truncate" title={d.uri}>{d.uri}</dd>
+      <dd className="font-mono">{d.uri}</dd>
       <dt className="text-muted">Indexed</dt>
-      <dd>{new Date(d.indexed_at * 1000).toLocaleString()}</dd>
+      <dd>{moment(d.indexed_at)}</dd>
       <dt className="text-muted">Status</dt>
       <dd>
         {d.lifecycle}
@@ -43,7 +44,7 @@ export function DocumentFacts({ id }: { id: string }) {
         )}
       </dd>
       <dt className="text-muted">Size</dt>
-      <dd>{d.chunks} chunks · {d.inbound} inbound</dd>
+      <dd>{d.chunks} {d.chunks === 1 ? "passage" : "passages"}, {d.inbound} {d.inbound === 1 ? "link" : "links"} to it</dd>
     </dl>
   );
 }

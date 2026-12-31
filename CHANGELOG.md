@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+### Dashboard
+
+- **Search shows what goes to your agent.** The tab used to open with five
+  columns of scores. It now starts with the answer: how many notes go to your
+  agent for the question, then the notes with their relevance, and then how many
+  were left out and why. The first three notes also show their text and how they
+  were found. A note that a newer one replaced says so and names the newer one.
+  "See the five stages" opens the columns with everything that the search found.
+- **Search says when your agent gets nothing, and why.** The prompt hook adds
+  nothing to a prompt of fewer than four words, and nothing when no agent with a
+  prompt hook is connected or when adding notes is switched off. The page now
+  says so, and also when you search at another quality than your agent. The
+  newest question always wins, also when the answer to an older one comes later.
+  When you save a setting or a memory, or index again, the page asks your
+  question again.
+- **The dashboard has a new look, light and dark.** The menu stands on a cover
+  with the rhebok, at the left on a wide window and at the top on a phone. The
+  text on Search is larger, 14 px at least, and set in IBM Plex Sans. The colours
+  follow the light or dark setting of your computer. Each tab keeps the place to
+  which you scrolled.
+- **Health follows an index run to its end.** After "Index now" the page looked
+  every two seconds whether the run was busy, so it missed a shorter run and kept
+  the old counts. It now says when the run is finished and refreshes the counts,
+  also when you have gone to another tab.
+- `/api/search` says for each hit whether a newer document replaced it
+  (`superseded`), the title of that newer document (`superseded_by`), and the
+  folder for which a memory was saved (`memory_project`). It also says when the hook would
+  not search on so short a question (`words_needed`), and which note fits only in
+  part (`cut`). What a word search finds in your saved memories is now listed
+  under `bm25`.
+- `/api/config` says whether rhebok knows any project (`has_projects`), also one
+  that a trusted `.rhebok/project.toml` describes.
+
 ### Memory
 
 - **One session no longer stops the others from being distilled.** Automatic

@@ -1,295 +1,191 @@
-import { useEffect, useState } from "react";
-import { search, describeError, Explain, HitSummary, RareBoost, PALETTE } from "../api";
-import { Divider, ErrorBanner } from "../components";
-import { DocumentFacts } from "../DocumentFacts";
+import { useEffect, useRef, useState, type SubmitEvent } from "react";
+import { flushSync } from "react-dom";
+import { describeError, getAgents, getConfig, search } from "../api";
+import { draw } from "../drawings";
+import { condition, found, goes, headline, sentHits, TIERS, whatAgentsTake, whyNothing, type Answer, type YourAgent } from "../search/answer";
+import { Notice } from "../search/Notice";
+import { SentNotes } from "../search/SentNotes";
+import { Failure, NothingIndexed, Shortfalls } from "../search/Shortfalls";
+import { Stages } from "../search/Stages";
 
-const PLAIN_STAGES = ["vector", "bm25", "graph"];
+const EMPTY = { __html: draw.empty("rhebok") };
 
-const TIERS = ["instant", "fast", "balanced", "thorough", "exhaustive"];
+export type SearchSuggestion = { q: string; n: number };
 
-// `relevance` is captured at three genuinely different points in the
-// pipeline, and a card must say which one it is looking at:
-//
-//   "real"       — the fused/injected columns. `weight_trace_and_gate`
-//                  multiplies in the ranking weight and records the trace
-//                  BEFORE applying the gate (retrieval/infrastructure/retriever/mod.rs), so this
-//                  is the actual number `min_relevance` was compared
-//                  against — the one real gate decision.
-//   "pre-weight" — the vector column. Its `relevance` is a real cosine, but
-//                  captured before `weight_and_order` multiplies in the
-//                  ranking weight, so comparing it to the threshold is only
-//                  a preview of the real decision above.
-//   "unmeasured" — the bm25 and graph columns. Both stages set
-//                  `relevance: 0.0` at capture time (shared/domain/hit.rs
-//                  for bm25, src/shared/infrastructure/store/query.rs for graph expansion) because
-//                  neither retriever measures cosine similarity — "never
-//                  measured", not "dissimilar". The post-fusion measure
-//                  stage backfills a real cosine later, but that happens
-//                  AFTER these `HitSummary` snapshots are already taken, so
-//                  the trace can never see it. Rendering a gate verdict off
-//                  a 0.0 that means "not measured yet" is exactly the
-//                  score/relevance conflation CLAUDE.md calls out as this
-//                  project's whole defect class — so these columns get no
-//                  above/below claim at all, regardless of what the number
-//                  in a given hit happens to be today.
-//
-// This is a required prop with no default on purpose: the previous version
-// used an optional boolean (`preWeight`) that defaulted to `false`, so a
-// call site that forgot to pass it silently rendered the unqualified "real"
-// verdict — the most dangerous of the three to get by accident.
-type Gate = "real" | "pre-weight" | "unmeasured";
-
-const SUBTITLE_CHARS = 120;
-
-function subtitleOf(h: HitSummary): string {
-  if (h.heading) return h.heading;
-  const title = h.title.trim().toLowerCase();
-  const line = h.excerpt
-    .split("\n")
-    .map((l) => l.replace(/^\s*#+\s*/, "").replace(/\s+/g, " ").trim())
-    .find((l) => /[\p{L}\p{N}]/u.test(l) && l.toLowerCase() !== title) ?? "";
-  return line.length > SUBTITLE_CHARS ? `${line.slice(0, SUBTITLE_CHARS - 1).trimEnd()}…` : line;
-}
-
-function RelevanceBar({ relevance }: { relevance: number }) {
+function FirstVisit() {
   return (
-    <div className="flex items-center gap-1.5">
-      <div className="grow h-[5px] bg-sunken rounded overflow-hidden">
-        <div className="h-full bg-accent rounded" style={{ width: `${Math.min(100, relevance * 100)}%` }} />
+    <div className="base-empty search-first">
+      <div className="base-empty-art" aria-hidden="true" dangerouslySetInnerHTML={EMPTY} />
+      <div className="base-empty-words">
+        <h1 className="base-title">See what goes to your agent</h1>
+        <p>Ask a question as you would ask your agent. You then see which notes rhebok adds to that prompt, and why.</p>
       </div>
-      <span className="font-mono text-[11px]">{relevance.toFixed(3)}</span>
     </div>
   );
 }
 
-function NativeScore({ column, score }: { column: string; score: number }) {
-  return (
-    <div className="flex items-center gap-1.5 text-muted">
-      {column === "bm25"
-        ? <span className="font-mono text-[11px]">bm25 {score.toFixed(2)}</span>
-        : <span className="text-[11px]">graph neighbour</span>}
-      <span className="grow" />
-      <span className="text-[9px] uppercase tracking-wider">{column === "bm25" ? "raw score" : "no score of its own"}</span>
-    </div>
-  );
-}
-
-function Card({ h, column, dim, injected, threshold, gate, boost }: { h: HitSummary; column: string; dim?: boolean; injected?: boolean; threshold?: number; gate: Gate; boost?: RareBoost }) {
-  const [open, setOpen] = useState(false);
-  const dot = h.source_type === "transcript" ? PALETTE.session : PALETTE.accent;
-  const subtitle = subtitleOf(h);
-  return (
-    <div className={`bg-surface border rounded-md px-2.5 py-2 flex flex-col gap-1.5 ${injected ? "border-accent" : "border-line"} ${dim ? "opacity-45" : ""}`}>
-      <button className="flex items-center gap-1.5 min-w-0 text-left" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-        <span className="w-[7px] h-[7px] rounded-full shrink-0" style={{ background: dot }} />
-        {/* No `title=` tooltip any more: the excerpt is the evidence for why
-            this hit matched, and hiding it behind a hover was the reason a
-            person could not tell a good hit from a bad one at a glance. */}
-        <span className="text-xs font-medium truncate">{h.title}</span>
-        {h.memory_kind && (
-          <span className="text-[9px] font-semibold uppercase tracking-wider text-accent bg-sunken rounded px-1 py-px shrink-0">{h.memory_kind}</span>
-        )}
-        <span className="text-muted text-[10px] shrink-0">{open ? "▾" : "▸"}</span>
-      </button>
-      {subtitle && <div className="text-[11px] text-muted truncate -mt-1 pl-[13px]">{subtitle}</div>}
-      {gate === "unmeasured" ? <NativeScore column={column} score={h.score} /> : <RelevanceBar relevance={h.relevance} />}
-      {boost && (
-        <div className="text-[11px] text-accent" data-testid="boost-note">
-          lifted by rare words: raw {boost.unboosted.toFixed(3)} → {boost.boosted.toFixed(3)}, before source weighting · matches {Math.round(boost.share * 100)}% of the rare-word weight
-        </div>
-      )}
-      {open && (
-        <div className="flex flex-col gap-2 pt-1 border-t border-sunken">
-          <div className="text-[11px] leading-relaxed whitespace-pre-wrap text-muted max-h-56 overflow-auto">
-            {h.excerpt || "no excerpt"}
-          </div>
-          <div className="font-mono text-[10px] text-muted">
-            {h.chunk_id}
-            {gate === "unmeasured" && <> · not measured at this stage</>}
-            {gate !== "unmeasured" && threshold !== undefined && (
-              // Ranking weights multiply `relevance` in `weight_and_order`,
-              // which runs AFTER the per-stage (vector/bm25/graph) hit lists
-              // are captured but BEFORE the fused/injected lists are. So the
-              // same chunk_id legitimately carries a different `relevance` in
-              // a plain-stage column than in the fused column — comparing
-              // either one to `threshold` is arithmetically correct, but only
-              // the fused/injected comparison is the actual gate the hook
-              // applies. The "pre-weight" gate labels the other one as the
-              // hypothetical it is, so the two never read as the same claim.
-              <> · {h.relevance >= threshold ? "above" : "below"} the {threshold.toFixed(2)} gate{gate === "pre-weight" ? " (pre-weight)" : ""}</>
-            )}
-          </div>
-          <DocumentFacts id={h.doc_id} />
-        </div>
-      )}
-    </div>
-  );
-}
-
-function RareTerms({ terms }: { terms: [string, number][] }) {
-  return (
-    <div className="rounded-md px-3 py-2 text-xs bg-sunken flex flex-wrap items-center gap-x-3 gap-y-1" data-testid="rare-terms">
-      <span className="font-semibold uppercase tracking-wider text-[11px] text-muted" title="The words that were rare enough to lift a result. A name you typed counts as one of them when its chunk holds the whole name.">rare words used for the boost</span>
-      {terms.map(([term, weight]) => (
-        <span key={term} className="font-mono text-[11px]">{term} <span className="text-muted">weight {weight.toFixed(2)}</span></span>
-      ))}
-    </div>
-  );
-}
-
-function MatchedEntities({ names }: { names: string[] }) {
-  return (
-    <div className="rounded-md px-3 py-2 text-xs bg-sunken flex flex-wrap items-center gap-x-3 gap-y-1" data-testid="matched-entities">
-      <span className="font-semibold uppercase tracking-wider text-[11px] text-muted" title="Up to four names in your question, rarest first, that rhebok recognised in the index, whether or not they lifted a result.">names matched</span>
-      {names.map((name) => (
-        <span key={name} className="text-[11px]">{name}</span>
-      ))}
-    </div>
-  );
-}
-
-function Column({ name, count, children, testId }: { name: string; count: number; children: React.ReactNode; testId?: string }) {
-  return (
-    <div data-testid={testId} className="flex-1 min-w-0 flex flex-col gap-2">
-      <div className="flex items-baseline gap-1.5 px-0.5">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">{name}</span>
-        <span className="font-mono text-[11px] text-muted">{count}</span>
-      </div>
-      {children}
-    </div>
-  );
-}
-
-const CAP = 6;
-function capped(hits: HitSummary[], render: (h: HitSummary) => React.ReactNode) {
+function Summary({ answer, agent }: { answer: Answer; agent: YourAgent }) {
+  const unless = condition(answer, agent);
   return (
     <>
-      {hits.slice(0, CAP).map(render)}
-      {hits.length > CAP && <div className="text-center text-[11px] text-muted">+ {hits.length - CAP} more</div>}
+      <h1 className="base-title">{headline(answer, agent)}</h1>
+      {unless && <p>{unless}</p>}
+      <p className="base-quiet base-tabular">
+        {found(answer.ex)}
+        {sentHits(answer.ex).length === 0 && ` ${whyNothing(answer.ex)}`}
+      </p>
     </>
   );
 }
 
-export type SearchSuggestion = { q: string; n: number };
+type Known = Pick<YourAgent, "takes" | "hasProjects">;
 
-export default function SearchTab({ onHits, suggestion }: { onHits: (docIds: string[]) => void; suggestion?: SearchSuggestion | null }) {
+const UNKNOWN: Known = { takes: null, hasProjects: false };
+
+async function askWhatAgentsTake(): Promise<Known> {
+  const [{ agents }, { effective, has_projects }] = await Promise.all([getAgents(), getConfig()]);
+  return {
+    takes: whatAgentsTake(agents, effective.prehook?.injector),
+    hasProjects: has_projects,
+  };
+}
+
+function useWhatAgentsTake(active: boolean, agentChanges: number): Known & { isAsking: boolean } {
+  const [last, setLast] = useState<{ known: Known; after: number }>();
+  useEffect(() => {
+    if (!active) return;
+    let live = true;
+    askWhatAgentsTake()
+      .catch(() => UNKNOWN)
+      .then((known) => live && setLast({ known, after: agentChanges }));
+    return () => {
+      live = false;
+    };
+  }, [active, agentChanges]);
+  return last?.after === agentChanges ? { ...last.known, isAsking: false } : { ...UNKNOWN, isAsking: true };
+}
+
+export default function SearchTab({
+  onHits, suggestion, counts, active, agentTier, agentChanges, noteChanges, nothingIndexed, onOpenModel, onSetup,
+}: {
+  onHits: (docIds: string[]) => void;
+  suggestion?: SearchSuggestion | null;
+  counts: string;
+  active: boolean;
+  agentTier?: number;
+  agentChanges: number;
+  noteChanges: number;
+  nothingIndexed: boolean;
+  onOpenModel: () => void;
+  onSetup: () => void;
+}) {
   const [q, setQ] = useState("");
-  const [tier, setTier] = useState(1);
-  const [ex, setEx] = useState<Explain | null>(null);
+  const [chosen, setChosen] = useState<number>();
+  const [answer, setAnswer] = useState<Answer | null>(null);
+  const [inStages, setInStages] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [suggested, setSuggested] = useState<string | null>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const page = useRef<HTMLDivElement>(null);
+  const running = useRef<{ asked: string } | null>(null);
+  const newestQuestion = useRef<string>(null);
+  const { isAsking, ...known } = useWhatAgentsTake(active, agentChanges);
+  const agent: YourAgent = { ...known, tier: agentTier };
+  useEffect(() => {
+    if (newestQuestion.current === null) return;
+    running.current = null;
+    run(newestQuestion.current);
+  }, [noteChanges]);
   useEffect(() => {
     if (!suggestion) return;
     setQ(suggestion.q);
     setSuggested(suggestion.q);
     run(suggestion.q);
   }, [suggestion?.n]);
-  const go = () => run(q);
-  const run = async (q: string) => {
-    if (!q.trim()) return;
+  const keepFocus = (change: () => void) => {
+    const hadFocus = page.current?.contains(document.activeElement);
+    flushSync(change);
+    if (hadFocus && document.activeElement === document.body) field.current?.focus();
+  };
+  const run = async (question: string) => {
+    const asked = `${chosen} ${question}`;
+    if (running.current?.asked === asked) return;
+    const mine = { asked };
+    running.current = mine;
+    newestQuestion.current = question;
     setBusy(true);
-    setErr(null);
     try {
-      const r = await search(q, tier);
-      setEx(r);
-      if (!r.error) onHits(r.fused.map((h) => h.doc_id));
+      const ex = await search(question, chosen);
+      if (running.current !== mine) return;
+      keepFocus(() => {
+        setErr(null);
+        setAnswer({ ex, question, tier: chosen ?? agentTier });
+      });
+      if (!ex.error) onHits(ex.fused.map((h) => h.doc_id));
     } catch (e) {
       // A 503 that survived `api.ts`'s one retry (store busy — e.g. a
       // reindex mid-swap) used to reach here as an unhandled rejection:
-      // `ex` kept its stale value, the spinner reset, and the user saw
+      // the answer kept its stale value, the spinner reset, and the user saw
       // nothing happen at all. Surface it instead, distinct from the
-      // embedding-outage banner below, which comes from a 200 the server
+      // embedding-outage notice, which comes from a 200 the server
       // sends on purpose.
-      setErr(describeError(e));
+      if (running.current === mine) keepFocus(() => setErr(describeError(e)));
     } finally {
-      setBusy(false);
+      if (running.current === mine) {
+        running.current = null;
+        setBusy(false);
+      }
     }
   };
-  const stage = (n: string) => ex?.stages?.find((s) => s.name === n)?.hits ?? [];
-  const injectedSet = new Set(ex?.injected ?? []);
-  // Three states exist, and a card's appearance has to distinguish all three
-  // or this tab is lying about the pipeline:
-  //   1. cleared the gate — in the "fused" stage above the dashed line;
-  //   2. survived MMR — also in `ex.fused` (the post-gate, post-MMR list);
-  //   3. fit the token budget — also in `ex.injected`, which is what the hook
-  //      REALLY puts in the prompt (see `Retriever::search_explained`).
-  // The fused column shows the whole pre-gate pool, so its badge and its cards
-  // can never disagree; the accent border on a card there means "this one was
-  // injected", so an above-gate card without one was dropped by MMR or by the
-  // budget — the contrast the previous version's comment described but never
-  // rendered, because it passed no `injected` prop at all. The injected column
-  // then shows all of `ex.fused` split by the budget line, so a chunk that
-  // cleared the gate and lost only to `max_tokens` is visible as such instead
-  // of vanishing.
-  const threshold = ex?.threshold ?? 1;
-  const fusedPool = stage("fused");
-  const above = fusedPool.filter((h) => h.relevance >= threshold);
-  const below = fusedPool.filter((h) => h.relevance < threshold);
-  const boostOf = (id: string) => ex?.boosts?.find((b) => b.chunk_id === id);
-  const admitted = (ex?.fused ?? []).filter((h) => injectedSet.has(h.chunk_id));
-  const overBudget = (ex?.fused ?? []).filter((h) => !injectedSet.has(h.chunk_id));
+  const ask = (e: SubmitEvent) => {
+    e.preventDefault();
+    if (q.trim()) run(q);
+    else field.current?.focus();
+  };
+  const failure = err ?? answer?.ex.error;
+  const shown = failure ? null : answer;
+  const closeSuggestion = () => {
+    setSuggested(null);
+    field.current?.focus();
+  };
   return (
-    <div className="flex flex-col gap-4 h-full">
-      <div className="flex items-center gap-3">
-        <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && go()}
-          placeholder="Search your knowledge base…"
-          className="grow border border-line rounded-md px-3 py-2 text-sm bg-surface" />
-        <div className="flex gap-0.5 bg-sunken rounded-md p-0.5">
-          {TIERS.map((t, i) => (
-            <button key={t} onClick={() => setTier(i)}
-              className={`px-2.5 py-1 text-xs rounded ${i === tier ? "font-semibold text-accent bg-surface" : "text-muted"}`}>{t}</button>
-          ))}
-        </div>
-        <button onClick={go} disabled={busy}
-          className="px-4 py-2 bg-accent text-white rounded-md text-sm font-semibold disabled:opacity-50">Search</button>
-        {ex && !ex.error && <span className="font-mono text-xs text-muted">{ex.elapsed_ms} ms{ex.degraded ? " · degraded" : ""}</span>}
+    <div className="search" ref={page}>
+      <form className="search-ask" role="search" onSubmit={ask}>
+        <input ref={field} className="base-field" value={q} onChange={(e) => setQ(e.target.value)} enterKeyHint="search"
+          aria-label="Search your knowledge base" placeholder="Search your knowledge base…" />
+        <select className="base-field" aria-label="Quality of the search" value={chosen ?? agentTier ?? ""} onChange={(e) => setChosen(Number(e.target.value))}>
+          {chosen === undefined && agentTier === undefined && <option value="">Quality: as in Settings</option>}
+          {TIERS.map((name, i) => <option key={name} value={i}>Quality: {name}</option>)}
+        </select>
+        <button type="submit" className="base-button base-button-main">{busy ? "Searching…" : "Search"}</button>
+      </form>
+      <div role="status">
+        {suggested !== null && suggested === q && (
+          <Notice testid="suggested-query" title="Setup is done">
+            <p>rhebok asked this to show you what it finds. Now type your own question above.</p>
+            <button type="button" className="base-button" onClick={closeSuggestion}>Close</button>
+          </Notice>
+        )}
       </div>
-      {suggested !== null && suggested === q && (
-        <div className="rounded-md px-4 py-2.5 text-sm bg-accent-soft text-accent flex items-center gap-3" role="status" data-testid="suggested-query">
-          <span className="grow">
-            Setup is done. This query was picked from your own notes to show what rhebok finds; type your own question above.
-          </span>
-          <button onClick={() => setSuggested(null)} className="text-xs shrink-0">dismiss</button>
+      <div className={shown ? "search-sum" : undefined} data-testid={shown ? "search-summary" : undefined}>
+        <div role="status" aria-busy={isAsking}>{shown && <Summary answer={shown} agent={agent} />}</div>
+        {shown && (
+          <button type="button" className="base-link base-link-alone" onClick={() => setInStages(!inStages)}>
+            {inStages ? "Back to the list" : "See the five stages"}
+          </button>
+        )}
+      </div>
+      {failure && (nothingIndexed ? <NothingIndexed onSetup={onSetup} /> : <Failure error={failure} onOpenModel={onOpenModel} />)}
+      <div role="status">{shown && <Shortfalls ex={shown.ex} />}</div>
+      {shown && (
+        <div key={shown.question}>
+          <div hidden={inStages}><SentNotes ex={shown.ex} /></div>
+          {inStages && <Stages ex={shown.ex} tier={shown.tier ?? agentTier} isSent={goes(shown, agent)} />}
         </div>
       )}
-      {err && <ErrorBanner>{err}</ErrorBanner>}
-      {!err && ex?.error && (
-        <ErrorBanner>
-          {ex.error === "embedding model unavailable" ? "Embedding model unavailable — search needs it to embed the query. Graph and Health still work." : ex.error}
-        </ErrorBanner>
-      )}
-      {!err && ex && !ex.error && !!ex.entities?.length && <MatchedEntities names={ex.entities} />}
-      {!err && ex && !ex.error && !!ex.rare_terms?.length && <RareTerms terms={ex.rare_terms} />}
-      {!err && ex && !ex.error && (
-        <div className="flex gap-2.5 grow min-h-0 overflow-auto">
-          {PLAIN_STAGES.map((name) => (
-            <Column key={name} name={name} count={stage(name).length}>
-              {/* vector's relevance is a real, measured cosine — just not yet
-                  weighted; bm25 and graph never measure one at all. The call
-                  site decides "unmeasured" from which COLUMN this is, never
-                  from the hit's own value, so a bm25 hit that happens to
-                  arrive with a non-zero relevance still reads as unmeasured. */}
-              {capped(stage(name), (h) => <Card key={h.chunk_id} h={h} column={name} threshold={threshold} gate={name === "vector" ? "pre-weight" : "unmeasured"} />)}
-            </Column>
-          ))}
-          <Column name="fused · weighted" count={fusedPool.length} testId="fused-column">
-            {capped(above, (h) => <Card key={h.chunk_id} h={h} column="fused" injected={injectedSet.has(h.chunk_id)} threshold={threshold} gate="real" boost={boostOf(h.chunk_id)} />)}
-            <Divider label={`gate ${ex.threshold.toFixed(2)}`} />
-            {capped(below, (h) => <Card key={h.chunk_id} h={h} column="fused" dim threshold={threshold} gate="real" boost={boostOf(h.chunk_id)} />)}
-          </Column>
-          <Column name="injected" count={admitted.length}>
-            {capped(admitted, (h) => <Card key={h.chunk_id} h={h} column="injected" injected threshold={threshold} gate="real" boost={boostOf(h.chunk_id)} />)}
-            {overBudget.length > 0 && (
-              <>
-                <Divider label="token budget" />
-                {capped(overBudget, (h) => <Card key={h.chunk_id} h={h} column="injected" dim threshold={threshold} gate="real" boost={boostOf(h.chunk_id)} />)}
-              </>
-            )}
-          </Column>
-        </div>
-      )}
-      {!err && !ex && <p className="text-muted text-sm p-2">Type a query to watch the pipeline: what each retriever found, how fusion ordered it, and what cleared the gate.</p>}
+      {!failure && !answer && <FirstVisit />}
+      <p className="counts base-note base-quiet base-tabular">{counts}</p>
     </div>
   );
 }

@@ -168,6 +168,9 @@ paths:
                             score: 0.0328
                             excerpt: A release is a version bump merged to main; there is no tag step...
                             memory_kind: null
+                            memory_project: null
+                            superseded: false
+                            superseded_by: null
                       - name: bm25
                         hits: []
                       - name: fused
@@ -181,6 +184,9 @@ paths:
                             score: 0.0328
                             excerpt: A release is a version bump merged to main; there is no tag step...
                             memory_kind: null
+                            memory_project: null
+                            superseded: false
+                            superseded_by: null
                     fused:
                       - chunk_id: 3f9a1c0be47d2a5591c8e0f6a7b3d214:2
                         doc_id: 3f9a1c0be47d2a5591c8e0f6a7b3d214
@@ -191,6 +197,9 @@ paths:
                         score: 0.0328
                         excerpt: A release is a version bump merged to main; there is no tag step...
                         memory_kind: null
+                        memory_project: null
+                        superseded: false
+                        superseded_by: null
                       - chunk_id: 9c04e7d1aa3b46f28e5d0c71b2f9a863:0
                         doc_id: 9c04e7d1aa3b46f28e5d0c71b2f9a863
                         title: Squash PRs, no prefixes
@@ -200,6 +209,9 @@ paths:
                         score: 0.0161
                         excerpt: One commit per pull request; squash before you open it.
                         memory_kind: lesson
+                        memory_project: null
+                        superseded: false
+                        superseded_by: null
                     threshold: 0.66
                     injected:
                       - 3f9a1c0be47d2a5591c8e0f6a7b3d214:2
@@ -208,6 +220,10 @@ paths:
                     bm25_unavailable: null
                     vectors_unavailable: null
                     memory_unavailable: null
+                    cut: null
+                    rare_terms: []
+                    boosts: []
+                    entities: []
                     elapsed_ms: 94
                 embeddingDown:
                   summary: Ollama is not reachable
@@ -1763,7 +1779,7 @@ components:
       enum: [claude-code, codex]
     HitSummary:
       type: object
-      required: [chunk_id, doc_id, title, heading, source_type, relevance, score, excerpt, memory_kind]
+      required: [chunk_id, doc_id, title, heading, source_type, relevance, score, excerpt, memory_kind, memory_project, superseded, superseded_by]
       properties:
         chunk_id:
           type: string
@@ -1788,6 +1804,15 @@ components:
         memory_kind:
           type: [string, "null"]
           description: For a memory hit, `lesson`, `fact` or `episode`; otherwise null.
+        memory_project:
+          type: [string, "null"]
+          description: For a memory that was saved for one folder, that folder; otherwise null. The prompt hook sends such a memory only in that folder, or everywhere in the configured project to which the folder belongs.
+        superseded:
+          type: boolean
+          description: True when a newer document replaced this one, or its own status says so. The prompt hook tells the agent the same.
+        superseded_by:
+          type: [string, "null"]
+          description: The title of the document that replaced this one, or null when none is known.
     StageTrace:
       type: object
       required: [name, hits]
@@ -1801,8 +1826,11 @@ components:
             $ref: "#/components/schemas/HitSummary"
     SearchExplain:
       type: object
-      required: [stages, fused, threshold, injected, degraded, bm25_unavailable, vectors_unavailable, memory_unavailable, elapsed_ms]
+      required: [stages, fused, threshold, injected, cut, degraded, bm25_unavailable, vectors_unavailable, memory_unavailable, rare_terms, boosts, entities, elapsed_ms]
       properties:
+        words_needed:
+          type: integer
+          description: The number of words that a prompt needs before the hook searches. Present only when the query has fewer; the hook then adds nothing to the prompt.
         stages:
           type: array
           items:
@@ -1820,6 +1848,9 @@ components:
           description: The chunk ids of the leading hits in `fused` that fit the hook's token budget, which is what the hook would put in the prompt.
           items:
             type: string
+        cut:
+          type: [string, "null"]
+          description: The chunk id of the last hit in `injected` when only its first part fits the token budget, or null.
         degraded:
           type: boolean
           description: True when the tier's time budget forced a stage to be skipped.
@@ -1832,6 +1863,37 @@ components:
         memory_unavailable:
           type: [string, "null"]
           description: Why the memory pack could not be searched, or null.
+        rare_terms:
+          type: array
+          description: The rare words of the query, by their stem, each with its weight. Empty unless the hook's `rare_word` weight is above 0. That weight comes from `[hook.weights]`, or else from `[weights]`.
+          items:
+            type: array
+            prefixItems:
+              - type: string
+              - type: number
+        boosts:
+          type: array
+          description: The hits that a rare word lifted.
+          items:
+            type: object
+            required: [chunk_id, unboosted, boosted, share]
+            properties:
+              chunk_id:
+                type: string
+              unboosted:
+                type: number
+                description: The relevance before the lift, before source weighting.
+              boosted:
+                type: number
+                description: The relevance after the lift, before source weighting.
+              share:
+                type: number
+                description: The part of the weight of the rare words that this hit holds, from 0 to 1.
+        entities:
+          type: array
+          description: The names in the query that the index knows, four at most. Empty unless `enabled` and `match` in `[entities]` are on.
+          items:
+            type: string
         elapsed_ms:
           type: integer
           description: Pipeline time in milliseconds.
@@ -2403,7 +2465,7 @@ components:
           description: Why the remote endpoint settings could not be used, or null.
     ConfigView:
       type: object
-      required: [path, exists, etag, effective, surface_weights, file, defaults, errors, secrets, env_overrides, embed_models, endpoint]
+      required: [path, exists, etag, effective, surface_weights, has_projects, file, defaults, errors, secrets, env_overrides, embed_models, endpoint]
       properties:
         path:
           type: string
@@ -2431,6 +2493,12 @@ components:
             mcp:
               type: object
               additionalProperties: true
+        has_projects:
+          type: boolean
+          description: |
+            Whether any project is known: one in `config.toml`, or one that a
+            trusted `.rhebok/project.toml` describes. In the folder of a
+            project the hook uses only that project's notes.
         file:
           type: [object, "null"]
           additionalProperties: true

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { AGENT_NAME, getProgress, startIndex, PALETTE, MEMORY_SHADE, type BenchTier, type Progress, type Stats } from "../api";
+import { AGENT_NAME, getProgress, PALETTE, MEMORY_SHADE, type BenchTier, type Progress, type Stats } from "../api";
 import { ago, ErrorBanner, Panel } from "../components";
 import SkippedPanel from "../SkippedPanel";
 import { secondaryButton } from "../integrations/agents";
+import { IndexStatus, useIndexRunner, type IndexRunner } from "../settings/IndexPanel";
 import VersionCard from "../VersionCard";
 import InstallCard from "../InstallCard";
 
@@ -77,23 +78,12 @@ function OcrQueue({ prog, waiting }: { prog: Progress; waiting: number }) {
   );
 }
 
-function IndexPanel({ stats, prog, onIndexStarted }: { stats: Stats; prog: Progress; onIndexStarted: () => void }) {
+function IndexPanel({ stats, prog, runner }: { stats: Stats; prog: Progress; runner: IndexRunner }) {
   const slices = slicesOf(stats);
   const total = slices.reduce((a, s) => a + s.count, 0);
-  const [starting, setStarting] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
-  const indexing = !prog.idle;
-  const index = () => {
-    setStarting(true);
-    setNote(null);
-    startIndex()
-      .then((r) => {
-        setNote(r.kind === "busy" ? r.error : null);
-        if (r.kind === "started") onIndexStarted();
-      })
-      .catch((e) => setNote(e instanceof Error ? e.message : String(e)))
-      .finally(() => setStarting(false));
-  };
+  const { phase } = runner.state;
+  const starting = phase === "starting";
+  const indexing = !prog.idle || phase === "running";
   const perDoc = stats.documents ? Math.round(stats.chunks / stats.documents) : 0;
   return (
     <Panel
@@ -102,7 +92,7 @@ function IndexPanel({ stats, prog, onIndexStarted }: { stats: Stats; prog: Progr
       aside={
         <>
           <span className="grow" />
-          <button onClick={index} disabled={starting || indexing} className={secondaryButton}>
+          <button onClick={() => runner.start(false)} disabled={starting || indexing} className={secondaryButton}>
             {indexing ? "Indexing…" : starting ? "Starting…" : "Index now"}
           </button>
         </>
@@ -140,7 +130,7 @@ function IndexPanel({ stats, prog, onIndexStarted }: { stats: Stats; prog: Progr
           </div>
         </div>
       )}
-      {indexing && prog.phase !== "ocr_recognize" && prog.phase !== "ocr_index" && (
+      {!prog.idle && prog.phase !== "ocr_recognize" && prog.phase !== "ocr_index" && (
         <div className="flex items-center gap-3.5 pt-1" data-testid="index-progress">
           <div className="grow h-2 bg-sunken rounded overflow-hidden">
             <div className="h-full bg-accent rounded transition-[width] duration-500" style={{ width: `${prog.pct ?? 0}%` }} />
@@ -151,7 +141,7 @@ function IndexPanel({ stats, prog, onIndexStarted }: { stats: Stats; prog: Progr
         </div>
       )}
       <OcrQueue prog={prog} waiting={stats.ocr_pending?.length ?? 0} />
-      {note && <span className="text-sm text-warn">{note}</span>}
+      {prog.idle && (phase === "done" || phase === "failed") && <IndexStatus runner={runner} />}
     </Panel>
   );
 }
@@ -313,7 +303,7 @@ function RetrievalPanel({ stats, onOpenSetting }: { stats: Stats; onOpenSetting:
   );
 }
 
-/// `stats` is owned by `App`, which already fetches it for the header. Fetching
+/// `stats` is owned by `App`, which already fetches it for the counts. Fetching
 /// it here as well meant two `/api/stats` calls — two store opens — on every
 /// page load for one payload, and two places deciding what a failed load looks
 /// like. `err` is App's fetch failure, passed down.
@@ -325,6 +315,7 @@ export default function HealthTab({
   onOpenMemories,
   onIndexed,
   onStatsChanged,
+  onAgentsChanged,
 }: {
   stats: Stats | null;
   err: string | null;
@@ -333,9 +324,11 @@ export default function HealthTab({
   onOpenMemories: () => void;
   onIndexed: () => void;
   onStatsChanged: () => void;
+  onAgentsChanged: () => void;
 }) {
   const [prog, setProg] = useState<Progress>({ idle: true });
   const wasIndexing = useRef(false);
+  const runner = useIndexRunner(onIndexed);
   const poll = () => getProgress().then(setProg).catch(() => {});
   useEffect(() => {
     // This tab stays mounted once visited, so the poll has to stop itself when
@@ -352,16 +345,27 @@ export default function HealthTab({
   }, [active]);
   useEffect(() => {
     if (wasIndexing.current && prog.idle) onIndexed();
-    wasIndexing.current = !prog.idle;
+    wasIndexing.current = !prog.idle && runner.state.phase !== "running";
   }, [prog.idle]);
+  const { state } = runner;
+  const worksOnWithoutProgress = active && prog.idle && state.phase === "running";
+  useEffect(() => {
+    if (!worksOnWithoutProgress) return;
+    const t = setInterval(onStatsChanged, 2000);
+    return () => clearInterval(t);
+  }, [worksOnWithoutProgress]);
+  const isAnotherRun = !prog.idle && (state.phase === "done" || state.phase === "failed") && state.pid !== prog.pid;
+  useEffect(() => {
+    if (isAnotherRun) runner.forget();
+  }, [isAnotherRun]);
   if (err) return <div className="m-4"><ErrorBanner>{err}</ErrorBanner></div>;
   if (!stats) return <p className="text-muted p-4">Loading…</p>;
   return (
     <div className="flex flex-col gap-3.5 h-full overflow-auto pb-4">
       <VersionCard active={active} indexing={!prog.idle} />
-      <InstallCard active={active} onOpenSetting={onOpenSetting} />
+      <InstallCard active={active} onOpenSetting={onOpenSetting} onAgentsChanged={onAgentsChanged} />
       <div className="grid gap-3.5 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-        <IndexPanel stats={stats} prog={prog} onIndexStarted={poll} />
+        <IndexPanel stats={stats} prog={prog} runner={runner} />
         <MemoryPanel stats={stats} onOpenMemories={onOpenMemories} />
       </div>
       <RetrievalPanel stats={stats} onOpenSetting={onOpenSetting} />

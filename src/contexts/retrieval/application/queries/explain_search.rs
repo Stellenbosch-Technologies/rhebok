@@ -1,5 +1,6 @@
 use crate::contexts::corpus::QueryPriority;
 use crate::contexts::embedding::EmbedUnavailable;
+use crate::contexts::retrieval::domain::context::words_needed;
 use crate::contexts::retrieval::{retrieve_for_profile, Explain};
 use crate::shared::domain::config::{Config, Surface};
 use crate::shared::domain::dashboard_error::DashboardError;
@@ -11,10 +12,12 @@ pub struct SearchQuery {
     pub tier: Option<u8>,
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct SearchOutcome {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub words_needed: Option<usize>,
     #[serde(flatten)]
     pub explain: Option<Explain>,
 }
@@ -23,7 +26,7 @@ impl SearchOutcome {
     fn failed(message: impl Into<String>) -> Self {
         Self {
             error: Some(message.into()),
-            explain: None,
+            ..Self::default()
         }
     }
 }
@@ -46,8 +49,9 @@ pub fn explain_search(cfg: &Config, q: &SearchQuery) -> Result<SearchOutcome, Da
     };
     match retriever.search_explained(&q.q, &profile, threshold, max_tokens) {
         Ok(explain) => Ok(SearchOutcome {
-            error: None,
+            words_needed: words_needed(&q.q),
             explain: Some(explain),
+            ..SearchOutcome::default()
         }),
         Err(e) => refusal_or_outage(e),
     }

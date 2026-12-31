@@ -289,6 +289,23 @@ fn search_endpoint_explains_the_pipeline() {
 }
 
 #[test]
+fn a_question_too_short_for_the_hook_says_how_many_words_the_hook_needs() {
+    let addr = server_over_temp_corpus();
+    let _guard = ENV_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+    let _env = EmbedEnvCleared::new();
+    let answer = |question: &str| -> serde_json::Value {
+        let (status, body) = get(addr, &format!("/api/search?q={question}&tier=1"));
+        assert_eq!(status, 200);
+        serde_json::from_str(&body).unwrap()
+    };
+    let short = answer("pgbouncer%20transaction%20mode");
+    assert_eq!(short["words_needed"], 4);
+    assert!(short["fused"].as_array().is_some());
+    let long = answer("does%20pgbouncer%20run%20in%20transaction%20mode");
+    assert!(long.get("words_needed").is_none(), "{long}");
+}
+
+#[test]
 fn every_search_hit_names_the_section_it_came_from_and_bm25_keeps_its_own_score() {
     let addr = server_over_temp_corpus();
     let _guard = ENV_GUARD.lock().unwrap_or_else(|e| e.into_inner());
@@ -1997,10 +2014,6 @@ fn static_assets_serve_accurate_content_types() {
     let (status, ctype) = get_content_type(addr, &built_asset_ending_with(".woff2"));
     assert_eq!(status, 200);
     assert_eq!(ctype.as_deref(), Some("font/woff2"));
-
-    let (status, ctype) = get_content_type(addr, &built_asset_ending_with(".woff"));
-    assert_eq!(status, 200);
-    assert_eq!(ctype.as_deref(), Some("font/woff"));
 
     let (status, ctype) = get_content_type(addr, "/");
     assert_eq!(status, 200);

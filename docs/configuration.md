@@ -139,7 +139,7 @@ afford to wait).
 
 | Tier | Name | Candidates | BM25 | Graph expansion | Budget |
 |---|---|---|---|---|---|
-| 0 | instant | 5 | no | no | 150ms |
+| 0 | instant | 5 | yes | no | 150ms |
 | 1 | fast | 20 | yes | no | 220ms |
 | 2 | balanced | 30 | yes | 1 hop | 320ms |
 | 3 | thorough | 40 | yes | 1 hop | 700ms |
@@ -419,9 +419,10 @@ still multiplied by its transcript weight. A hit that has no measured
 relevance is not lifted. The hook, `rhebok_get_context`, the dashboard's
 search and `rhebok bench` use the hook's weights, so set the value in
 `[hook.weights]` or `[weights]`. `rhebok_search_knowledge` uses
-`[mcp.weights]`. When the value is above 0, the dashboard's Search tab lists
-the query's rare words with their `ln(rows / df)` weight, and each lifted hit
-shows its relevance before and after the boost, before source weighting.
+`[mcp.weights]`. When the value is above 0, the dashboard's Search tab says
+which notes the boost lifted. Its five stages list the query's rare words with
+their `ln(rows / df)` weight, and show the relevance of each lifted hit before
+and after the boost, before source weighting.
 
 Measured on one index (598 documents, 21,612 chunks, a 228-case golden set),
 `rare_word = 0.05` raised recall@5 by 0.01 at `instant` and by 0.04-0.05 at

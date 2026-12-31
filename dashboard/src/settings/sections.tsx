@@ -32,7 +32,7 @@ import { busy, IndexRunner, IndexStatus } from "./IndexPanel";
 import { at, diff, fieldId, isTable, Pending, SURFACE_DEFAULT_TIER, TIERS, valueOf, withPending } from "./model";
 
 const primary =
-  "px-4 py-2 bg-accent text-white rounded-md text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed";
+  "px-4 py-2 bg-accent text-on-accent rounded-md text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed";
 const secondary =
   "px-3 py-1.5 text-xs font-semibold text-accent bg-accent-soft border border-line rounded-md disabled:opacity-50 disabled:cursor-not-allowed";
 const danger =

@@ -202,7 +202,7 @@ contents. `scripts/build-release.sh <THIRD-PARTY-NOTICES.md> [<target>]`
 fails without the notices file. `scripts/third-party-notices.sh` writes it
 from cargo-about 0.9.3 (`about.toml`, `about.hbs`) for the Rust crates, then
 LadybugDB's vendored licences, OpenSSL, the dashboard's production npm
-packages and the IBM Plex OFL texts. Its LadybugDB section is an explicit map
+packages and the OFL texts of its typefaces. Its LadybugDB section is an explicit map
 of the libraries in lbug's `third_party` directory that `liblbug.a` links,
 each to its licence source. The script fails when a mapped library is gone,
 when a licence text is missing or has no licence terms, and when lbug

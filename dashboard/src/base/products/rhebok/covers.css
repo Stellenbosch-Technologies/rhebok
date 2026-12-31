@@ -1,0 +1,14 @@
+/* Rules for Rhebok's drawings only. */
+/* Two classes, so that this also holds when a page loads the shared part once more after it. */
+.base-art-side.base-art-side-rhebok { bottom: -14px; left: calc(50% - max(119.5px, 7.46875rem)); width: max(241px, 15.0625rem); }
+
+/* The drawing stands in the middle of its line, whatever the length. At some lengths a dot would then touch the end of the
+   line, so it moves aside by a few pixels. The test "no dot is cut or stands against the end of its line" checks every length. */
+@container base-lines (min-width: 296px) and (max-width: 342.9px) { .base-top .base-lines-rhebok .base-art { left: calc(50% - 24px); } }
+@container base-lines (min-width: 420px) and (max-width: 506.9px) { .base-top .base-lines-rhebok .base-art { left: calc(50% + 26px); } }
+@container base-app (min-width: 40.01rem) {
+  @container base-lines (min-width: 420px) and (max-width: 475.9px) { .base-side > .base-lines-rhebok .base-art { left: calc(50% + 21px); } }
+}
+@container base-app (max-width: 40rem) {
+  @container base-lines (min-width: 326px) and (max-width: 373.9px) { .base-side > .base-lines-rhebok .base-art { left: calc(50% + 21px); } }
+}

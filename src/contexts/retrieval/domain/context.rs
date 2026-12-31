@@ -75,6 +75,10 @@ pub fn should_retrieve(prompt: &str) -> bool {
     p.split_whitespace().count() >= MIN_WORDS
 }
 
+pub fn words_needed(prompt: &str) -> Option<usize> {
+    (!should_retrieve(prompt)).then_some(MIN_WORDS)
+}
+
 pub fn build_context(hits: &[Hit], max_tokens: usize) -> Option<String> {
     if hits.is_empty() {
         return None;

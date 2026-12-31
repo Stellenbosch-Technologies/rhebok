@@ -13,10 +13,10 @@ export function ErrorBanner({ children }: { children: React.ReactNode }) {
 /// statement ("everything below here did not make it"), so they are one shape.
 export function Divider({ label }: { label: string }) {
   return (
-    <div className="flex items-center gap-2 py-0.5">
-      <div className="grow border-t-2 border-dashed border-warn" />
-      <span className="font-mono text-[11px] font-medium text-warn">{label}</span>
-      <div className="grow border-t-2 border-dashed border-warn" />
+    <div className="flex items-center gap-2 py-1.5">
+      <div className="grow border-t-2 border-dashed border-muted" />
+      <span className="text-sm font-semibold">{label}</span>
+      <div className="grow border-t-2 border-dashed border-muted" />
     </div>
   );
 }

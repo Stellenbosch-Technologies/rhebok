@@ -1,0 +1,7 @@
+/*! @stelltec/base 0.1.1. Typefaces: SIL Open Font Licence, see fonts/ */
+/* The shared part in one file: typefaces, colours and sizes, status icons, parts and covers. */
+@import "./fonts.css";
+@import "./tokens.css";
+@import "./status.css";
+@import "./parts.css";
+@import "./covers.css";

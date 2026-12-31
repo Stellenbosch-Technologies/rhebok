@@ -52,6 +52,9 @@ fn hit(chunk: &str, relevance: f32) -> HitSummary {
         score: 0.0,
         excerpt: format!("excerpt of {chunk}"),
         memory_kind: None,
+        superseded: false,
+        superseded_by: None,
+        memory_project: None,
     }
 }
 
@@ -91,6 +94,7 @@ fn explain(
         fused,
         threshold: 0.68,
         injected: injected.iter().map(|s| s.to_string()).collect(),
+        cut: None,
         degraded: false,
         bm25_unavailable: None,
         vectors_unavailable: None,
@@ -106,6 +110,7 @@ fn answer(ex: Explain) -> SearchOutcome {
     SearchOutcome {
         error: None,
         explain: Some(ex),
+        words_needed: None,
     }
 }
 
@@ -377,6 +382,7 @@ fn an_embedding_outage_shows_the_ollama_text(cx: &mut TestAppContext) {
     fixture.search.set(Ok(SearchOutcome {
         error: Some("embedding unavailable".to_string()),
         explain: None,
+        words_needed: None,
     }));
     let (window, _) = open(cx, fixture.clone());
     type_and_enter(cx, window, "sourdough");
@@ -392,6 +398,7 @@ fn an_embedding_outage_shows_the_ollama_text(cx: &mut TestAppContext) {
     fixture.search.set(Ok(SearchOutcome {
         error: Some("this index predates the retrieval pack".to_string()),
         explain: None,
+        words_needed: None,
     }));
     click(cx, window, "search-button");
     assert_eq!(

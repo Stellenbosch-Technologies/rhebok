@@ -1,0 +1,188 @@
+/* Covers: the sidebar, the bar on top of a page, a first or empty screen. The drawings come from lines/lines.mjs, and what one
+   product adds is in products/<name>/covers.css. */
+
+/* ---- The drawing: thin lines, dotted lines, round and square dots ---- */
+.base-art {
+  position: absolute;
+  max-width: none;
+  overflow: visible;
+  fill: none;
+  stroke: var(--art-line, var(--base-art-line));
+  pointer-events: none;
+}
+/* The masks of a drawing take no room */
+.base-defs { position: absolute; width: 0; height: 0; }
+.base-art path { vector-effect: non-scaling-stroke; }
+.base-art .l { stroke-width: 1; }
+.base-art .t { stroke-width: 0.75; }
+.base-art .o { stroke-width: 1.7; stroke-linecap: round; stroke-dasharray: 0 6; }
+.base-art :is(.n, .q) { stroke: var(--art-dot, var(--base-art-dot)); stroke-width: 7; }
+.base-art .n { stroke-linecap: round; }
+.base-art .q { stroke-linecap: square; }
+.base-art .s { stroke-width: 4.5; }
+.base-art .h { stroke: var(--art-hot, var(--base-art-hot)); }
+
+/* Some figures have one drawing for light and one for dark. The nearest data-theme decides, and without one the computer does.
+   That holds for a theme inside another one, but not for a third inside those two. A browser without light-dark() shows every page
+   in light, so it also gets the drawing for light, and so does a part of a page without class="base".
+   These rules only hide the drawing that is not wanted, so a product places the other one as it likes. */
+@supports (color: light-dark(#000, #fff)) {
+  @media not (prefers-color-scheme: dark) { .base-dark-only:not([data-theme] *) { display: none !important; } }
+  @media (prefers-color-scheme: dark) { .base .base-light-only:not([data-theme] *) { display: none !important; } }
+  .base-dark-only:not(.base *, [data-theme] *) { display: none !important; }
+  [data-theme="light"] .base-dark-only:not([data-theme="light"] [data-theme="dark"] *),
+  [data-theme="dark"] .base-light-only:not([data-theme="dark"] [data-theme="light"] *) { display: none !important; }
+}
+@supports not (color: light-dark(#000, #fff)) { .base-dark-only { display: none !important; } }
+
+/* ---- The lines between a name and a menu. They stretch, and the drawing stands in the middle. ---- */
+.base-lines { container: base-lines / inline-size; position: relative; flex: 1 1 0; align-self: stretch; min-width: 0; min-height: 68px; overflow: hidden; }
+.base-lines .base-art { top: 0; left: 50%; width: 640px; height: 68px; margin-left: -320px; }
+.base-lines > span { --fade: linear-gradient(90deg, transparent 4px, #000 20px); position: absolute; inset: 0; overflow: hidden; -webkit-mask-image: var(--fade); mask-image: var(--fade); }
+.base-lines > i { position: absolute; top: 34px; right: 4px; left: 4px; height: 1px; background: var(--base-art-line); }
+.base-lines > i::before,
+.base-lines > i::after { content: ""; position: absolute; top: -3px; width: 7px; height: 7px; background: var(--base-art-dot); }
+.base-lines > i::before { left: 0; }
+.base-lines > i::after { right: 0; }
+.base-lines-bare .fig { display: none; }
+/* A short line keeps its end squares and the figure. A longer one gets the whole drawing. */
+@container base-lines (min-width: 298px) { .near { display: none; } }
+@container base-lines (max-width: 297.9px) { .base-lines :is(.far, .n:not(.near .n), .nofig) { display: none; } }
+@container base-lines (max-width: 150px) { .base-top .base-art { left: calc(50% - 12px); } }
+/* No figure where it would be cut: only the line. */
+@container base-lines (max-width: 72px) { .base-lines .base-art { display: none; } }
+
+/* ---- The bar on top of a page ---- */
+.base-top { box-sizing: border-box; display: flex; justify-content: space-between; align-items: center; gap: 0 1.25rem; min-height: 68px; padding: 0 2.5rem; background: var(--base-cover); color: var(--base-on-cover); }
+.base-top .base-lines > span { --fade: linear-gradient(90deg, transparent 4px, #000 20px, #000 calc(100% - 20px), transparent calc(100% - 4px)); }
+/* The name or the wordmark at the left, as the way home */
+.base-top-home { flex: 0 1 auto; display: flex; align-items: center; min-width: 0; min-height: var(--base-control); color: inherit; text-decoration: none; }
+.base-top-menu { display: flex; gap: 1.75rem; }
+.base-top-menu > :not(.base-button) { border: 0; background: none; display: flex; align-items: center; min-height: var(--base-control); color: inherit; font: 400 1rem/1.5 var(--base-sans); text-decoration: none; }
+@media (hover: hover) { .base-top-menu > :not(.base-button, :disabled, [aria-disabled="true"]):hover { text-decoration: underline; text-underline-offset: 4px; } }
+
+/* On a cover a link and the ring of the keyboard have the colour of the words, and quiet words have a colour of their own. */
+:is(.base-top, .base-side, .base-cover) { --base-focus: var(--base-on-cover); --base-words-quiet: var(--base-on-cover-quiet); }
+:is(.base-top, .base-side, .base-cover) .base-link { color: inherit; }
+
+/* ---- An app: the cover on the left, the page on the right. In a narrow place the cover becomes a band on top.
+   The limits are in rem, so that larger text changes the layout too. ---- */
+.base-app { container: base-app / inline-size; background: var(--base-canvas); color: var(--base-text); font: var(--base-font-text); }
+.base-app-body { display: grid; grid-template-columns: var(--base-side, 13.25rem) minmax(0, 1fr); min-height: inherit; }
+.base-sheet { box-sizing: border-box; min-width: 0; padding: 1.625rem 2.25rem 2.25rem; }
+
+.base-side { box-sizing: border-box; display: flex; flex-direction: column; padding: 1.25rem 0.75rem 0; overflow: hidden; background: var(--base-cover); color: var(--base-on-cover); }
+.base-side > .base-lines { display: none; }
+/* The drawing grows with the text, as the cover does. It has the room under the menu, at least 270 px. Where that is little, the part above the figure would be cut, so it is left out. */
+.base-side-art { container: base-side-art / size; order: 1; flex: 1 0 max(270px, 16.875rem); position: relative; margin: 0 -0.75rem; overflow: hidden; pointer-events: none; }
+@container base-side-art (max-height: 370px) or (max-height: 23.125rem) { .base-art .above { display: none; } }
+.base-art-side { bottom: -20px; left: calc(50% - max(140px, 8.75rem)); width: max(280px, 17.5rem); }
+.base-name { width: fit-content; padding: 0 0.625rem 1.125rem; background: var(--base-cover); font: var(--base-font-name); letter-spacing: -0.005em; }
+.base-name > small { display: block; margin-top: 0.5rem; color: var(--base-on-cover-quiet); font: 400 0.875rem/1.4 var(--base-sans); letter-spacing: 0; }
+.base-menu { display: grid; gap: 2px; }
+.base-item { box-sizing: border-box; position: relative; border: 0; background: none; display: flex; align-items: center; gap: 0.6875rem; min-height: var(--base-control); padding: 0 0.625rem; border-radius: var(--base-corner); color: inherit; font: 400 1rem/1.25 var(--base-sans); text-decoration: none; }
+.base-item > svg { flex: none; width: 1.25rem; height: 1.25rem; }
+.base-item[aria-current]:not([aria-current="false"]) { background: color-mix(in srgb, var(--base-on-cover) 15%, var(--base-cover)); font-weight: 600; }
+/* The ring of the keyboard stands over the fill of the place beside it. */
+.base-item:focus-visible { z-index: 1; }
+/* The fill alone is faint, so a bar at the edge of the cover also shows where you are. In the band it is a line under the word. */
+.base-item[aria-current]:not([aria-current="false"])::before { content: ""; position: absolute; top: 0; bottom: 0; left: -0.75rem; width: 3px; background: currentColor; }
+:is(.base-menu, .base-top-menu) > button { cursor: pointer; }
+@media (hover: hover) { .base-item:is(:not([aria-current]), [aria-current="false"]):not(:disabled, [aria-disabled="true"]):hover { background: color-mix(in srgb, var(--base-on-cover) 10%, var(--base-cover)); } }
+/* A place that is off for now. A button and a field have their own look for that, in parts.css. */
+:is(.base-item, .base-top-menu > :not(.base-button)):is(:disabled, [aria-disabled="true"]) { color: var(--base-on-cover-quiet); cursor: default; }
+.base-side-act { align-self: flex-start; cursor: pointer; margin-top: 0.875rem; padding-right: 1rem; border: 1px solid color-mix(in srgb, var(--base-on-cover) 60%, var(--base-cover)); background: var(--base-cover); font-weight: 600; }
+
+@container base-app (max-width: 56.25rem) {
+  .base-app-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .base-sheet { padding: 1.25rem 1.125rem 1.625rem; }
+  .base-side { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: end; gap: 0 1rem; padding: 0 1.125rem; }
+  .base-side-art { display: none; }
+  .base-side > .base-lines { display: block; grid-area: 1 / 2 / 2 / -1; align-self: stretch; min-height: 86px; margin-right: -1.125rem; overflow: visible; }
+  .base-side > .base-lines .base-art { top: auto; bottom: 0; }
+  .base-side > .base-lines > i { top: auto; right: -100vw; bottom: 33px; left: 0; }
+  .base-name { grid-area: 1 / 1; padding: 1.125rem 0; font-size: 2rem; }
+  .base-name:has(small) { padding-bottom: 0.625rem; }
+  .base-menu { grid-area: 2 / 1 / 3 / -1; display: flex; margin: 0 -1.125rem; padding: 6px 8px; border-top: 1px solid var(--base-art-line); overflow-x: auto; scrollbar-width: none; scroll-padding-inline: 1rem;
+    /* A darker edge at the right says that the menu goes on. It is covered when the menu is moved to its end. */
+    background: linear-gradient(to right, transparent, var(--base-cover) 60%) right / 2.5rem 100% no-repeat local,
+      linear-gradient(to right, transparent, color-mix(in srgb, var(--base-on-cover) 22%, var(--base-cover))) right / 1rem 100% no-repeat; }
+  .base-item { flex: none; gap: 0.5rem; min-height: 2.75rem; white-space: nowrap; }
+  .base-item[aria-current]:not([aria-current="false"]) { background: color-mix(in srgb, var(--base-on-cover) 22%, var(--base-cover)); }
+  .base-item[aria-current]:not([aria-current="false"])::before { top: auto; right: 0.625rem; left: 0.625rem; width: auto; height: 2px; }
+  /* The one thing to add stands at the end of the menu, and a long menu can be moved clear of it. */
+  .base-side-act { z-index: 1; grid-area: 2 / 3; align-self: center; margin: 0 -0.625rem 0 0; }
+  .base-menu:has(~ .base-side-act) { padding-right: 11rem; }
+}
+@container base-app (max-width: 40rem) {
+  .base-name { padding: 0.8125rem 0 0.6875rem; font: var(--base-font-name-phone); }
+  .base-name:has(small) { padding-bottom: 0.6875rem; }
+  .base-name > small { display: inline; margin: 0 0 0 0.625rem; }
+  /* --phone has no use of its own. The line is a container too, and Chrome can then miss a rule for what is in it when the app gets
+     narrower. What is in it takes this value over, so Chrome looks at it again. */
+  .base-side > .base-lines { --phone: 1; grid-column: 2; align-self: end; min-height: 53px; margin-right: 0; }
+  .base-side > .base-lines .base-art { top: 0; bottom: auto; width: 499px; height: 53px; margin-left: -250px; }
+  .base-side > .base-lines > i { top: 26px; bottom: auto; }
+  .base-item { padding: 0 0.5625rem; }
+  .base-side-act { grid-area: 1 / 3; }
+  .base-menu:has(~ .base-side-act) { padding-right: 8px; }
+  /* Two places only: the band is one row, with the other place as a button. What stands under the name has no room here: say it on the page. */
+  .base-side-short { align-items: center; padding-block: 0.5rem; }
+  .base-side-short > .base-name { padding: 0.3125rem 0; }
+  .base-side-short > .base-name > small { display: none; }
+  .base-side-short > .base-lines { align-self: stretch; min-height: 60px; margin-block: -0.5rem; }
+  .base-side-short > .base-lines .base-art { top: calc(50% - 30px); width: 565px; height: 60px; margin-left: -283px; }
+  .base-side-short > .base-lines > i { top: 50%; right: 0; }
+  .base-side-short > .base-lines :is(.far, .n) { display: none; }
+  .base-side-short > .base-menu { grid-area: 1 / 3; margin: 0; padding: 0; border: 0; overflow: visible; }
+  .base-side-short .base-item { padding: 0 0.875rem; background: color-mix(in srgb, var(--base-on-cover) 14%, var(--base-cover)); }
+  .base-side-short .base-item[aria-current]:not([aria-current="false"]) { display: none; }
+  .base-side-short > .base-side-act { grid-column: 4; margin: 0; }
+}
+/* A phone with very large text: what stood beside the name now stands below it. */
+@container base-app (max-width: 15.5rem) {
+  .base-side-short > .base-menu { grid-area: 2 / 1 / 3 / -1; }
+  .base-side > .base-side-act { grid-area: 3 / 1 / 4 / -1; justify-self: start; margin: 0.25rem 0 0.75rem; }
+}
+@media (max-width: 40rem) {
+  .base-top { display: grid; grid-template-columns: auto minmax(0, 1fr); padding: 0 1.125rem; }
+  .base-top .base-lines { min-height: 60px; margin-right: -1.125rem; }
+  .base-top .base-lines > span { --fade: linear-gradient(90deg, transparent 4px, #000 20px); }
+  .base-top .base-lines .base-art { top: -4px; }
+  .base-top .base-lines > i { top: 30px; right: 0; }
+  .base-top .base-lines > i::after { display: none; }
+  .base-top-menu { grid-column: 1 / -1; flex-wrap: wrap; gap: 0 1.25rem; margin: 0 -1.125rem; padding: 0.125rem 1.125rem; border-top: 1px solid var(--base-art-line); }
+  /* The menu stands at the lower edge of the bar, so the ring of the keyboard stands inside each place. */
+  .base-top-menu > :not(.base-button) { margin-inline: -0.375rem; padding-inline: 0.375rem; }
+  .base-top-menu > :not(.base-button):focus-visible { outline-offset: -3px; }
+  /* The figure of the cover below is out of sight at first, so the bar shows its own. */
+  .base-lines-bare .fig { display: inline; }
+  .base-lines-bare :is(.nofig, .near) { display: none; }
+}
+
+/* ---- A first or empty screen: the drawing in ink on the plain page, then one thing to do ---- */
+.base-empty { --base-words-quiet: initial; --art-line: var(--base-art-page-line); --art-dot: var(--base-art-page-dot); --art-hot: var(--base-art-page-hot); --base-focus: var(--base-accent); border-radius: var(--base-corner-panel); background: var(--base-page); color: var(--base-text); overflow: hidden; }
+.base-empty-words { padding: 1.25rem 1.5rem 1.5rem; }
+.base-empty-words > p { margin: 0.375rem 0 0; }
+.base-empty-words > .base-button { margin-top: 1rem; }
+.base-empty-art { position: relative; height: 280px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 calc(100% - 48px), transparent); mask-image: linear-gradient(#000 calc(100% - 48px), transparent); }
+.base-art-empty { top: 6px; left: calc(50% - 125px); width: 250px; }
+
+/* ---- Small covers, and the geometry alone ---- */
+.base-cover { position: relative; overflow: hidden; background: var(--base-cover); color: var(--base-on-cover); }
+.base-art-small { right: 0; bottom: 0; width: min(200px, 118%); height: auto; aspect-ratio: 5 / 3; }
+.base-art-plain { inset: 0; width: 100%; height: 100%; }
+
+/* A reader who asks the computer for more contrast gets no drawings, and nor does one who turns them off in the product:
+   data-drawings="off" on the page. The layout does not move. .base-drawn is for a drawing that is a picture. */
+@media (prefers-contrast: more), (forced-colors: active), print {
+  .base-art, .base-drawn, .base-lines > * { visibility: hidden; }
+}
+[data-drawings="off"] :is(.base-art, .base-drawn, .base-lines > *) { visibility: hidden; }
+@media (forced-colors: active) {
+  .base-item[aria-current]:not([aria-current="false"]):not(:focus-visible) { outline: 2px solid; outline-offset: -2px; }
+}
+/* On paper a cover has no ground, so its words are in ink. */
+@media print {
+  :is(.base-top, .base-side, .base-cover) { --base-cover: #FFFFFF; --base-on-cover: var(--base-text); --base-on-cover-quiet: var(--base-text-quiet); }
+}

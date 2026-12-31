@@ -96,7 +96,7 @@ function EmbedProcessLine({ local }: { local: LocalEmbed }) {
   );
 }
 
-export default function InstallCard({ active, onOpenSetting }: { active: boolean; onOpenSetting: (key: string) => void }) {
+export default function InstallCard({ active, onOpenSetting, onAgentsChanged }: { active: boolean; onOpenSetting: (key: string) => void; onAgentsChanged: () => void }) {
   const [install, setInstall] = useState<InstallState | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
@@ -129,6 +129,7 @@ export default function InstallCard({ active, onOpenSetting }: { active: boolean
       setOutcome({ action: "connect", error: e instanceof Error ? e.message : String(e) });
     } finally {
       setConnecting(false);
+      onAgentsChanged();
       load();
     }
   };

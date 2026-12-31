@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { assert, openTab } from "../helpers.mjs";
+import { assert, openStages, openTab, searchFor } from "../helpers.mjs";
 
 export const fresh = true;
 
@@ -80,12 +80,10 @@ export const tests = {
     sandbox.writeConfig(ENTITY_CONFIG);
     try {
       await page.reload({ waitUntil: "networkidle0" });
-      await openTab(page, "Search");
-      const input = await page.waitForSelector('input[placeholder^="Search your knowledge base"]');
-      await input.click({ count: 3 });
-      await input.type("what did Graham Kendall review");
-      await page.keyboard.press("Enter");
-      await page.waitForSelector("[data-testid=matched-entities]", { timeout: 20_000 });
+      await searchFor(page, "what did Graham Kendall review");
+      const summary = await page.$eval("[data-testid=search-summary]", (el) => el.innerText);
+      assert(/\d+ by name/.test(summary), `the summary counts what was found by name: ${summary}`);
+      await openStages(page);
       const text = await page.$eval("[data-testid=matched-entities]", (el) => el.innerText);
       assert(/Graham Kendall/.test(text), `the matched name is listed: ${text}`);
       assert(!/Zelda/.test(text), `a name the question did not use is not: ${text}`);
