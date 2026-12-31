@@ -1,36 +1,20 @@
 @import "tailwindcss";
 @import "./base/products/rhebok/all.css" layer(components);
 @import "./frame.css" layer(components);
+@import "./page.css" layer(components);
+@import "./memories/memories.css" layer(components);
+@import "./integrations/integrations.css" layer(components);
+@import "./setup/setup.css" layer(components);
+@import "./health/health.css" layer(components);
+@import "./settings/settings.css" layer(components);
+@import "./graph/graph.css" layer(components);
 @import "./search/search.css" layer(components);
 @source not "../dist";
 @source not "../e2e";
 @source not "./base";
 @theme {
   --color-viewport: #2E363C;
-  --color-viewport-raised: #383F44;
-  --color-viewport-line: #525C62;
   --color-viewport-text: #F2D6AC;
-  --color-viewport-muted: #BCAD95;
-}
-@theme inline {
-  --color-ground: var(--base-canvas);
-  --color-surface: var(--base-page);
-  --color-sunken: var(--base-quiet);
-  --color-ink: var(--base-text);
-  --color-muted: var(--base-text-quiet);
-  --color-line: var(--base-line-strong);
-  --color-accent: var(--base-accent);
-  --color-on-accent: var(--base-on-accent);
-  --color-accent-soft: var(--base-soft);
-  --color-sun: var(--base-art-hot);
-  --color-warn: var(--base-blocked-text);
-  --color-warn-soft: var(--base-blocked-soft);
-  --color-warn-line: var(--base-blocked-text);
-  --color-danger: var(--base-blocked);
-  --color-on-danger: var(--base-on-blocked);
-  --font-display: var(--base-sans);
-  --font-sans: var(--base-sans);
-  --font-mono: var(--base-mono);
 }
 .graph-grid {
   background-color: var(--color-viewport);

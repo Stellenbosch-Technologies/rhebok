@@ -5,7 +5,7 @@
 .base-sheet { display: flex; flex-direction: column; }
 main:focus { outline: none; }
 .tab { flex: 1 1 auto; min-width: 0; }
-.tab-graph { isolation: isolate; flex: none; height: max(26rem, 100vh - 14rem); height: max(26rem, 100dvh - 14rem); }
+.tab-graph { display: flex; flex-direction: column; flex: none; isolation: isolate; }
 .counts { margin: 0; padding-top: 0.75rem; text-align: right; }
 .stays-in-view { position: sticky; top: 4rem; align-self: flex-start; max-height: calc(100vh - 5rem); max-height: calc(100dvh - 5rem); }
 .stays-below { position: sticky; bottom: 0; }
@@ -21,9 +21,8 @@ html:has(.tab:not([hidden]) .stays-below) { scroll-padding-bottom: 7rem; }
 @media (max-height: 37.49rem) { .base-side-art { display: none; } }
 @media (min-height: 37.5rem) {
   @container base-app (min-width: 56.26rem) {
-    .sheet-fills { height: 100vh; height: 100dvh; padding-bottom: 1rem; }
-    .sheet-fills > :is(.tab, .tab-graph) { flex: 1 1 0; min-height: 0; height: auto; }
-    .stays-in-view { position: static; align-self: stretch; max-height: none; }
+    .sheet-fills { min-height: 100vh; min-height: 100dvh; padding-bottom: 1rem; }
+    .sheet-fills > .tab-graph { flex: 1 0 auto; }
   }
 }
 @media print { .base-side { position: static; } }

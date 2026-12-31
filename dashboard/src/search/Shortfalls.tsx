@@ -1,7 +1,18 @@
 import type { Explain } from "../api";
-import { Notice } from "./Notice";
+import { useIndexRunner } from "../indexRun";
+import { Notice } from "../Notice";
+import { IndexStatus } from "../RunStatus";
 
 export function NothingIndexed({ onSetup }: { onSetup: () => void }) {
+  const runner = useIndexRunner();
+  if (runner.isBusy) {
+    return (
+      <Notice kind="review" title="rhebok reads your notes now">
+        <p>It searches again when the index run is finished.</p>
+        <IndexStatus runner={runner} />
+      </Notice>
+    );
+  }
   return (
     <div role="alert">
       <Notice kind="review" title="Nothing is indexed yet">

@@ -196,7 +196,7 @@ fn restart_stops_a_running_index_and_starts_it_again_with_the_same_arguments() {
             .filter(|pid| *pid != old);
         std::thread::sleep(Duration::from_millis(50));
     }
-    let argv = new.and_then(rhebok::contexts::installation::restart::argv_of);
+    let argv = new.and_then(rhebok::shared::infrastructure::processes::argv_of);
     if let Some(pid) = new {
         kill(pid);
     }
@@ -282,7 +282,7 @@ fn argv_of_reads_a_live_process_arguments_including_spaces() {
     let _cleanup = KillOnDrop(pid);
     let mut argv = None;
     wait_for("the shell's arguments to be readable", || {
-        argv = rhebok::contexts::installation::restart::argv_of(pid);
+        argv = rhebok::shared::infrastructure::processes::argv_of(pid);
         argv.is_some()
     });
     assert_eq!(
@@ -296,11 +296,11 @@ fn procargs2_parsing_skips_the_exec_path_and_its_padding() {
     let mut buf = 2i32.to_ne_bytes().to_vec();
     buf.extend_from_slice(b"/opt/bin/rhebok\0\0\0\0rhebok\0dashboard\0HOME=/x\0");
     assert_eq!(
-        rhebok::contexts::installation::restart::parse_procargs2(&buf).unwrap(),
+        rhebok::shared::infrastructure::processes::parse_procargs2(&buf).unwrap(),
         ["rhebok", "dashboard"]
     );
     assert_eq!(
-        rhebok::contexts::installation::restart::parse_procargs2(&buf[..10]),
+        rhebok::shared::infrastructure::processes::parse_procargs2(&buf[..10]),
         None
     );
 }

@@ -1,15 +1,11 @@
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { assert, clickButton, openStages, openTab, reloadPage, searchFor } from "../helpers.mjs";
+import { AA_NORMAL_TEXT, contrast, failures, inScheme, SCHEMES, SMALLEST_TEXT, wordsOnThePage } from "../measure.mjs";
 
 export const fresh = true;
 
-const AA_NORMAL_TEXT = 4.5;
-const SRC = resolve(new URL(".", import.meta.url).pathname, "../../src");
 const MUTED_TEXT_BACKGROUNDS = ["canvas", "page", "raised", "quiet", "soft"];
-const CLASSES_UNDER_MUTED_TEXT = ["bg-ground", "bg-surface", "bg-sunken", "bg-accent-soft"];
-const SMALLEST_TEXT = 14;
-const SCHEMES = ["light", "dark"];
 const FIELD_LOG_DAYS = 8;
 
 async function indexMoreNotesThanAColumnShows(sandbox) {
@@ -22,30 +18,6 @@ async function indexMoreNotesThanAColumnShows(sandbox) {
   sandbox.indexed = true;
   sandbox.writeConfig();
   await sandbox.run("index");
-}
-
-function luminance([r, g, b]) {
-  const linear = (c) => {
-    const s = c / 255;
-    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-  };
-  return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
-}
-
-function contrast(a, b) {
-  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
-  return (hi + 0.05) / (lo + 0.05);
-}
-
-function sourceFiles(dir) {
-  return readdirSync(dir, { recursive: true })
-    .map(String)
-    .filter((f) => /\.(tsx?|css)$/.test(f))
-    .map((f) => join(dir, f));
-}
-
-async function inScheme(page, scheme) {
-  await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: scheme }]);
 }
 
 function baseColors(page, names) {
@@ -62,64 +34,6 @@ function baseColors(page, names) {
   }, names);
 }
 
-function wordsOnThePage(page) {
-  return page.evaluate(() => {
-    const probe = document.createElement("canvas");
-    probe.width = probe.height = 1;
-    const ctx = probe.getContext("2d", { willReadFrequently: true });
-    const paint = (...layers) => {
-      ctx.clearRect(0, 0, 1, 1);
-      for (const [fill, alpha] of layers) {
-        ctx.globalAlpha = alpha;
-        ctx.fillStyle = fill;
-        ctx.fillRect(0, 0, 1, 1);
-      }
-      ctx.globalAlpha = 1;
-      return [...ctx.getImageData(0, 0, 1, 1).data];
-    };
-    const above = (el) => {
-      const nodes = [];
-      for (let node = el; node; node = node.parentElement) nodes.push(node);
-      return nodes;
-    };
-    const backgroundBehind = (el) => {
-      const fills = above(el).map((node) => getComputedStyle(node).backgroundColor);
-      const solid = fills.findIndex((fill) => paint([fill, 1])[3] === 255);
-      return fills.slice(0, solid < 0 ? undefined : solid + 1).reverse().map((fill) => [fill, 1]);
-    };
-    const opacityOf = (el) => above(el).reduce((product, node) => product * Number(getComputedStyle(node).opacity), 1);
-    const words = [];
-    const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    while (texts.nextNode()) {
-      const text = texts.currentNode.textContent.trim();
-      const el = texts.currentNode.parentElement;
-      if (!/[\p{L}\p{N}]/u.test(text) || !el.checkVisibility() || el.closest("option, svg, style, script")) continue;
-      const layers = backgroundBehind(el);
-      const style = getComputedStyle(el);
-      words.push({
-        label: `"${text.slice(0, 40)}"`,
-        size: parseFloat(style.fontSize),
-        text: paint(...layers, [style.color, opacityOf(el)]).slice(0, 3),
-        background: paint(...layers).slice(0, 3),
-      });
-    }
-    for (const el of document.querySelectorAll("input, select, textarea")) {
-      if (!el.checkVisibility()) continue;
-      const layers = backgroundBehind(el);
-      const style = getComputedStyle(el);
-      words.push({ label: `the field "${el.getAttribute("aria-label")}"`, size: parseFloat(style.fontSize), text: paint(...layers, [style.color, 1]).slice(0, 3), background: paint(...layers).slice(0, 3) });
-    }
-    return words;
-  });
-}
-
-function failures(measured) {
-  return measured
-    .map((m) => ({ ...m, ratio: contrast(m.text, m.background) }))
-    .filter((m) => m.ratio < AA_NORMAL_TEXT)
-    .map((m) => `${m.label}: ${m.ratio.toFixed(2)}:1 (rgb ${m.text} on rgb ${m.background})`);
-}
-
 export const tests = {
   "muted text meets AA contrast on every background it sits on": async ({ page }) => {
     for (const scheme of SCHEMES) {
@@ -131,31 +45,6 @@ export const tests = {
       });
       assert(short.length === 0, `below ${AA_NORMAL_TEXT}:1 in ${scheme}:\n  ${short.join("\n  ")}`);
     }
-  },
-
-  "muted text can be read on the colours of the other pages too": async ({ page }) => {
-    for (const scheme of SCHEMES) {
-      await inScheme(page, scheme);
-      const measured = await page.evaluate((classes) => classes.map((name) => {
-        const el = document.body.appendChild(document.createElement("i"));
-        el.className = `text-muted ${name}`;
-        const { color, backgroundColor } = getComputedStyle(el);
-        el.remove();
-        const numbers = (value) => value.match(/[\d.]+/g).slice(0, 3).map(Number);
-        return { label: name, text: numbers(color), background: numbers(backgroundColor) };
-      }), CLASSES_UNDER_MUTED_TEXT);
-      const short = failures(measured);
-      assert(short.length === 0, `below ${AA_NORMAL_TEXT}:1 in ${scheme}:\n  ${short.join("\n  ")}`);
-    }
-  },
-
-  "no muted text class carries an opacity modifier": async () => {
-    const hits = sourceFiles(SRC).flatMap((file) =>
-      readFileSync(file, "utf8")
-        .split("\n")
-        .flatMap((line, i) => (/\btext-muted\//.test(line) ? [`${file.slice(SRC.length + 1)}:${i + 1}`] : [])),
-    );
-    assert(hits.length === 0, `text-muted with an opacity modifier:\n  ${hits.join("\n  ")}`);
   },
 
   "every word on Search is large enough and can be read, in light and in dark": async ({ page, sandbox }) => {

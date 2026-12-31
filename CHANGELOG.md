@@ -19,13 +19,51 @@
   question again.
 - **The dashboard has a new look, light and dark.** The menu stands on a cover
   with the rhebok, at the left on a wide window and at the top on a phone. The
-  text on Search is larger, 14 px at least, and set in IBM Plex Sans. The colours
-  follow the light or dark setting of your computer. Each tab keeps the place to
-  which you scrolled.
+  text is larger, 14 px at least, and set in IBM Plex Sans. The colours follow the
+  light or dark setting of your computer. Each tab keeps the place to which you
+  scrolled.
 - **Health follows an index run to its end.** After "Index now" the page looked
   every two seconds whether the run was busy, so it missed a shorter run and kept
   the old counts. It now says when the run is finished and refreshes the counts,
   also when you have gone to another tab.
+- **Memories shows each memory in one plain line.** A row has the first line of
+  the memory, then its kind, its project and its date. You can filter by project,
+  and an episode is now called a past session. "Show the notes that fit this
+  memory" lists each note once, with its relevance. In a narrow window the editor
+  takes the place of the list, and "Back to the list" returns you to the same row.
+- **Graph works with the keyboard, and every link leads somewhere.** "Find a dot"
+  finds a note, a tag, a name or a memory by its name. A click on a tag or a name
+  did nothing; it now shows which notes have it. The links and tags beside the
+  drawing are buttons that go to that dot. When the graph cannot be read again,
+  the old drawing stays and the page says so. Two dots with the same name are
+  told apart.
+- **Integrations says what each agent gets.** Each agent has its state, and
+  sentences such as "It can search your notes" in place of short labels. The page
+  says when a setting keeps notes from an agent, and when an agent still needs
+  repair after you connected it. "Refresh" is now "Look again".
+- **The first-run setup no longer drops folders that you added by hand.** When
+  `config.toml` changed on disk while the setup was open, the next save could
+  remove the folders added there. They now stay in the list. A step that fails
+  has a button to try again. The first question at the end is now a whole
+  question, long enough for the prompt hook to answer.
+- **Health starts with the answer.** The title says "rhebok works" or how many
+  things need your attention, and "What to repair" lists them with the repair for
+  each. "Check again" now also tests the embeddings. When the index cannot be
+  read, the page still shows the checks and the version; it used to show only the
+  error. "Retrieval quality" is now "How well it finds", "Skipped files" is "What
+  was skipped", and "OCR queue" is "Scanned PDFs".
+- **The tabs agree with each other.** An index run that you start on one tab, in
+  the first-run setup or in a terminal shows its progress on Health and in
+  Settings, and each tab reads its numbers again when the run ends. A memory that
+  an agent saved, an agent that you connected on Health and a change to
+  `config.toml` show when you open the tab. What you typed and did not save stays
+  while you go to other tabs or open the guided setup.
+- **Settings has a plain name for every field.** The `config.toml` key and the
+  default stand beside it, and you can reset a field to its default. After you
+  change the embedding model, its dimensions or its prefixes, a notice stays
+  until the index is built again. It says that searches fail and that your
+  prompts get no notes until then. The page used to say that search went on with
+  the old index, and it did not notice a changed prefix.
 - `/api/search` says for each hit whether a newer document replaced it
   (`superseded`), the title of that newer document (`superseded_by`), and the
   folder for which a memory was saved (`memory_project`). It also says when the hook would

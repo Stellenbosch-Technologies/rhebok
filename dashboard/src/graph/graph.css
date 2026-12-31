@@ -1,0 +1,62 @@
+.graph { flex: 1 1 auto; }
+.graph:focus { outline: none; }
+.graph > .page-head { margin-bottom: 1rem; }
+
+.graph-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 1.5rem; margin: 0 0 0.75rem; }
+.graph-names { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.625rem; min-width: 0; }
+.graph-names > [role="status"]:empty { position: absolute; }
+.graph-least { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; }
+
+.graph-find { position: relative; flex: 1 1 16rem; max-width: 26rem; }
+.graph-find > input { width: 100%; }
+.graph-found { position: absolute; z-index: 1; inset: calc(100% + 0.25rem) 0 auto; padding: 0.25rem; box-shadow: 0 0.5rem 1.5rem rgb(0 0 0 / 0.2); }
+.graph-found > ul { max-height: 18rem; overflow-y: auto; }
+.graph-found li { display: flex; align-items: baseline; gap: 0.125rem 0.625rem; flex-wrap: wrap; min-height: var(--base-control); padding: 0.5rem 0.625rem; border-radius: var(--base-corner); overflow-wrap: anywhere; cursor: pointer; }
+.graph-found li > :nth-child(2) { flex: 1 1 0; min-width: min(8rem, 100%); }
+.graph-found li[aria-selected="true"] { background: var(--base-soft); }
+.graph-found > p { padding: 0.5rem 0.625rem; }
+
+.graph-empty[data-alone="false"] { flex: none; margin-bottom: 1rem; }
+.graph-empty p { margin-top: 0.375rem; }
+.graph-empty .acts { margin: 1rem 0 0.75rem; }
+
+.graph-place { display: flex; flex-direction: column; flex: 1 1 auto; gap: 1.25rem; min-width: 0; }
+.graph-figure { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; }
+.graph-drawing { position: relative; height: clamp(20rem, 60vh, 36rem); border-radius: var(--base-corner-panel); overflow: hidden; forced-color-adjust: none; }
+.graph-canvas { position: absolute; inset: 0; }
+.graph-nothing { position: absolute; inset: 0; display: grid; place-content: center; padding: 1rem; color: var(--color-viewport-text); text-align: center; }
+.graph-tip { font: var(--base-font-note); overflow-wrap: anywhere; }
+.graph-foot { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 0.25rem 1.5rem; margin-top: 0.625rem; }
+.graph-legend { flex: 1 1 14rem; padding-top: 0.21875rem; }
+.graph-legend > ul { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; }
+.graph-legend li { display: flex; align-items: baseline; gap: 0.5rem; }
+.graph-dot { flex: none; box-sizing: border-box; width: 0.875rem; height: 0.875rem; border: 0.1875rem solid var(--color-viewport); border-radius: 50%; translate: 0 0.125rem; forced-color-adjust: none; }
+.graph-ring { background: radial-gradient(circle, var(--color-viewport) 40%, var(--base-art-hot) 45%); }
+
+.graph-facts { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 1rem; }
+.graph-facts > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
+.graph-facts > header > button { flex: none; }
+.graph-facts > header > div { min-width: 0; overflow-wrap: anywhere; }
+.graph-facts > .text-button { justify-self: start; }
+.graph-facts > [role="status"]:empty { position: absolute; }
+.graph-facts h3 { margin-bottom: 0.375rem; }
+.graph-text { overflow-wrap: anywhere; white-space: pre-wrap; }
+.graph-link { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 1rem; padding: 0.3125rem 0; }
+.graph-link > *, .graph-inside button { min-width: 0; text-align: left; overflow-wrap: anywhere; }
+.graph-inside { display: flex; flex-wrap: wrap; gap: 0 1rem; }
+
+@media (forced-colors: active) { .graph-found li[aria-selected="true"] { outline: 2px solid; outline-offset: -2px; } }
+
+@container base-app (min-width: 70rem) {
+  .graph-place { flex-direction: row; }
+  .graph-facts { flex: none; width: 22rem; overflow: auto; contain: size; }
+}
+@container base-app (max-width: 69.99rem) {
+  .sheet-fills .graph-drawing { min-height: clamp(20rem, 55vh, 36rem); }
+  .graph-facts { padding: 1rem 0 0; border-width: 1px 0 0; border-radius: 0; background: none; }
+}
+@media (min-height: 37.5rem) {
+  @container base-app (min-width: 56.26rem) {
+    .graph-drawing { flex: 1 1 20rem; height: auto; min-height: 20rem; }
+  }
+}

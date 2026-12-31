@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, cpSync, writeFileSync, rmSync, readdirSync, symlinkSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, cpSync, readFileSync, writeFileSync, rmSync, readdirSync, symlinkSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { startOllamaStub } from "./ollama-stub.mjs";
@@ -59,6 +59,10 @@ export class Sandbox {
       this.configPath,
       `sources = [${sources}]\nindex_transcripts = false\n\n[embed]\nollama_url = "${this.ollama.url}"\n${extra}`,
     );
+  }
+
+  changeConfig(change) {
+    writeFileSync(this.configPath, change(readFileSync(this.configPath, "utf8")));
   }
 
   get dataHome() {

@@ -1,135 +1,89 @@
-import { useEffect, useState } from "react";
-import { Agent, ConfigState, getConfig, Stats } from "../api";
-import { ErrorBanner } from "../components";
-import { AgentCard, secondaryButton, useAgentActions, useAgents } from "../integrations/agents";
-
-function Snippet({ label, text }: { label: string; text: string }) {
-  const [copied, setCopied] = useState<"yes" | "no" | null>(null);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied("yes");
-    } catch {
-      setCopied("no");
-    }
-  };
-  return (
-    <div className="flex flex-col gap-1.5 min-w-0 flex-1" data-snippet={label}>
-      <div className="flex items-center gap-2">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-muted grow">{label}</span>
-        {copied === "yes" && <span className="text-xs text-accent">copied</span>}
-        {copied === "no" && <span className="text-xs text-warn">the browser refused; select the text and copy it</span>}
-        <button onClick={copy} className={secondaryButton}>Copy</button>
-      </div>
-      <pre className="font-mono text-xs bg-sunken rounded-md p-3 overflow-auto whitespace-pre select-all">{text}</pre>
-    </div>
-  );
-}
-
-function SessionsLine({ agent, config, stats, onOpenSources }: { agent: Agent; config: ConfigState | null; stats: Stats | null; onOpenSources: () => void }) {
-  if (!agent.capabilities.transcripts || !config) return null;
-  const all = config.effective.index_transcripts;
-  const on = agent.id === "codex" ? all && config.effective.index_codex_sessions : all;
-  const key = agent.id === "codex" && all ? "index_codex_sessions" : "index_transcripts";
-  const count = stats?.sessions_by_agent?.[agent.id];
-  return (
-    <div className="flex items-center gap-2 text-sm" data-testid="sessions-line">
-      <span className={on ? "text-accent" : "text-muted"}>
-        {on ? "Sessions are indexed" : "Sessions are not indexed"}
-        {on && count !== undefined ? ` (${count} in the index)` : ""}
-      </span>
-      <span className="font-mono text-[11px] text-muted">{key} = {String(key === "index_transcripts" ? all : config.effective.index_codex_sessions)}</span>
-      <button onClick={onOpenSources} className="text-xs font-semibold text-accent underline">Settings › Sources</button>
-    </div>
-  );
-}
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type Agent, type ConfigState, getConfig, reasonOf, type Stats } from "../api";
+import { PageHead } from "../components";
+import { AgentList } from "../integrations/AgentList";
+import { onThePage, useAgentActions, useAgents } from "../integrations/agents";
+import { NoAgents } from "../integrations/NoAgents";
+import { NotInstalled } from "../integrations/NotInstalled";
+import { OtherClients } from "../integrations/OtherClients";
+import { Sessions } from "../integrations/Sessions";
+import { useLookAgain } from "../integrations/useLookAgain";
+import { nextToConnect } from "../integrations/words";
+import { LoadFailure, Notice } from "../Notice";
+import { Press } from "../Press";
 
 export default function IntegrationsTab({
   stats,
   active,
-  onOpenSources,
+  onOpenSetting,
   onAgentsChanged,
 }: {
   stats: Stats | null;
   active: boolean;
-  onOpenSources: () => void;
+  onOpenSetting: (key: string) => void;
   onAgentsChanged: () => void;
 }) {
-  const { agents, err, reload } = useAgents();
+  const known = useAgents(active);
+  const { agents, err, reload } = known;
   const [config, setConfig] = useState<ConfigState | null>(null);
-  const actions = useAgentActions(() => {
-    onAgentsChanged();
+  const [configErr, setConfigErr] = useState<string | null>(null);
+  const readSettings = () => getConfig().then(setConfig).catch((e) => setConfigErr(reasonOf(e)));
+  const look = () => {
+    readSettings();
     return reload();
-  });
+  };
+  const { isLooking, said, lookAgain } = useLookAgain(look, "Looking for coding agents…", (time) => `rhebok looked again at ${time}.`);
+  const page = useRef<HTMLDivElement>(null);
+  const triedAgain = useRef(false);
+  const actions = useAgentActions(known, onAgentsChanged);
   useEffect(() => {
-    if (!active) return;
-    getConfig().then(setConfig).catch(() => setConfig(null));
+    if (active) readSettings();
   }, [active]);
-  if (err && !agents) {
-    return (
-      <div className="h-full flex flex-col items-center gap-3 pt-8">
-        <ErrorBanner>{err}</ErrorBanner>
-        <button onClick={reload} className="text-xs font-semibold text-accent underline">Try again</button>
-      </div>
-    );
-  }
-  if (!agents) return <p className="text-sm text-muted p-4">Looking for agents…</p>;
-  const detected = agents.agents.filter((a) => a.detected.installed || a.status.state !== "not_connected");
-  const missing = agents.agents.filter((a) => !detected.includes(a));
+  const isKnown = agents !== null;
+  useLayoutEffect(() => {
+    if (isKnown && triedAgain.current) page.current?.querySelector<HTMLElement>(".page-head button")?.focus();
+  }, [isKnown]);
+
+  const tryAgain = () => {
+    triedAgain.current = true;
+    lookAgain();
+  };
+
+  const here = onThePage(agents?.agents ?? [], actions);
+  const missing = agents?.agents.filter((a) => !here.includes(a)) ?? [];
+  const settings = config?.effective;
+  const isUnread = settings === undefined && configErr !== null;
+  const injector = isUnread ? null : settings?.prehook?.injector;
+  const sessionsOf = (agent: Agent) =>
+    agent.capabilities.transcripts && settings && <Sessions agent={agent} settings={settings} stats={stats} onOpenSetting={onOpenSetting} />;
+
   return (
-    <div className="h-full overflow-auto" data-testid="integrations">
-      <div className="max-w-[1100px] mx-auto flex flex-col gap-4 pb-6">
-        <div className="flex items-baseline gap-3">
-          <h2 className="font-display font-semibold text-xl">Integrations</h2>
-          <span className="text-xs text-muted grow">
-            Connecting writes only rhebok's own entry into each agent's config, keeps the original beside it as .rhebok-bak, and never rewrites a file it cannot parse. An edited Hermes plugin is moved to rhebok-plugin-backups in the Hermes folder before rhebok replaces it.
-          </span>
-          <button onClick={reload} className={secondaryButton}>Refresh</button>
-        </div>
-        {err && <ErrorBanner>{err}</ErrorBanner>}
-        {detected.length === 0 && (
-          <div className="bg-surface border border-line rounded-lg p-5 text-sm text-muted">
-            No coding agent was found on this machine. Any MCP client can still use rhebok with the snippet below.
+    <div className="page integrations" ref={page}>
+      <PageHead
+        title="Integrations"
+        aside={
+          <div className="agent-look">
+            <span className="base-note base-quiet" role="status">{said}</span>
+            <Press isOff={isLooking} onPress={lookAgain}>Look again</Press>
           </div>
-        )}
-        <div className="grid grid-cols-2 gap-4 items-start">
-          {detected.map((a) => (
-            <AgentCard key={a.id} agent={a} actions={actions}>
-              <SessionsLine agent={a} config={config} stats={stats} onOpenSources={onOpenSources} />
-            </AgentCard>
-          ))}
-        </div>
-        {missing.length > 0 && (
-          <details className="bg-surface border border-line rounded-lg px-5 py-3" data-testid="not-installed">
-            <summary className="text-sm font-semibold cursor-pointer">
-              Not installed <span className="font-mono text-xs text-muted">{missing.length}</span>
-            </summary>
-            <div className="flex flex-col divide-y divide-sunken pt-2">
-              {missing.map((a) => (
-                <div key={a.id} className="flex items-center gap-3 py-2" data-missing={a.id}>
-                  <span className="text-sm font-semibold w-[130px] shrink-0">{a.name}</span>
-                  <span className="text-sm text-muted grow">rhebok would give it {a.gives}.</span>
-                  <a href={a.homepage} target="_blank" rel="noreferrer" className="text-xs font-semibold text-accent underline shrink-0">
-                    Get {a.name}
-                  </a>
-                </div>
-              ))}
-            </div>
-          </details>
-        )}
-        <section className="bg-surface border border-line rounded-lg p-5 flex flex-col gap-3" data-testid="other-mcp">
-          <div className="flex flex-col gap-1">
-            <h3 className="font-display font-semibold text-lg">Any other MCP client</h3>
-            <span className="text-sm text-muted">
-              Paste one of these into the client's MCP config. Both run the installed rhebok binary by its absolute path.
-            </span>
-          </div>
-          <div className="flex gap-4">
-            <Snippet label="JSON (mcpServers)" text={agents.snippets.mcp_json} />
-            <Snippet label="Codex TOML" text={agents.snippets.codex_toml} />
-          </div>
-        </section>
+        }
+      >
+        <p>Which coding agents use rhebok, and what each one gets.</p>
+      </PageHead>
+      <div role="alert">
+        {err && agents && <Notice kind="blocked" title="rhebok could not look again"><p>What you see here can be out of date: {err}</p></Notice>}
+        {isUnread && agents && <Notice kind="blocked" title="rhebok could not read your settings"><p>What an agent gets can be different from what you see here. {configErr}</p></Notice>}
       </div>
+      {!agents && err && <LoadFailure what="the list of coding agents" reason={err} onRetry={tryAgain} />}
+      {!agents && !err && <p className="base-quiet">Looking for coding agents…</p>}
+      {agents && (
+        <div data-testid="integrations">
+          {here.length === 0 && <NoAgents>Any other MCP client can use rhebok too: copy one of the texts below.</NoAgents>}
+          <AgentList agents={here} actions={actions} mainId={nextToConnect(here)?.id} injector={injector} sessionsOf={sessionsOf} />
+          {missing.length > 0 && <NotInstalled agents={missing} injector={injector} />}
+          <OtherClients snippets={agents.snippets} />
+        </div>
+      )}
     </div>
   );
 }

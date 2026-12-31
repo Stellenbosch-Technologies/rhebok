@@ -2,8 +2,6 @@
 
 .search { display: flex; flex-direction: column; min-height: 100%; }
 .search > .counts { margin-top: auto; padding-top: 1.5rem; }
-.search .base-notice { max-width: 46rem; margin: 0 0 1.5rem; }
-.search .base-notice p { overflow-wrap: anywhere; }
 .search .base-notice code { font-family: var(--base-mono); font-size: 0.9375em; white-space: nowrap; }
 
 .search-ask { display: flex; flex-wrap: wrap; gap: 0.625rem; margin: 0 0 1.75rem; }
@@ -40,6 +38,7 @@
 
 .not-sent { margin: 1rem 0 0; }
 .not-sent > p { margin: 0; }
+.not-sent > p > .base-link { display: inline-flex; align-items: center; min-height: 1.75rem; }
 .not-sent > .hit-rows { margin: 0.75rem 0 0; }
 
 .stage-words { max-width: 46rem; margin: 0 0 0.75rem; }

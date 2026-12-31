@@ -2,7 +2,7 @@ use crate::contexts::corpus::index_runs;
 use crate::contexts::installation::update;
 use crate::shared::infrastructure::index_lock::IndexLock;
 use crate::shared::infrastructure::index_paths::IndexPaths;
-use crate::shared::infrastructure::processes::pid_is_alive;
+use crate::shared::infrastructure::processes::{argv_of, pid_is_alive, runs};
 use crate::shared::infrastructure::{files, install_paths, log_file};
 use anyhow::{bail, Context, Result};
 use std::io::Write;
@@ -91,14 +91,6 @@ pub fn lock_holder(db: &Path) -> Option<LockHolder> {
     } else {
         LockHolder::Other { pid, args }
     })
-}
-
-fn runs(argv: &[String], subcommand: &str) -> bool {
-    let named_rhebok = argv
-        .first()
-        .and_then(|exe| Path::new(exe).file_name())
-        .is_some_and(|name| name == "rhebok");
-    named_rhebok && argv.get(1).map(String::as_str) == Some(subcommand)
 }
 
 pub fn running_mcp_servers(bin: &Path) -> Vec<u32> {
@@ -345,74 +337,3 @@ fn signal(pid: u32, which: Signal) {
 
 #[cfg(not(unix))]
 fn signal(_pid: u32, _which: Signal) {}
-
-#[cfg(target_os = "linux")]
-pub fn argv_of(pid: u32) -> Option<Vec<String>> {
-    let raw = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
-    let args: Vec<String> = raw
-        .split(|b| *b == 0)
-        .filter(|a| !a.is_empty())
-        .map(|a| String::from_utf8_lossy(a).into_owned())
-        .collect();
-    (!args.is_empty()).then_some(args)
-}
-
-#[cfg(target_os = "macos")]
-pub fn argv_of(pid: u32) -> Option<Vec<String>> {
-    let mut argmax: libc::c_int = 0;
-    let mut size = std::mem::size_of::<libc::c_int>();
-    let mut mib = [libc::CTL_KERN, libc::KERN_ARGMAX];
-    let read_max = unsafe {
-        libc::sysctl(
-            mib.as_mut_ptr(),
-            2,
-            (&mut argmax as *mut libc::c_int).cast(),
-            &mut size,
-            std::ptr::null_mut(),
-            0,
-        )
-    };
-    if read_max != 0 || argmax <= 0 {
-        return None;
-    }
-    let mut buf = vec![0u8; argmax as usize];
-    let mut size = buf.len();
-    let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as libc::c_int];
-    let read_args = unsafe {
-        libc::sysctl(
-            mib.as_mut_ptr(),
-            3,
-            buf.as_mut_ptr().cast(),
-            &mut size,
-            std::ptr::null_mut(),
-            0,
-        )
-    };
-    if read_args != 0 {
-        return None;
-    }
-    buf.truncate(size);
-    parse_procargs2(&buf)
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub fn argv_of(_pid: u32) -> Option<Vec<String>> {
-    None
-}
-
-pub fn parse_procargs2(buf: &[u8]) -> Option<Vec<String>> {
-    let argc = i32::from_ne_bytes(buf.get(..4)?.try_into().ok()?);
-    let argc = usize::try_from(argc).ok().filter(|n| *n > 0)?;
-    let rest = &buf[4..];
-    let exec_path_end = rest.iter().position(|b| *b == 0)?;
-    let mut rest = &rest[exec_path_end..];
-    while rest.first() == Some(&0) {
-        rest = &rest[1..];
-    }
-    let args: Vec<String> = rest
-        .split(|b| *b == 0)
-        .take(argc)
-        .map(|a| String::from_utf8_lossy(a).into_owned())
-        .collect();
-    (args.len() == argc).then_some(args)
-}

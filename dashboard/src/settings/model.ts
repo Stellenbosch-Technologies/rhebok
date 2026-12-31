@@ -122,11 +122,12 @@ export function change(state: ConfigState, pending: Pending, path: string, value
   return next;
 }
 
-export function describe(v: unknown): string {
-  if (v === undefined) return "unset";
-  if (v === null) return "none";
-  if (typeof v === "string") return JSON.stringify(v);
-  return JSON.stringify(v);
+export function inWords(v: unknown): string {
+  if (v === undefined || v === null) return "not set";
+  if (v === "") return "empty";
+  if (typeof v === "boolean") return v ? "on" : "off";
+  if (Array.isArray(v)) return v.length === 0 ? "none" : v.map(inWords).join(", ");
+  return typeof v === "object" ? JSON.stringify(v) : String(v);
 }
 
 export function sectionOf(path: string): Section {
@@ -149,6 +150,23 @@ export function errorsFor(errors: FieldError[], path: string): FieldError[] {
   return errors.filter((e) => e.path === path || e.path.startsWith(`${path}.`));
 }
 
-export function needsReindex(pending: Pending): boolean {
-  return "embed.model" in pending || "embed.dimensions" in pending;
+function prefixesOf(state: ConfigState, read: (path: string) => unknown): unknown {
+  return read("embed.prefix_scheme") ?? state.embed_models.find((m) => m.model === read("embed.model"))?.id;
+}
+
+export function needsReindex(state: ConfigState, pending: Pending): boolean {
+  const before = (path: string) => original(state, path);
+  const after = (path: string) => valueOf(state, pending, path);
+  const isOther = (path: string) => !same(before(path), after(path));
+  return isOther("embed.model") || isOther("embed.dimensions") || prefixesOf(state, before) !== prefixesOf(state, after);
+}
+
+const FOR_THE_INDEX = /^(sources|ignore|index_\w+|pdf\..+|embed\.(concurrency|batch|chunk_tokens|contextual|summarize_long_documents|long_document_chunks|enrich_model))$/;
+
+export function countsFrom(saved: Pending): string {
+  const paths = Object.keys(saved);
+  const later = paths.filter((path) => FOR_THE_INDEX.test(path)).length;
+  if (later === 0) return "It counts from your next prompt on.";
+  if (later === paths.length) return "It counts from the next index run on.";
+  return "Some of it counts from your next prompt on, and the rest from the next index run on.";
 }

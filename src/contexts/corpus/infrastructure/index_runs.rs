@@ -3,7 +3,9 @@ use crate::shared::domain::config::Config;
 use crate::shared::domain::dashboard_error::DashboardError;
 use crate::shared::infrastructure::index_lock::IndexLock;
 use crate::shared::infrastructure::index_paths::IndexPaths;
-use crate::shared::infrastructure::processes::pid_is_alive;
+use crate::shared::infrastructure::processes::{
+    belongs_to_another_program, pid_is_alive, pid_runs,
+};
 use crate::shared::infrastructure::{files, log_file, own_binary};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -66,7 +68,7 @@ fn write_record(db: &Path, record: &Record) -> anyhow::Result<()> {
 pub fn run_status(db: &Path) -> IndexRunView {
     let reaping = reaping();
     let run = read_record(db).map(|mut r| {
-        if !r.finished && !reaping.contains(&r.pid) && !pid_is_alive(r.pid) {
+        if !r.finished && !reaping.contains(&r.pid) && !pid_runs(r.pid, "index") {
             r.finished = true;
             r.ok = None;
             r.code = None;
@@ -124,7 +126,18 @@ pub fn record_own_outcome(db: &Path, code: i32) {
     write_outcome(db, std::process::id(), code == 0, Some(code));
 }
 
+fn refuse_a_lock_that_nobody_holds(db: &Path) -> Result<(), DashboardError> {
+    match IndexLock::holder(db).filter(|pid| belongs_to_another_program(*pid)) {
+        Some(pid) => Err(DashboardError::Internal(format!(
+            "The file {} says that process {pid} writes the index, but that process is another program. If no rhebok command runs in a terminal, delete that file, then try again.",
+            IndexLock::file(db).display()
+        ))),
+        None => Ok(()),
+    }
+}
+
 pub fn start(db: &Path, cli: &Path, reindex: bool) -> Result<IndexStarted, DashboardError> {
+    refuse_a_lock_that_nobody_holds(db)?;
     if an_index_is_running(db) {
         return Err(DashboardError::Conflict(
             "an index is already running".to_string(),
@@ -222,7 +235,7 @@ pub(crate) fn progress_at(path: &std::path::Path) -> Progress {
     let Ok(running) = serde_json::from_str::<RunningProgress>(&raw) else {
         return idle;
     };
-    if pid_is_alive(running.pid) {
+    if pid_is_alive(running.pid) && !belongs_to_another_program(running.pid) {
         Progress::Running(running)
     } else {
         idle
@@ -270,6 +283,48 @@ mod tests {
         assert!(run.finished, "{run:?}");
         assert_eq!(run.ok, Some(true));
         assert_eq!(run.code, Some(0));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_number_that_another_program_took_over_is_no_run_and_its_lock_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("db");
+        let mut other = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let pid = other.id();
+        while !belongs_to_another_program(pid) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let paths = IndexPaths::of(&db);
+        let running = |pid: u32| {
+            format!(
+                r#"{{"pct":1.0,"docs_done":1,"docs_total":2,"chunks":1,"bytes_done":1,"bytes_total":2,"elapsed_s":1,"eta_s":1,"pid":{pid}}}"#
+            )
+        };
+        std::fs::write(db.with_extension("lock"), pid.to_string()).unwrap();
+        std::fs::write(paths.progress(), running(pid)).unwrap();
+        write_record(&db, &unfinished(pid)).unwrap();
+
+        let refused = start(&db, Path::new("/no/rhebok"), false).unwrap_err();
+        let isnt_running = !progress_at(&paths.progress()).is_running();
+        let finished = run_status(&db).run.unwrap().finished;
+        std::fs::write(paths.progress(), running(std::process::id())).unwrap();
+        let own_is_running = progress_at(&paths.progress()).is_running();
+        std::fs::write(paths.progress(), running(1)).unwrap();
+        let system_is_running = progress_at(&paths.progress()).is_running();
+        other.kill().unwrap();
+        other.wait().unwrap();
+
+        assert!(isnt_running && finished && own_is_running && !system_is_running);
+        let words = refused.to_string();
+        assert!(matches!(refused, DashboardError::Internal(_)), "{words}");
+        assert!(
+            words.contains("db.lock") && words.contains(&format!("process {pid} ")),
+            "{words}"
+        );
     }
 
     #[cfg(unix)]

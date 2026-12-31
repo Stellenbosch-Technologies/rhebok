@@ -1,0 +1,23 @@
+.setup-said:not(:empty) { margin-bottom: 0.75rem; }
+.setup-steps { display: flex; flex-wrap: wrap; gap: 0.5rem 1.75rem; margin: 0 0 1.5rem; }
+.setup-steps > li { display: flex; align-items: center; gap: 0.625rem; color: var(--base-text-quiet); }
+.setup-steps > li[aria-current] { color: var(--base-text); font-weight: 600; }
+.setup-number { display: grid; place-items: center; width: 1.75rem; height: 1.75rem; border: 1px solid var(--base-line-control); border-radius: 50%; font: 600 0.875rem/1 var(--base-sans); font-variant-numeric: tabular-nums; }
+[aria-current] > .setup-number { border-color: var(--base-action); background: var(--base-action); color: var(--base-on-accent); }
+.setup-step > h2 { margin-bottom: 0.5rem; }
+.setup-step > p, .setup-step > .fields { max-width: 46rem; }
+.setup-step > .fields, .setup-step .field { grid-template-columns: minmax(0, 1fr); }
+.setup-add { display: flex; flex-wrap: wrap; gap: 0.625rem; }
+.setup-add > input { flex: 1 1 16rem; min-width: 0; }
+#setup-folder-answer { min-height: 1.3125rem; overflow-wrap: anywhere; }
+.setup-refusal { color: var(--base-blocked-text); }
+.setup-folder { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 1rem; padding: 0.5rem 0; }
+.setup-folder > code { flex: 1 1 8rem; }
+.setup-folder > button { flex: none; }
+.setup-agents { margin-top: 1.5rem; }
+.setup-go-on { padding-top: 1.125rem; border-top: 1px solid var(--base-line-strong); }
+@media (forced-colors: active) { [aria-current] > .setup-number { outline: 2px solid; } }
+@container base-app (max-width: 30rem) {
+  .setup-steps { gap: 0.75rem; }
+  .setup-steps > li:not([aria-current]) > span:last-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}

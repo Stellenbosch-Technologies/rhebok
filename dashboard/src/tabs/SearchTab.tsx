@@ -1,14 +1,12 @@
 import { useEffect, useRef, useState, type SubmitEvent } from "react";
 import { flushSync } from "react-dom";
 import { describeError, getAgents, getConfig, search } from "../api";
-import { draw } from "../drawings";
+import { EMPTY } from "../drawings";
 import { condition, found, goes, headline, sentHits, TIERS, whatAgentsTake, whyNothing, type Answer, type YourAgent } from "../search/answer";
-import { Notice } from "../search/Notice";
+import { Notice } from "../Notice";
 import { SentNotes } from "../search/SentNotes";
 import { Failure, NothingIndexed, Shortfalls } from "../search/Shortfalls";
 import { Stages } from "../search/Stages";
-
-const EMPTY = { __html: draw.empty("rhebok") };
 
 export type SearchSuggestion = { q: string; n: number };
 
@@ -162,9 +160,8 @@ export default function SearchTab({
       </form>
       <div role="status">
         {suggested !== null && suggested === q && (
-          <Notice testid="suggested-query" title="Setup is done">
+          <Notice testid="suggested-query" title="Setup is done" onClose={closeSuggestion}>
             <p>rhebok asked this to show you what it finds. Now type your own question above.</p>
-            <button type="button" className="base-button" onClick={closeSuggestion}>Close</button>
           </Notice>
         )}
       </div>

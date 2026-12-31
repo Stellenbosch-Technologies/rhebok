@@ -30,6 +30,16 @@ async function controlsText(page) {
   return page.$eval("[data-testid=entity-controls]", (el) => el.innerText);
 }
 
+async function namesAreDrawn(page) {
+  const [isOn, drawing] = await Promise.all([
+    page.$eval("[data-testid=toggle-entities]", (el) => el.checked),
+    page.$eval(".graph-drawing", (el) => el.getAttribute("aria-label")),
+  ]);
+  const areInTheDrawing = /\d+ names?/.test(drawing);
+  assert(isOn === areInTheDrawing, `the box and the drawing agree: ${isOn}, ${drawing}`);
+  return isOn;
+}
+
 export const tests = {
   "the graph names only entities that connect documents, and a filter widens it": async ({ page, sandbox, snap }) => {
     await indexEntityCorpus(sandbox);
@@ -46,8 +56,8 @@ export const tests = {
       assert(names(all).includes("Zelda Moorcroft"), `min_docs=1 returns the lone name: ${names(all)}`);
 
       await openTab(page, "Graph");
-      let text = await controlsText(page);
-      assert(text.includes(`Hide entities (${linked.entities.length})`), `the control counts the linked entities: ${text}`);
+      const text = await controlsText(page);
+      assert(text.includes(`Names (${linked.entities.length})`), `the control counts the linked names: ${text}`);
       await page.select("[data-testid=min-docs]", "1");
       await page.waitForFunction((n) => document.querySelector("[data-testid=entity-controls]").innerText.includes(`(${n})`), { timeout: 15_000 }, all.entities.length);
       await snap("graph-min-docs-1");
@@ -58,18 +68,17 @@ export const tests = {
     }
   },
 
-  "hide entities removes them from the graph": async ({ page, sandbox, snap }) => {
+  "names can be taken out of the graph": async ({ page, sandbox, snap }) => {
     sandbox.writeConfig(ENTITY_CONFIG);
     try {
       await page.reload({ waitUntil: "networkidle0" });
       await openTab(page, "Graph");
       const before = await controlsText(page);
-      assert(/Hide entities \(\d+\)/.test(before), `entities are shown by default: ${before}`);
+      assert(/Names \(\d+\)/.test(before) && (await namesAreDrawn(page)), `names are shown by default: ${before}`);
       await snap("graph-with-entities");
       await page.click("[data-testid=toggle-entities]");
-      const after = await controlsText(page);
-      assert(/Show entities \(\d+\)/.test(after), `the control now offers to show them: ${after}`);
-      assert((await page.$("[data-testid=min-docs]")) === null, "the minimum-documents filter hides with the entities");
+      assert(!(await namesAreDrawn(page)), "the names are gone from the drawing");
+      assert((await page.$("[data-testid=min-docs]")) === null, "the least number of notes goes with the names");
       await snap("graph-entities-hidden");
     } finally {
       sandbox.writeConfig();

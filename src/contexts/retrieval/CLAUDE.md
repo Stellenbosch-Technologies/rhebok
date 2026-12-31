@@ -55,7 +55,8 @@ compares values, writing 0.45 into `[weights]` does not opt MCP out; only
 surfaces. `/api/config` reports what each surface actually uses as
 `surface_weights` (`Config::weights_for`), because `effective` serializes the
 raw struct, where MCP's transcript reads as unset; the Settings tab shows it
-in an empty surface cell, marked "shipped default". The hook gate is calibrated together with the transcript weight
+in an empty surface cell, marked "A default of its own" (in the Mac app:
+"shipped default"). The hook gate is calibrated together with the transcript weight
 (see `default_threshold`), so do not change one without measuring the other.
 
 **Relevance has an additive writer now, and it must run before the

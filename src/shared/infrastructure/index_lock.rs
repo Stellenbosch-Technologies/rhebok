@@ -28,7 +28,7 @@ type FileId = (u64, u64);
 
 impl IndexLock {
     pub fn acquire(db: &std::path::Path) -> Option<IndexLock> {
-        let path = db.with_extension("lock");
+        let path = IndexLock::file(db);
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
@@ -114,7 +114,11 @@ impl IndexLock {
     }
 
     pub fn holder(db: &std::path::Path) -> Option<u32> {
-        pidfile_holder(&db.with_extension("lock"))
+        pidfile_holder(&IndexLock::file(db))
+    }
+
+    pub fn file(db: &std::path::Path) -> std::path::PathBuf {
+        db.with_extension("lock")
     }
 }
 

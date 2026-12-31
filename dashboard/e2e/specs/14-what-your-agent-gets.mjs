@@ -327,7 +327,7 @@ export const tests = {
     };
     await clickButton(page, "Index now");
     progress = busy(run.pid, 1);
-    await waitForText(page, "1/10 documents");
+    await waitForText(page, "1 of 10 files");
     let before = counted;
     progress = { idle: true };
     for (let i = 0; i < 2; i++) {
@@ -336,15 +336,15 @@ export const tests = {
     }
     assert((await panel()).includes("Indexing…"), `the run itself is not finished: ${await panel()}`);
     Object.assign(run, { finished: true, ok: true, code: 0 });
-    await waitForText(page, "Index finished.");
+    await waitForText(page, "Index finished");
     progress = busy(5002, 2);
-    await waitForText(page, "2/10 documents");
-    assert(!(await panel()).includes("Index finished."), `two opposite things: ${await panel()}`);
+    await waitForText(page, "2 of 10 files");
+    assert(!(await panel()).includes("Index finished"), `two opposite things: ${await panel()}`);
     before = counted;
     progress = { idle: true };
     await waitForCounts(before);
     await clickButton(page, "Index now");
-    await waitForText(page, "Index finished.");
+    await waitForText(page, "Index finished");
   },
 
   "Health follows an index run that another process takes over": async ({ page }) => {
@@ -362,7 +362,7 @@ export const tests = {
     await openTab(page, "Health");
     await clickButton(page, "Index now");
     await waitForText(page, "Indexing…");
-    await waitForText(page, "Index finished.", 10_000);
+    await waitForText(page, "Index finished", 10_000);
     await clickButton(page, "Index now");
   },
 
@@ -373,8 +373,8 @@ export const tests = {
     await searchFor(page, HORN);
     assert(!(await sentRows(page)).some((row) => row.includes("fog horn")), "nothing is known of the horn yet");
     await openTab(page, "Memories");
-    await clickButton(page, "New");
-    await page.type(".stays-in-view textarea", HORN);
+    await clickButton(page, "New memory");
+    await page.type(".memory-editor textarea", HORN);
     await clickButton(page, "Save");
     await waitForText(page, ", and 2 saved memories", 30_000);
     await openTab(page, "Search");

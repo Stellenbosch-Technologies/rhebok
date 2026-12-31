@@ -2971,13 +2971,59 @@ fn a_run_whose_process_died_unrecorded_reads_as_finished_and_unknown() {
 }
 
 #[test]
-fn a_running_process_keeps_its_run_unfinished_and_the_view_carries_no_started_at() {
+fn a_run_whose_pid_now_belongs_to_another_program_reads_as_finished_and_unknown() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("db");
+    for pid in [std::process::id(), 1] {
+        std::fs::write(
+            db.with_extension("indexrun"),
+            serde_json::json!({
+                "pid": pid, "reindex": false, "started_at": 1,
+                "finished": false, "ok": null, "code": null, "log": "x.log",
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let run = rhebok::contexts::corpus::index_runs::run_status(&db)
+            .run
+            .unwrap();
+        assert!(run.finished, "{run:?}");
+        assert_eq!((run.ok, run.code), (None, None));
+    }
+}
+
+struct StoppedOnDrop(std::process::Child);
+
+impl Drop for StoppedOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn a_process_that_looks_like_an_index(dir: &std::path::Path) -> StoppedOnDrop {
+    use std::os::unix::process::CommandExt;
+    std::fs::write(dir.join("index"), "read _\n").unwrap();
+    let child = std::process::Command::new("sh")
+        .arg0("rhebok")
+        .arg("index")
+        .current_dir(dir)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    StoppedOnDrop(child)
+}
+
+#[test]
+fn a_running_index_keeps_its_run_unfinished_and_the_view_carries_no_started_at() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("db");
+    let index = a_process_that_looks_like_an_index(dir.path());
+    let pid = index.0.id();
     std::fs::write(
         db.with_extension("indexrun"),
         serde_json::json!({
-            "pid": std::process::id(), "reindex": true, "started_at": 1,
+            "pid": pid, "reindex": true, "started_at": 1,
             "finished": false, "ok": null, "code": null, "log": "x.log",
         })
         .to_string(),
@@ -2989,7 +3035,7 @@ fn a_running_process_keeps_its_run_unfinished_and_the_view_carries_no_started_at
     assert_eq!(
         v,
         serde_json::json!({ "run": {
-            "pid": std::process::id(), "reindex": true, "finished": false,
+            "pid": pid, "reindex": true, "finished": false,
             "ok": null, "code": null, "log": "x.log",
         }})
     );
