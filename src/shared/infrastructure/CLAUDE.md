@@ -60,6 +60,36 @@ dropped index's name survives as dead bytes. So the `CALL` exclusion is not
 an optimisation to tune. `indexing_more_documents_prepares_no_new_statements`
 pins that the cache is used.
 
+**A `MENTIONS` edge written with `MERGE` costs more the more edges exist, so
+extracted mentions are written with `CREATE`.** `mention_entity` ran two
+statements per mention, a `MERGE` of the `Entity` and a `MERGE` of the edge, and
+the edge's `MERGE` is what slowed: on a synthetic store with six mentions per
+chunk it went from 116 to 87 chunks a second between 10,240 and 30,000 chunks,
+and on the EnterpriseRAG-Bench corpus (511,962 documents, 2.41 million chunks)
+the full extraction pass fell from 113 to 42 chunks a second in its first
+75,000 chunks, on course for about two days. Writing the entity alone ran at
+2,683 chunks a second and an edge `CREATE` stayed flat as the table grew.
+`IndexWriter::create_mentions_without_checking` is one statement per distinct
+mention, `MERGE` for the entity and `CREATE` for the edge, at 547 chunks a
+second over 30,720 synthetic chunks. It does not check for an edge that is already there, so
+only three callers may use it, each for a chunk that has no extracted edge
+yet: the full pass in `extract_everything`, which runs
+`clear_extracted_mentions` first; `mention_inserted`, which sees only chunks
+inserted in this run, a changed one after `delete_chunk` removed it with its edges; and `copy_snapshot`, which copies into an empty shadow.
+`mention_entity` keeps the checking `MERGE` for project mentions, which
+`resolve_links` writes again on every run. A caller that passes a chunk with
+edges already in place creates duplicates and nothing fails.
+`changing_the_extractor_re_extracts_without_embedding` catches the full pass
+without its clear, and `a_compacted_copy_keeps_every_mention_once` catches a
+copy that writes a mention twice. The extractor already returns one mention per
+key, so the writer's own de-duplication of a repeated mention is pinned only by
+`create_mentions_without_checking_links_each_entity_once_per_chunk_and_shares_it`.
+A single-threaded connection made these small writes about 1.5 to 2 times faster
+again (237 against 116 chunks a second with `mention_entity`, 650 against 442
+with the new writer), because lbug wakes its whole thread pool for every
+statement; that is not done here, because the same writer also runs the large
+scans of the pack build.
+
 **The pack build's memory peak is `all_rows_for_pack`, and lbug's buffer pool
 cannot be capped to fix it.** Every store opens with lbug's default pool, 80%
 of physical RAM (12.8 GB on a 16 GB machine), and the one query that reads every

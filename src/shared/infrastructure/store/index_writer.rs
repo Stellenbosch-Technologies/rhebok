@@ -607,6 +607,32 @@ impl IndexWriter {
         Ok(())
     }
 
+    pub fn create_mentions_without_checking<'a>(
+        &self,
+        chunk_id: &str,
+        mentions: impl IntoIterator<Item = (&'a str, &'a str)>,
+    ) -> Result<()> {
+        let mut written = std::collections::HashSet::new();
+        for (name, kind) in mentions {
+            let eid = format!("{kind}:{name}");
+            if !written.insert(eid.clone()) {
+                continue;
+            }
+            self.exec(
+                "MATCH (c:Chunk {id: $cid}) \
+                 MERGE (e:Entity {id: $eid}) ON CREATE SET e.name = $name, e.kind = $kind \
+                 CREATE (c)-[:MENTIONS]->(e)",
+                vec![
+                    ("cid", Value::String(chunk_id.to_string())),
+                    ("eid", Value::String(eid)),
+                    ("name", Value::String(name.to_string())),
+                    ("kind", Value::String(kind.to_string())),
+                ],
+            )?;
+        }
+        Ok(())
+    }
+
     pub fn clear_extracted_mentions(&self) -> Result<usize> {
         let mut cleared = 0;
         for kind in crate::shared::domain::entity_names::EXTRACTOR_KINDS {

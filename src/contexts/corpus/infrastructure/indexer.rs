@@ -615,9 +615,10 @@ fn uri_is_discoverable(cfg: &Config, uri: &str) -> bool {
 }
 
 fn mention_all(store: &IndexWriter, chunk_id: &str, mentions: &[Mention]) -> Result<()> {
-    mentions
-        .iter()
-        .try_for_each(|m| store.mention_entity(chunk_id, &m.name, m.kind))
+    store.create_mentions_without_checking(
+        chunk_id,
+        mentions.iter().map(|m| (m.name.as_str(), m.kind)),
+    )
 }
 
 pub(crate) fn open_live_index(cfg: &Config, embedder: Box<dyn Embedder>) -> Result<Indexer> {

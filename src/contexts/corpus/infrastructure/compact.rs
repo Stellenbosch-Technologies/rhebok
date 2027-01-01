@@ -69,7 +69,7 @@ pub fn copy_snapshot(dst: &IndexWriter, snap: &SourceSnapshot) -> Result<()> {
         s.link_documents(from, to, kind)
     })?;
     copy_in_batches(dst, &snap.mentions, |s, (chunk_id, name, kind)| {
-        s.mention_entity(chunk_id, name, kind)
+        s.create_mentions_without_checking(chunk_id, [(name.as_str(), kind.as_str())])
     })?;
     copy_in_batches(dst, &snap.derived_from, |s, (doc_id, domain)| {
         s.attach_source(doc_id, domain)

@@ -565,3 +565,35 @@ fn a_document_with_no_chunks_is_not_counted_as_eligible() {
     index(&idx, &[note("last", "The note that makes forty.")]);
     assert_eq!(idx.store().count_eligible_documents().unwrap(), minimum);
 }
+
+#[test]
+fn a_compacted_copy_keeps_every_mention_once() {
+    let src = tempfile::tempdir().unwrap();
+    let docs = vec![
+        note("a", "Graham Kendall reviewed the pooling design."),
+        note(
+            "b",
+            "Graham Kendall raised ticket ABC-123 about example.com.",
+        ),
+    ];
+    let before = {
+        let (idx, _) = indexer(src.path(), true);
+        index(&idx, &docs);
+        extracted_mentions(&idx)
+    };
+    assert!(before.len() >= 3, "{before:?}");
+
+    let snap = rhebok::contexts::corpus::read_source_for_test(&config(true), src.path()).unwrap();
+    let dst = tempfile::tempdir().unwrap();
+    let copy = IndexWriter::open(dst.path(), 4).unwrap();
+    rhebok::contexts::corpus::copy_snapshot(&copy, &snap).unwrap();
+
+    let mut after: Vec<_> = copy
+        .all_mentions_edges()
+        .unwrap()
+        .into_iter()
+        .filter(|(_, _, kind)| EXTRACTOR_KINDS.contains(&kind.as_str()))
+        .collect();
+    after.sort();
+    assert_eq!(after, before);
+}
