@@ -135,6 +135,12 @@ impl TranscriptLoader {
                 Ok(v) => v,
                 Err(_) => continue,
             };
+            if v["type"]
+                .as_str()
+                .is_some_and(|t| t != "user" && t != "assistant")
+            {
+                continue;
+            }
             if project.is_empty() {
                 if let Some(c) = v["cwd"].as_str() {
                     project = c.to_string();
