@@ -233,4 +233,54 @@ mod tests {
             "repeated mention_entity calls must not accumulate duplicate MENTIONS edges"
         );
     }
+
+    #[test]
+    fn create_mentions_without_checking_links_each_entity_once_per_chunk_and_shares_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = IndexWriter::open(dir.path(), 4).unwrap();
+        let doc = Document::new(SourceType::Markdown, "file:///x.md", "X", "body");
+        store.upsert_document(&doc).unwrap();
+        let chunks: Vec<Chunk> = (0..2)
+            .map(|ord| Chunk {
+                id: Chunk::id(&doc.id, ord),
+                doc_id: doc.id.clone(),
+                ord,
+                text: "hello".into(),
+                embed_text: format!("hello {ord}"),
+                heading_path: "".into(),
+                page_no: None,
+            })
+            .collect();
+        store
+            .insert_chunks(&doc.id, &chunks, &[Vec::new(), Vec::new()])
+            .unwrap();
+
+        store
+            .create_mentions_without_checking(
+                &chunks[0].id,
+                [("Alice", "name"), ("Bob", "name"), ("Alice", "name")],
+            )
+            .unwrap();
+        store
+            .create_mentions_without_checking(&chunks[1].id, [("Alice", "name")])
+            .unwrap();
+
+        let mut edges = store.all_mentions_edges().unwrap();
+        edges.sort();
+        let edge =
+            |chunk: &Chunk, name: &str| (chunk.id.clone(), name.to_string(), "name".to_string());
+        let mut expected = vec![
+            edge(&chunks[0], "Alice"),
+            edge(&chunks[0], "Bob"),
+            edge(&chunks[1], "Alice"),
+        ];
+        expected.sort();
+        assert_eq!(edges, expected);
+        let entities = store
+            .exec("MATCH (e:Entity) RETURN count(e)", vec![])
+            .unwrap()
+            .next()
+            .and_then(|row| row.first().and_then(as_i64));
+        assert_eq!(entities, Some(2), "both chunks must share one Alice node");
+    }
 }
