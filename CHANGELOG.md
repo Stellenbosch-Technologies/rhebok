@@ -46,6 +46,16 @@
   If the server does not answer, the results keep their usual order and rhebok
   says so. See [Reranking](docs/configuration.md#reranking).
 
+### Measuring
+
+- **`rhebok bench` says why a question missed.** For the prompt hook's tier it
+  now shows what came first instead of the answer, such as a note in the same
+  folder, an overview note or a PDF from elsewhere, next to how often that would
+  happen by chance. It also looks for hubs, chunks that come back whatever the
+  question is, and lists the documents that reach the top five for questions they
+  do not answer. Ranking is unchanged. See "Why a question missed" in
+  [docs/configuration.md](docs/configuration.md).
+
 ### Memory
 
 - **One session no longer stops the others from being distilled.** Automatic

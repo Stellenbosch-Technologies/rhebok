@@ -2,6 +2,7 @@ pub mod audit;
 pub mod corpus_view;
 pub mod footprint;
 pub mod golden_file;
+pub mod measure_hubs;
 pub mod measure_memory;
 pub mod measure_several;
 pub mod report_file;

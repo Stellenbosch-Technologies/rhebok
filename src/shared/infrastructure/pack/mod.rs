@@ -384,15 +384,8 @@ impl Pack {
         let Some(scope) = scope else {
             return self.search(q, k, efs);
         };
-        let Some(vecs) = &self.vecs else {
-            return Ok(Vec::new());
-        };
-        let found = if scope.len() <= EXACT_SCOPE_ROWS {
-            vecs.exact(q, k, scope.iter())?
-        } else {
-            vecs.search_filtered(q, k, efs, |row| scope.contains(row))?
-        };
-        let mut hits: Vec<(Record, f32)> = found
+        let mut hits: Vec<(Record, f32)> = self
+            .nearest_rows(q, k, efs, scope)?
             .into_iter()
             .map(|(row, sim)| Ok((self.hydrate(row)?, sim)))
             .collect::<Result<Vec<_>>>()?;
@@ -402,6 +395,23 @@ impl Pack {
                 .then_with(|| a.0.chunk_id.cmp(&b.0.chunk_id))
         });
         Ok(hits)
+    }
+
+    pub fn nearest_rows(
+        &self,
+        q: &[f32],
+        k: usize,
+        efs: usize,
+        scope: &scope::RowSet,
+    ) -> Result<Vec<(usize, f32)>> {
+        let Some(vecs) = &self.vecs else {
+            return Ok(Vec::new());
+        };
+        if scope.len() <= EXACT_SCOPE_ROWS {
+            vecs.exact(q, k, scope.iter())
+        } else {
+            vecs.search_filtered(q, k, efs, |row| scope.contains(row))
+        }
     }
 
     pub fn bm25_in(

@@ -1121,6 +1121,44 @@ the next three documents as well, below the relevance gate or not. A warning
 under the table says when searches ran out of time or there were fewer than
 three more documents to add.
 
+### Why a question missed
+
+Under the recall table, `rhebok bench` prints two sections for the prompt
+hook's tier. They only measure; neither changes how rhebok ranks.
+
+**What comes first.** For every question whose first result was not the
+answer, the table says where that result sits relative to the answer: in the
+same folder, in an overview note or a folder up to two levels above, in a
+folder up to two levels below, or elsewhere, by document type. An overview note
+is a `README`, `index`, `_index` or `overview` file, or a note named after its
+folder. Session transcripts and saved memories have rows of their own. `and
+lost` counts the questions whose answer was not in the top five documents
+either. `by chance` is how many first places each kind would take if a wrong
+chunk were drawn from your index at random. A kind far above its chance count is
+one that rhebok confuses with the answer; a large count near it may only mean
+that you have many such documents.
+
+**Hubs.** A hub is a chunk that is near everything, so it comes back whatever
+the question is. The bench takes up to 5,000 chunks, spread evenly over the
+index, and finds the 10 nearest neighbours of each. Skewness says how unevenly
+chunks come back, and `never returned` is the share that no chunk asked for. A
+sample leaves some chunks out by luck alone, so both have a `by chance` column
+to read them against. A chunk is a hub when it comes back more than two standard
+deviations above the average. `first results that are hubs` then compares
+questions that got a wrong first result with questions that got the right one:
+hubs cost you answers only if the first share is clearly larger.
+
+The last list names up to five documents that reach the top five for three or
+more questions they do not answer, with the share of all chunks each one holds.
+A document can be a right answer that your golden set does not name, so look at
+it before you leave it out of the index.
+
+Every question's first result, its kind and the rank of its answer are in
+`bench-latest.json` beside your config. An index of 11 chunks or fewer, or one
+without vectors, has no hubs section.
+
+### When to add cases
+
 Keep adding cases as retrieval misses things. One caution: a recall figure
 belongs to the golden set AND the corpus it was measured against, so editing
 either makes the previous number incomparable. `rhebok bench` records a hash of

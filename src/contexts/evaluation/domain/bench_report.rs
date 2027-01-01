@@ -1,3 +1,5 @@
+use crate::contexts::evaluation::domain::first_result::FirstResultRow;
+use crate::contexts::evaluation::domain::hubs::HubReport;
 use crate::contexts::evaluation::domain::recall::AbsentRow;
 use sha2::{Digest, Sha256};
 
@@ -120,6 +122,10 @@ pub struct BenchReport {
     pub tiers: Vec<BenchTier>,
     #[serde(default)]
     pub several: Vec<SeveralRow>,
+    #[serde(default)]
+    pub first_results: Vec<FirstResultRow>,
+    #[serde(default)]
+    pub hubs: Option<HubReport>,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
