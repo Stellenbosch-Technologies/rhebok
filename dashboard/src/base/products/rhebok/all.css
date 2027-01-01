@@ -1,0 +1,4 @@
+/* Everything in one file: the shared base, then the colours and the drawings of this product. */
+@import "../../css/base.css";
+@import "./colours.css";
+@import "./covers.css";

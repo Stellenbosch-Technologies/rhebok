@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { describeError, getConfig, getStats, Stats } from "./api";
 import HealthTab from "./tabs/HealthTab";
 import GraphTab from "./tabs/GraphTab";
@@ -7,7 +7,8 @@ import MemoriesTab from "./tabs/MemoriesTab";
 import IntegrationsTab from "./tabs/IntegrationsTab";
 import SettingsTab, { SettingsRequest } from "./tabs/SettingsTab";
 import Onboarding from "./Onboarding";
-import { RhebokIcon } from "./Logo";
+import { Cover } from "./Cover";
+import { contents, tierOfAgent } from "./search/answer";
 import { sectionOf } from "./settings/model";
 
 const TABS = ["Graph", "Search", "Memories", "Integrations", "Health", "Settings"] as const;
@@ -31,6 +32,7 @@ function dismissSetup() {
 
 export default function App() {
   const [tab, setTab] = useState<Tab>("Graph");
+  const [setup, setSetup] = useState<"deciding" | "open" | "closed">("deciding");
   // Tabs mount on first visit and then STAY mounted, hidden by CSS.
   // Unmounting threw away everything the tab had loaded, so returning to Graph
   // re-ran `/api/graph` — a store open and a full-graph scan — and re-simulated
@@ -38,18 +40,41 @@ export default function App() {
   // user's search results and their place in the graph. Still lazy: a tab you
   // never open never fetches anything.
   const [seen, setSeen] = useState<Set<Tab>>(() => new Set<Tab>(["Graph"]));
+  const scrolledTo = useRef(new Map<Tab, number>());
+  const page = useRef<HTMLElement>(null);
   const show = (t: Tab) => {
+    if (setup === "closed") scrolledTo.current.set(tab, window.scrollY);
     setTab(t);
     setSeen((s) => (s.has(t) ? s : new Set(s).add(t)));
   };
+  const focusPage = () => {
+    if (!page.current) return;
+    page.current.tabIndex = -1;
+    page.current.focus({ preventScroll: true });
+  };
+  const keepFocusWhenPageChanges = () => {
+    if (document.activeElement === document.body || page.current?.contains(document.activeElement)) focusPage();
+  };
+  useLayoutEffect(() => {
+    if (page.current?.contains(document.activeElement)) focusPage();
+    window.scrollTo(0, setup === "open" ? 0 : (scrolledTo.current.get(tab) ?? 0));
+  }, [tab, setup]);
+  const openSetup = () => {
+    scrolledTo.current.set(tab, window.scrollY);
+    keepFocusWhenPageChanges();
+    setSetup("open");
+  };
   const [stats, setStats] = useState<Stats | null>(null);
   // Distinguishes "haven't loaded yet" from "tried and failed" — both leave
-  // `stats` null, but only one of them should ever read as a header that will
-  // never fill in. The header itself stays unobtrusive (no banner); Health
+  // `stats` null, but only one of them should ever read as counts that will
+  // never fill in. The counts themselves stay unobtrusive (no banner); Health
   // renders the message, from this same fetch rather than a second one.
   const [statsErr, setStatsErr] = useState<string | null>(null);
   const [memoryWrites, setMemoryWrites] = useState(0);
   const [indexRuns, setIndexRuns] = useState(0);
+  const [settingsSaves, setSettingsSaves] = useState(0);
+  const [agentChanges, setAgentChanges] = useState(0);
+  const onAgentsChanged = () => setAgentChanges((n) => n + 1);
   const [settingsRequest, setSettingsRequest] = useState<SettingsRequest | null>(null);
   const refreshStats = () =>
     getStats()
@@ -66,7 +91,6 @@ export default function App() {
     setSettingsRequest({ section: sectionOf(key), n: Date.now(), focus: key });
     show("Settings");
   };
-  const [setup, setSetup] = useState<"deciding" | "open" | "closed">("deciding");
   const [suggestion, setSuggestion] = useState<SearchSuggestion | null>(null);
   useEffect(() => {
     if (setup !== "deciding") return;
@@ -85,10 +109,12 @@ export default function App() {
   }, [stats, statsErr, setup]);
   const skipSetup = () => {
     dismissSetup();
+    keepFocusWhenPageChanges();
     setSetup("closed");
   };
   const finishSetup = (query: string) => {
     dismissSetup();
+    keepFocusWhenPageChanges();
     refreshStats();
     setIndexRuns((n) => n + 1);
     setSuggestion({ q: query, n: Date.now() });
@@ -100,83 +126,89 @@ export default function App() {
   useEffect(() => {
     refreshStats();
   }, []);
+  const counts = stats
+    ? contents(stats.documents, stats.chunks, Object.values(stats.memory).reduce((all, n) => all + n, 0))
+    : statsErr !== null ? "stats unavailable" : "";
   return (
-    <div className="h-screen flex flex-col">
-      <header className="h-14 bg-ground border-b border-line flex items-center gap-8 px-6 shrink-0">
-        <div className="flex items-center gap-2.5">
-          <RhebokIcon className="w-8 h-8" />
-          <span className="font-display font-medium text-[22px] tracking-[-0.02em]">Rhebok</span>
-        </div>
-        <nav className="flex gap-1 self-stretch">
-          {TABS.map((t) => (
-            <button key={t} onClick={() => { setSetup((s) => (s === "open" ? "closed" : s)); show(t); }}
-              className={`px-3 text-[15px] border-b-2 -mb-px ${t === tab && setup !== "open" ? "font-semibold text-ink border-sun" : "font-medium text-muted border-transparent hover:text-ink"}`}>
-              {t}
-            </button>
-          ))}
-        </nav>
-        <div className="grow" />
-        <span className="font-mono text-xs tracking-[0.06em] text-muted">
-          {stats ? `${stats.documents} docs · ${stats.chunks.toLocaleString()} chunks` : statsErr !== null ? "stats unavailable" : "—"}
-        </span>
-      </header>
-      <main className="grow p-4 min-h-0">
-        {setup === "deciding" && <p className="text-sm text-muted p-4">Loading…</p>}
-        {setup === "open" && <Onboarding onSkip={skipSetup} onDone={finishSetup} />}
-        {setup === "closed" && <>
-        {seen.has("Graph") && (
-          <div className={tab === "Graph" ? "h-full" : "hidden"}>
-            <GraphTab highlight={highlight} reloads={memoryWrites + indexRuns} onAddSource={openSources} onSetup={() => setSetup("open")} />
-          </div>
-        )}
-        {seen.has("Search") && (
-          <div className={tab === "Search" ? "h-full" : "hidden"}>
-            <SearchTab onHits={onHits} suggestion={suggestion} />
-          </div>
-        )}
-        {seen.has("Memories") && (
-          <div className={tab === "Memories" ? "h-full" : "hidden"}>
-            <MemoriesTab onWritten={() => setMemoryWrites((n) => n + 1)} />
-          </div>
-        )}
-        {seen.has("Integrations") && (
-          <div className={tab === "Integrations" ? "h-full" : "hidden"}>
-            <IntegrationsTab stats={stats} active={tab === "Integrations"} onOpenSources={openSources} />
-          </div>
-        )}
-        {seen.has("Health") && (
-          <div className={tab === "Health" ? "h-full" : "hidden"}>
-            {/* `active` stops the 2s progress poll while the tab is hidden —
-                staying mounted must not mean polling forever in the background. */}
-            <HealthTab
-              stats={stats}
-              err={statsErr}
-              active={tab === "Health"}
-              onOpenSetting={openSetting}
-              onOpenMemories={() => show("Memories")}
-              onStatsChanged={refreshStats}
-              onIndexed={() => {
-                refreshStats();
-                setIndexRuns((n) => n + 1);
-              }}
-            />
-          </div>
-        )}
-        {seen.has("Settings") && (
-          <div className={tab === "Settings" ? "h-full" : "hidden"}>
-            <SettingsTab
-              stats={stats}
-              request={settingsRequest}
-              onSaved={refreshStats}
-              onIndexed={() => {
-                refreshStats();
-                setIndexRuns((n) => n + 1);
-              }}
-            />
-          </div>
-        )}
-        </>}
-      </main>
+    <div className="base-app">
+      <div className="base-app-body">
+        <Cover tabs={TABS} current={setup === "open" ? null : tab} onOpen={(t) => { setSetup((s) => (s === "open" ? "closed" : s)); show(t); }} />
+        <main ref={page} onMouseDown={(e) => e.currentTarget.removeAttribute("tabindex")} className={setup === "closed" && tab === "Search" ? "base-sheet" : "base-sheet sheet-fills"}>
+          {setup === "deciding" && <p className="text-sm text-muted">Loading…</p>}
+          {setup === "open" && <div className="tab"><Onboarding onSkip={skipSetup} onDone={finishSetup} onAgentsChanged={onAgentsChanged} /></div>}
+          {setup === "closed" && <>
+          {seen.has("Graph") && (
+            <div className="tab tab-graph" hidden={tab !== "Graph"}>
+              <GraphTab highlight={highlight} reloads={memoryWrites + indexRuns} onAddSource={openSources} onSetup={openSetup} />
+            </div>
+          )}
+          {seen.has("Search") && (
+            <div className="tab" hidden={tab !== "Search"}>
+              <SearchTab
+                onHits={onHits}
+                suggestion={suggestion}
+                counts={counts}
+                active={tab === "Search"}
+                agentTier={tierOfAgent(stats)}
+                agentChanges={agentChanges + settingsSaves}
+                noteChanges={memoryWrites + indexRuns + settingsSaves}
+                nothingIndexed={stats?.documents === 0}
+                onOpenModel={() => openSetting("embed.model")}
+                onSetup={openSetup}
+              />
+            </div>
+          )}
+          {seen.has("Memories") && (
+            <div className="tab" hidden={tab !== "Memories"}>
+              <MemoriesTab
+                onWritten={() => {
+                  refreshStats();
+                  setMemoryWrites((n) => n + 1);
+                }}
+              />
+            </div>
+          )}
+          {seen.has("Integrations") && (
+            <div className="tab" hidden={tab !== "Integrations"}>
+              <IntegrationsTab stats={stats} active={tab === "Integrations"} onOpenSources={openSources} onAgentsChanged={onAgentsChanged} />
+            </div>
+          )}
+          {seen.has("Health") && (
+            <div className="tab" hidden={tab !== "Health"}>
+              {/* `active` stops the 2s progress poll while the tab is hidden —
+                  staying mounted must not mean polling forever in the background. */}
+              <HealthTab
+                stats={stats}
+                err={statsErr}
+                active={tab === "Health"}
+                onOpenSetting={openSetting}
+                onOpenMemories={() => show("Memories")}
+                onStatsChanged={refreshStats}
+                onAgentsChanged={onAgentsChanged}
+                onIndexed={() => {
+                  refreshStats();
+                  setIndexRuns((n) => n + 1);
+                }}
+              />
+            </div>
+          )}
+          {seen.has("Settings") && (
+            <div className="tab" hidden={tab !== "Settings"}>
+              <SettingsTab
+                stats={stats}
+                request={settingsRequest}
+                onSaved={() => refreshStats().then(() => setSettingsSaves((n) => n + 1))}
+                onIndexed={() => {
+                  refreshStats();
+                  setIndexRuns((n) => n + 1);
+                }}
+              />
+            </div>
+          )}
+          {tab !== "Search" && <p className="counts base-note base-quiet base-tabular">{counts}</p>}
+          </>}
+        </main>
+      </div>
     </div>
   );
 }

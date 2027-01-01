@@ -90,10 +90,10 @@ fn superseded_line(h: &Hit) -> String {
 /// A hit the budget can only take PART of still counts as admitted: its text is
 /// in the prompt, truncated, which is a thing the reader was shown rather than
 /// a thing that was dropped.
-fn walk_budget(hits: &[Hit], max_tokens: usize, mut emit: impl FnMut(&str)) -> usize {
+fn walk_budget(hits: &[Hit], max_tokens: usize, mut emit: impl FnMut(&str)) -> Admitted {
     let budget_bytes = (max_tokens * 4).saturating_sub(framing_bytes());
     let mut used = 0usize;
-    let mut admitted = 0usize;
+    let mut admitted = Admitted::default();
 
     for h in hits {
         let entry = entry_for(h);
@@ -101,27 +101,38 @@ fn walk_budget(hits: &[Hit], max_tokens: usize, mut emit: impl FnMut(&str)) -> u
             let room = budget_bytes.saturating_sub(used);
             if room > 200 {
                 emit(&entry[..entry.floor_char_boundary(room)]);
-                admitted += 1;
+                admitted.count += 1;
+                admitted.last_is_cut = true;
             }
             break;
         }
         used += entry.len();
         emit(&entry);
-        admitted += 1;
+        admitted.count += 1;
     }
     admitted
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Admitted {
+    pub count: usize,
+    pub last_is_cut: bool,
 }
 
 /// The rendered body, and how many hits the budget admitted.
 pub fn fit_to_budget(hits: &[Hit], max_tokens: usize) -> (String, usize) {
     let mut body = String::new();
     let admitted = walk_budget(hits, max_tokens, |e| body.push_str(e));
-    (body, admitted)
+    (body, admitted.count)
 }
 
 /// How many of `hits` the budget admits — the same walk as `fit_to_budget`,
 /// without building the body a counter would only discard.
 pub fn admitted_by_budget(hits: &[Hit], max_tokens: usize) -> usize {
+    admission(hits, max_tokens).count
+}
+
+pub fn admission(hits: &[Hit], max_tokens: usize) -> Admitted {
     walk_budget(hits, max_tokens, |_| {})
 }
 
@@ -225,6 +236,18 @@ mod tests {
              (superseded)\n\
              > Never comment code unless asked.\n"
         );
+    }
+
+    #[test]
+    fn a_hit_that_fits_only_in_part_is_admitted_and_marked_as_cut() {
+        let mut long = base_hit("file:///n/long.md");
+        long.text = "x ".repeat(5_000);
+        let hits = [base_hit("file:///n/short.md"), long];
+        let cut = admission(&hits, 400);
+        assert_eq!((cut.count, cut.last_is_cut), (2, true));
+        let whole = admission(&hits[..1], 400);
+        assert_eq!((whole.count, whole.last_is_cut), (1, false));
+        assert_eq!(admission(&[], 400), Admitted::default());
     }
 
     #[test]

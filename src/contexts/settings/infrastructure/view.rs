@@ -3,6 +3,7 @@ use crate::contexts::settings::check::check;
 use crate::contexts::settings::edit::{etag_of, read_document};
 use crate::shared::domain::config::{Config, Surface};
 use crate::shared::infrastructure::env_file::{self, MODEL_VAR, TOKEN_VAR, URL_VAR};
+use crate::shared::infrastructure::project_scopes::all_projects;
 use anyhow::Result;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -126,6 +127,7 @@ pub fn view(config_path: &Path) -> Result<Value> {
             "hook": json_of(&cfg.weights_for(Surface::Hook))?,
             "mcp": json_of(&cfg.weights_for(Surface::Mcp))?,
         },
+        "has_projects": !all_projects(&cfg).is_empty(),
         "file": file,
         "defaults": defaults,
         "errors": text.as_deref().map(check).unwrap_or_default(),

@@ -293,7 +293,7 @@ export default function SettingsTab({
                   await load(false);
                 }}
                 disabled={locked}
-                className="text-xs font-semibold text-white bg-warn rounded-md px-2.5 py-1.5 shrink-0"
+                className="text-xs font-semibold text-on-danger bg-danger rounded-md px-2.5 py-1.5 shrink-0"
               >
                 Reload (discard mine)
               </button>
@@ -333,7 +333,7 @@ export default function SettingsTab({
                   <button
                     onClick={() => runner.start(true)}
                     disabled={busy(runner)}
-                    className="px-3 py-1.5 bg-warn text-white rounded-md text-xs font-semibold disabled:opacity-50 shrink-0"
+                    className="px-3 py-1.5 bg-danger text-on-danger rounded-md text-xs font-semibold disabled:opacity-50 shrink-0"
                   >
                     Start full re-index
                   </button>
@@ -401,7 +401,7 @@ export default function SettingsTab({
           <div className="h-2 shrink-0" />
         </div>
         {dirtyCount > 0 && (
-          <div className="shrink-0 bg-surface border border-line rounded-lg px-4 py-3 flex flex-col gap-3 shadow-[0_-4px_16px_rgba(46,54,60,0.14)]" data-testid="save-bar">
+          <div className="stays-below shrink-0 bg-surface border border-line rounded-lg px-4 py-3 flex flex-col gap-3 shadow-[0_-4px_16px_rgba(46,54,60,0.14)]" data-testid="save-bar">
             {preview && (
               <div className="flex flex-col gap-1.5 max-h-[240px] overflow-auto" data-testid="diff-preview">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">This will be written to config.toml</span>
@@ -448,7 +448,7 @@ export default function SettingsTab({
                   <button
                     onClick={save}
                     disabled={locked || checking || blocking.length > 0 || unparseable}
-                    className="px-4 py-2 bg-accent text-white rounded-md text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="px-4 py-2 bg-accent text-on-accent rounded-md text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {saving ? "Saving…" : "Write config.toml"}
                   </button>
@@ -457,7 +457,7 @@ export default function SettingsTab({
                 <button
                   onClick={() => setPreview(true)}
                   disabled={locked || checking || blocking.length > 0 || unparseable}
-                  className="px-4 py-2 bg-accent text-white rounded-md text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="px-4 py-2 bg-accent text-on-accent rounded-md text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   Save
                 </button>

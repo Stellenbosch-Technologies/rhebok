@@ -21,16 +21,16 @@ export type Stats = {
   memory: Record<string, number>;
 };
 export type IndexPhase = "index" | "ocr_recognize" | "ocr_index";
-export type Progress = { idle?: boolean; phase?: IndexPhase; pct?: number; docs_done?: number; docs_total?: number; chunks?: number; eta_s?: number };
+export type Progress = { idle?: boolean; pid?: number; phase?: IndexPhase; pct?: number; docs_done?: number; docs_total?: number; chunks?: number; eta_s?: number };
 export type UpdateStatus = { pid: number; started_at: number; from: string; to: string | null; phase: string; message: string; done: boolean; ok: boolean | null };
 export type VersionInfo = { pid: number; installed: string; latest: string | null; url: string | null; checked_at: number | null; error: string | null; no_release: boolean; update_available: string | null; update: UpdateStatus | null };
-export type HitSummary = { chunk_id: string; doc_id: string; title: string; source_type: string; relevance: number; score: number; heading: string; excerpt: string; memory_kind?: string | null };
+export type HitSummary = { chunk_id: string; doc_id: string; title: string; source_type: string; relevance: number; score: number; heading: string; excerpt: string; memory_kind?: string | null; memory_project?: string | null; superseded: boolean; superseded_by: string | null };
 /// `fused` is everything that cleared the relevance gate and survived
 /// diversity selection; `injected` is the subset of those chunk ids the
 /// surface's token budget actually admits — what the prompt hook really
 /// sends. They are not the same list: see `Retriever::search_explained`.
 export type RareBoost = { chunk_id: string; unboosted: number; boosted: number; share: number };
-export type Explain = { stages: { name: string; hits: HitSummary[] }[]; fused: HitSummary[]; threshold: number; injected: string[]; degraded: boolean; elapsed_ms: number; error?: string; rare_terms?: [string, number][]; boosts?: RareBoost[]; entities?: string[] };
+export type Explain = { stages: { name: string; hits: HitSummary[] }[]; fused: HitSummary[]; threshold: number; injected: string[]; cut?: string | null; words_needed?: number; degraded: boolean; elapsed_ms: number; error?: string; rare_terms?: [string, number][]; boosts?: RareBoost[]; entities?: string[]; vectors_unavailable?: string | null; memory_unavailable?: string | null };
 export type GraphNode = { id: string; title: string; source_type: string; chunks: number; inbound: number; memory_kind?: string; memory_id?: string; agent?: string };
 export const AGENT_NAME: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex" };
 export type GraphEdge = { from: string; to: string; kind: string };
@@ -237,6 +237,7 @@ export type Settings = {
   index_transcripts: boolean; index_codex_sessions: boolean; index_transcripts_max_age_days: number | null; ignore: string[];
   hook: SurfaceSettings; mcp: SurfaceSettings; embed: EmbedSettings; sources: string[];
   weights: WeightSettings; pdf: PdfSettings; memory: MemorySettings; update: { check: boolean }; backup: BackupSettings;
+  prehook: { injector: "mod" | "command" | "off" };
 };
 
 export type SecretState = "set" | "unset";
@@ -257,6 +258,7 @@ export type ConfigState = {
   path: string; exists: boolean; etag: string;
   effective: Settings; file: TomlTable | null; defaults: Settings;
   surface_weights: { hook: WeightSettings; mcp: WeightSettings };
+  has_projects: boolean;
   errors: FieldError[];
   secrets: { "embed.token": SecretState; "backup.key": SecretState; "backup.drive_token": SecretState };
   env_overrides: EnvOverride[];
@@ -365,7 +367,7 @@ export const getIndexRun = () => j<{ run: IndexRun | null }>("/api/index");
 export const PALETTE = {
   note: "#F2D6AC", session: "#9FB8CC", tag: "#E56936", entity: "#D4B85A",
   memory: "#D47A92", project: "#A39C8C",
-  accent: "#983B15", sun: "#E56936", ink: "#2E363C", muted: "#57534A", line: "#D6B88A",
+  sun: "#E56936", ink: "#2E363C", muted: "#57534A", line: "#D6B88A",
   viewport: "#2E363C", viewportLine: "#525C62", viewportText: "#F5DAB0",
 };
 export const MEMORY_SHADE: Record<string, string> = {

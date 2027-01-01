@@ -5,10 +5,10 @@ export type IndexState =
   | { phase: "idle" }
   | { phase: "starting"; reindex: boolean }
   | { phase: "running"; reindex: boolean; pid: number; progress: Progress }
-  | { phase: "done"; reindex: boolean }
-  | { phase: "failed"; reason: string };
+  | { phase: "done"; reindex: boolean; pid: number }
+  | { phase: "failed"; reason: string; pid?: number };
 
-export type IndexRunner = { state: IndexState; start: (reindex: boolean) => void };
+export type IndexRunner = { state: IndexState; start: (reindex: boolean) => void; forget: () => void };
 
 function reason(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -27,18 +27,19 @@ export function useIndexRunner(onFinished: () => void): IndexRunner {
       try {
         const [progress, { run }] = await Promise.all([getProgress(), getIndexRun()]);
         if (stopped) return;
-        if (run && run.pid === pid && run.finished) {
+        if (run?.finished) {
           stopped = true;
-          if (run.ok) setState({ phase: "done", reindex: run.reindex });
+          if (run.ok) setState({ phase: "done", reindex: run.reindex, pid: run.pid });
           else
             setState({
               phase: "failed",
+              pid: run.pid,
               reason: `The index failed: rhebok index exited${run.code === null ? " on a signal" : ` with code ${run.code}`}; its output is in ${run.log}`,
             });
           finished.current();
           return;
         }
-        setState((s) => (s.phase === "running" && s.pid === pid ? { ...s, progress } : s));
+        setState((s) => (s.phase === "running" && s.pid === pid ? { ...s, pid: run?.pid ?? pid, progress } : s));
       } catch {
         return;
       }
@@ -62,7 +63,9 @@ export function useIndexRunner(onFinished: () => void): IndexRunner {
       .catch((e) => setState({ phase: "failed", reason: `Not started: ${reason(e)}` }));
   };
 
-  return { state, start };
+  const forget = () => setState({ phase: "idle" });
+
+  return { state, start, forget };
 }
 
 export function IndexStatus({ runner }: { runner: IndexRunner }) {
@@ -88,7 +91,7 @@ export function IndexStatus({ runner }: { runner: IndexRunner }) {
   if (s.phase === "done")
     return (
       <div className="rounded-md px-3 py-2 text-sm bg-accent-soft text-accent" role="status">
-        {s.reindex ? "Full re-index finished." : "Index finished."} The header counts and the graph are refreshed.
+        {s.reindex ? "Full re-index finished." : "Index finished."} The counts and the graph are refreshed.
       </div>
     );
   return (

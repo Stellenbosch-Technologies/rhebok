@@ -20,7 +20,7 @@ export const CAPABILITIES: [keyof AgentCapabilities, string][] = [
 ];
 
 export const primaryButton =
-  "px-3.5 py-1.5 bg-accent text-white rounded-md text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed";
+  "px-3.5 py-1.5 bg-accent text-on-accent rounded-md text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed";
 export const secondaryButton =
   "px-3 py-1.5 text-xs font-semibold text-accent bg-accent-soft border border-line rounded-md disabled:opacity-50 disabled:cursor-not-allowed";
 const dangerButton =

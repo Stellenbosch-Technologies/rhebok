@@ -26,7 +26,7 @@ function NoDocuments({ onAddSource, onSetup }: { onAddSource: () => void; onSetu
         <span className="font-semibold text-viewport-text">No documents indexed yet</span>
         <span>The graph is drawn from the folders rhebok indexes. Add one and index it to see your notes here.</span>
         <div className="flex items-center gap-2">
-          <button onClick={onSetup} className="px-4 py-2 bg-accent text-white rounded-md text-sm font-semibold">
+          <button onClick={onSetup} className="px-4 py-2 bg-accent text-on-accent rounded-md text-sm font-semibold">
             Open guided setup
           </button>
           <button onClick={onAddSource} className="px-4 py-2 border border-viewport-line text-viewport-text rounded-md text-sm font-semibold">
@@ -332,7 +332,7 @@ export default function GraphTab({
               ctx.stroke();
             }
             if (globalScale < LABEL_ZOOM) return;
-            ctx.font = `${11 / globalScale}px "Source Sans 3", sans-serif`;
+            ctx.font = `${11 / globalScale}px "IBM Plex Sans", sans-serif`;
             ctx.textAlign = "center";
             ctx.textBaseline = "top";
             ctx.fillStyle = PALETTE.viewportText;

@@ -1,0 +1,13 @@
+/* Made by build.mjs from icons/. Do not edit. */
+/* The same icons as files, for a site whose security rule forbids data: pictures. Load it after base.css or all.css. */
+[data-status="blocked"] { --base-icon: url("../icons/blocked.svg"); }
+[data-status="failed"] { --base-icon: url("../icons/failed.svg"); }
+[data-status="review"] { --base-icon: url("../icons/review.svg"); }
+[data-status="awaiting"] { --base-icon: url("../icons/awaiting.svg"); }
+[data-status="running"] { --base-icon: url("../icons/running.svg"); }
+[data-status="approval"] { --base-icon: url("../icons/approval.svg"); }
+[data-status="ready"] { --base-icon: url("../icons/ready.svg"); }
+[data-status="draft"] { --base-icon: url("../icons/draft.svg"); }
+[data-status="done"] { --base-icon: url("../icons/done.svg"); }
+[data-status="permitted"] { --base-icon: url("../icons/permitted.svg"); }
+[data-status="not-permitted"] { --base-icon: url("../icons/not-permitted.svg"); }

@@ -163,7 +163,7 @@ export const tests = {
       { timeout: 30_000 },
     );
     await waitForText(page, "Index finished", 120_000);
-    await waitForText(page, `${sandbox.corpusDocuments() + 1} docs`, 10_000);
+    await waitForText(page, `${sandbox.corpusDocuments() + 1} notes with`, 10_000);
   },
 
   "a hand edit made while the page is open is a conflict, and keep editing saves on top": async ({ page, sandbox }) => {

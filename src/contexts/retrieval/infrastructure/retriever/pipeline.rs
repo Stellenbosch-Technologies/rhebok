@@ -184,10 +184,9 @@ impl<'a> Pipeline<'a> {
         if !self.profile.bm25 {
             return Ok(());
         }
-        let own = self.main.matching(self.query, self.profile)?;
+        let first = lists.len();
+        lists.push((DIRECT_WEIGHT, self.main.matching(self.query, self.profile)?));
         self.report.stages_run.push("bm25");
-        self.show("bm25", &own);
-        lists.push((DIRECT_WEIGHT, own));
         let mounts = self.mounts.iter().map(|m| m as &dyn SearchIndex);
         let memory = self.memory.iter().map(|m| m as &dyn SearchIndex);
         for index in mounts.chain(memory) {
@@ -196,6 +195,7 @@ impl<'a> Pipeline<'a> {
                 lists.push((DIRECT_WEIGHT, found));
             }
         }
+        self.show("bm25", lists[first..].iter().flat_map(|(_, found)| found));
         Ok(())
     }
 
@@ -412,11 +412,11 @@ impl<'a> Pipeline<'a> {
         over
     }
 
-    fn show(&mut self, name: &'static str, hits: &[Hit]) {
+    fn show<'h>(&mut self, name: &'static str, hits: impl IntoIterator<Item = &'h Hit>) {
         if let Some(trace) = self.trace.as_deref_mut() {
             trace.push(StageTrace {
                 name,
-                hits: hits.iter().map(summarize).collect(),
+                hits: hits.into_iter().map(summarize).collect(),
             });
         }
     }

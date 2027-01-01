@@ -16,8 +16,6 @@
   "license": "AGPL-3.0-only",
   "type": "module",
   "dependencies": {
-    "@fontsource/ibm-plex-mono": "^5.3.2",
-    "@fontsource/source-sans-3": "^5.3.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-force-graph-2d": "^1.29.4",

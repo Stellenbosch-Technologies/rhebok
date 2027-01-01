@@ -1,0 +1,45 @@
+/* Made by build.mjs from tokens.json. Do not edit. */
+
+[data-product="rhebok"] {
+  --base-cover: #F3D9AC;
+  --base-on-cover: #2E363C;
+  --base-on-cover-quiet: #4A4A42;
+  --base-accent: #9A4310;
+  --base-action: #9A4310;
+  --base-on-accent: #FFFFFF;
+  --base-soft: #F8E3D3;
+  --base-canvas: #F3F3ED;
+  --base-page: #FBFBF7;
+  --base-raised: #FFFFFF;
+  --base-quiet: #E9EBE3;
+  --base-line: #DDE1D8;
+  --base-line-strong: #C3CABF;
+  --base-art-line: #6B6250;
+  --base-art-dot: #2E363C;
+  --base-art-hot: #DC5B2B;
+  --base-art-page-line: #A8A596;
+  --base-art-page-dot: #2E363C;
+  --base-art-page-hot: #DC5B2B;
+}
+
+@supports (color: light-dark(#000, #fff)) {
+  [data-product="rhebok"] {
+    --base-cover: light-dark(#F3D9AC, #262D32);
+    --base-on-cover: light-dark(#2E363C, #F2D6AC);
+    --base-on-cover-quiet: light-dark(#4A4A42, #C3B094);
+    --base-accent: light-dark(#9A4310, #F0A06F);
+    --base-action: light-dark(#9A4310, #F0A06F);
+    --base-on-accent: light-dark(#FFFFFF, #14181B);
+    --base-soft: light-dark(#F8E3D3, #40291B);
+    --base-canvas: light-dark(#F3F3ED, #14181B);
+    --base-page: light-dark(#FBFBF7, #1C2226);
+    --base-raised: light-dark(#FFFFFF, #252C31);
+    --base-quiet: light-dark(#E9EBE3, #283036);
+    --base-line: light-dark(#DDE1D8, #343D43);
+    --base-line-strong: light-dark(#C3CABF, #4A555C);
+    --base-art-line: light-dark(#6B6250, #8D8470);
+    --base-art-dot: light-dark(#2E363C, #F2D6AC);
+    --base-art-page-line: light-dark(#A8A596, #5C676D);
+    --base-art-page-dot: light-dark(#2E363C, #F2D6AC);
+  }
+}

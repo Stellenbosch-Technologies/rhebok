@@ -318,6 +318,7 @@
         "threshold": 0.7
       }
     },
+    "has_projects": false,
     "path": "<root>/config.toml",
     "secrets": {
       "backup.drive_token": "unset",

@@ -234,7 +234,6 @@ fn content_type_for(path: &str) -> &'static str {
         Some("png") => "image/png",
         Some("webp") => "image/webp",
         Some("woff2") => "font/woff2",
-        Some("woff") => "font/woff",
         Some("txt") => "text/plain; charset=utf-8",
         _ => "text/html",
     }
@@ -276,7 +275,6 @@ mod tests {
         assert_eq!(content_type_for("icon.png"), "image/png");
         assert_eq!(content_type_for("icon.webp"), "image/webp");
         assert_eq!(content_type_for("font.woff2"), "font/woff2");
-        assert_eq!(content_type_for("font.woff"), "font/woff");
         assert_eq!(content_type_for("license.txt"), "text/plain; charset=utf-8");
         assert_eq!(content_type_for("index.html"), "text/html");
         assert_eq!(content_type_for("settings"), "text/html");

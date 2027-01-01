@@ -2,6 +2,7 @@
   "body": {
     "bm25_unavailable": null,
     "boosts": [],
+    "cut": null,
     "degraded": false,
     "elapsed_ms": "<n>",
     "entities": [],
@@ -12,9 +13,12 @@
         "excerpt": "# Alpha\n\n## Pooling\n\nPgBouncer runs in transaction mode.",
         "heading": "Pooling",
         "memory_kind": null,
+        "memory_project": null,
         "relevance": 1.0,
         "score": 0.032786883413791656,
         "source_type": "markdown",
+        "superseded": false,
+        "superseded_by": null,
         "title": "Alpha"
       }
     ],
@@ -32,9 +36,12 @@
             "excerpt": "# Alpha\n\n## Pooling\n\nPgBouncer runs in transaction mode.",
             "heading": "Pooling",
             "memory_kind": null,
+            "memory_project": null,
             "relevance": 1.0,
             "score": 1.0,
             "source_type": "markdown",
+            "superseded": false,
+            "superseded_by": null,
             "title": "Alpha"
           }
         ],
@@ -48,9 +55,12 @@
             "excerpt": "# Alpha\n\n## Pooling\n\nPgBouncer runs in transaction mode.",
             "heading": "Pooling",
             "memory_kind": null,
+            "memory_project": null,
             "relevance": 0.0,
             "score": 0.5753642320632935,
             "source_type": "markdown",
+            "superseded": false,
+            "superseded_by": null,
             "title": "Alpha"
           }
         ],
@@ -64,9 +74,12 @@
             "excerpt": "# Alpha\n\n## Pooling\n\nPgBouncer runs in transaction mode.",
             "heading": "Pooling",
             "memory_kind": null,
+            "memory_project": null,
             "relevance": 1.0,
             "score": 0.032786883413791656,
             "source_type": "markdown",
+            "superseded": false,
+            "superseded_by": null,
             "title": "Alpha"
           }
         ],
@@ -74,7 +87,8 @@
       }
     ],
     "threshold": 0.6600000262260437,
-    "vectors_unavailable": null
+    "vectors_unavailable": null,
+    "words_needed": 4
   },
   "status": 200
 }

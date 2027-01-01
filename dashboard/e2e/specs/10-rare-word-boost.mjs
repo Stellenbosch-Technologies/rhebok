@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { assert, openTab } from "../helpers.mjs";
+import { assert, openStages, searchFor } from "../helpers.mjs";
 
 export const fresh = true;
 
@@ -19,22 +19,16 @@ async function indexLargeCorpus(sandbox) {
   await sandbox.run("index");
 }
 
-async function search(page) {
-  await openTab(page, "Search");
-  const input = await page.waitForSelector('input[placeholder^="Search your knowledge base"]');
-  await input.click({ count: 3 });
-  await input.type(QUERY);
-  await page.keyboard.press("Enter");
-}
-
 export const tests = {
   "a search with the boost on names the rare word and the hit it lifted": async ({ page, sandbox, snap }) => {
     await indexLargeCorpus(sandbox);
     sandbox.writeConfig("\n[hook.weights]\nrare_word = 0.5\n");
     try {
       await page.reload({ waitUntil: "networkidle0" });
-      await search(page);
-      await page.waitForSelector("[data-testid=rare-terms]", { timeout: 15_000 });
+      await searchFor(page, QUERY);
+      const lifted = await page.$$eval("[data-hit]", (hits) => hits.map((h) => h.innerText).filter((t) => t.includes("Rare words in your question lifted it.")));
+      assert(lifted.length === 1 && /kestrelwick/i.test(lifted[0]), `the list says which note a rare word lifted: ${JSON.stringify(lifted)}`);
+      await openStages(page);
       const terms = await page.$eval("[data-testid=rare-terms]", (el) => el.innerText);
       assert(/kestrelwick/i.test(terms), `the rare word is listed: ${terms}`);
       await page.waitForSelector("[data-testid=boost-note]", { timeout: 15_000 });
@@ -42,7 +36,7 @@ export const tests = {
         notes.map((n) => ({
           note: n.innerText,
           card: n.parentElement.innerText,
-          shown: [...n.parentElement.querySelectorAll("span.font-mono")].map((e) => e.innerText.trim()).find((t) => /^\d\.\d{3}$/.test(t)),
+          shown: n.parentElement.querySelector("[data-relevance]").innerText.trim(),
         })));
       assert(cards.length > 0, "a boosted hit carries a note");
       for (const c of cards) {
@@ -64,8 +58,10 @@ export const tests = {
   "a search with the boost off shows no rare-word panel": async ({ page, sandbox, snap }) => {
     sandbox.writeConfig();
     await page.reload({ waitUntil: "networkidle0" });
-    await search(page);
-    await page.waitForSelector("[data-testid=fused-column]", { timeout: 15_000 });
+    await searchFor(page, QUERY);
+    const list = await page.$$eval("[data-hit]", (hits) => hits.map((h) => h.innerText).join("\n"));
+    assert(!list.includes("lifted"), `no note is lifted while the boost is off:\n${list}`);
+    await openStages(page);
     assert((await page.$("[data-testid=rare-terms]")) === null, "no rare-word panel while the boost is off");
     assert((await page.$("[data-testid=boost-note]")) === null, "no boost note while the boost is off");
     await snap("unboosted");

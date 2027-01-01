@@ -1,22 +1,7 @@
-import { assert, openTab, waitForText } from "../helpers.mjs";
+import { assert, openStages, openTab, searchFor } from "../helpers.mjs";
 
 const NOTE_RGB = [0xf2, 0xd6, 0xac];
 const TITLES = ["Deploy checklist", "Garden notes", "Sourdough starter", "Ingest service runbook"];
-
-async function search(page, query) {
-  await openTab(page, "Search");
-  const input = await page.waitForSelector("input");
-  await input.type(query);
-  await page.keyboard.press("Enter");
-  await waitForText(page, "INJECTED");
-}
-
-function columnText(page, name) {
-  return page.evaluate((n) => {
-    const label = [...document.querySelectorAll("span")].find((s) => s.textContent === n);
-    return label ? label.parentElement.parentElement.innerText : null;
-  }, name);
-}
 
 async function noteCentre(page) {
   return page.evaluate((rgb) => {
@@ -53,19 +38,20 @@ async function settledNoteCentre(page) {
 
 export const tests = {
   "a bm25 card shows its own score, not an empty relevance": async ({ page }) => {
-    await search(page, "how often do I feed the sourdough starter");
-    const text = await columnText(page, "bm25");
-    assert(text !== null, "no bm25 column");
-    assert(/bm25 \d+\.\d\d/.test(text), `expected a native bm25 score in the column, got:\n${text}`);
+    await searchFor(page, "how often do I feed the sourdough starter");
+    await openStages(page);
+    const text = await page.$eval("[data-testid=bm25-column]", (el) => el.innerText);
+    assert(/Raw score \d+\.\d\d/.test(text), `expected a native bm25 score in the column, got:\n${text}`);
     assert(!text.includes("0.000"), `a bm25 card still renders an unmeasured relevance of 0.000:\n${text}`);
   },
 
   "every card says which part of its document matched": async ({ page }) => {
-    await search(page, "roll back the ingest service when the queue backs up");
-    const subtitles = await page.evaluate(() =>
-      [...document.querySelectorAll("button[aria-expanded]")].map((b) => ({
-        title: b.innerText.replace(/[▸▾]/g, "").trim(),
-        subtitle: b.nextElementSibling?.classList.contains("truncate") ? b.nextElementSibling.innerText.trim() : "",
+    await searchFor(page, "roll back the ingest service when the queue backs up");
+    await openStages(page);
+    const subtitles = await page.$$eval(".stage-card", (cards) =>
+      cards.map((card) => ({
+        title: card.querySelector(".stage-name").innerText.trim(),
+        subtitle: card.querySelector(".stage-part")?.innerText.trim() ?? "",
       })),
     );
     assert(subtitles.length > 0, "no result cards");

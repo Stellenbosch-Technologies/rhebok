@@ -10,7 +10,7 @@ pub(in crate::contexts::retrieval) use search_index::measured;
 
 use crate::contexts::embedding::Embedder;
 use crate::contexts::projects::MemoryFilter;
-use crate::contexts::retrieval::budget::admitted_by_budget;
+use crate::contexts::retrieval::budget::admission;
 use crate::contexts::retrieval::domain::ranking::boosted;
 use crate::contexts::retrieval::domain::ranking::Ranking;
 use crate::contexts::retrieval::domain::search_report::{
@@ -232,17 +232,19 @@ impl Retriever {
         // `search_gated` returns — i.e. exactly what the hook hands to
         // `build_context`. What that call would actually fit in the prompt is
         // the leading `admitted` of them.
-        let admitted = admitted_by_budget(&hits, max_tokens);
+        let admitted = admission(&hits, max_tokens);
         let injected: Vec<String> = fused
             .iter()
-            .take(admitted)
+            .take(admitted.count)
             .map(|h| h.chunk_id.clone())
             .collect();
+        let cut = injected.last().filter(|_| admitted.last_is_cut).cloned();
         Ok(Explain {
             stages,
             fused,
             threshold,
             injected,
+            cut,
             degraded: report.degraded,
             bm25_unavailable: None,
             vectors_unavailable: report.vectors_unavailable,

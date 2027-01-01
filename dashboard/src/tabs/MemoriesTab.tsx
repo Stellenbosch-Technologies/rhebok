@@ -100,7 +100,7 @@ function savedText(saved: Saved, editedId: string | null): string {
 function KindChip({ kind }: { kind: string }) {
   return (
     <span
-      className="text-[10px] font-semibold uppercase tracking-wider text-ink rounded px-1.5 py-0.5 shrink-0"
+      className="text-[10px] font-semibold uppercase tracking-wider text-[#141B18] rounded px-1.5 py-0.5 shrink-0"
       style={{ background: MEMORY_SHADE[kind] ?? PALETTE.memory }}
     >
       {kind}
@@ -430,7 +430,7 @@ export default function MemoriesTab({ onWritten }: { onWritten: () => void }) {
         <button
           onClick={() => request({ to: "new" })}
           disabled={locked}
-          className="px-4 py-2 bg-accent text-white rounded-md text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
+          className="px-4 py-2 bg-accent text-on-accent rounded-md text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
         >
           New
         </button>
@@ -505,7 +505,7 @@ export default function MemoriesTab({ onWritten }: { onWritten: () => void }) {
           ))}
         </div>
         {draft && (
-          <div className="w-[380px] shrink-0 bg-surface border border-line rounded-lg p-5 flex flex-col gap-3 overflow-auto">
+          <div className="stays-in-view w-[380px] shrink-0 bg-surface border border-line rounded-lg p-5 flex flex-col gap-3 overflow-auto">
             <div className="flex items-center gap-2">
               <KindChip kind={draft.kind} />
               <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
@@ -532,7 +532,7 @@ export default function MemoriesTab({ onWritten }: { onWritten: () => void }) {
                       if (!writing.current) go(leaving);
                     }}
                     disabled={locked}
-                    className="text-xs font-semibold text-white bg-warn rounded-md px-2.5 py-1.5"
+                    className="text-xs font-semibold text-on-danger bg-danger rounded-md px-2.5 py-1.5"
                   >
                     Discard
                   </button>
@@ -630,7 +630,7 @@ export default function MemoriesTab({ onWritten }: { onWritten: () => void }) {
               <button
                 onClick={save}
                 disabled={locked}
-                className="px-4 py-2 bg-accent text-white rounded-md text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
+                className="px-4 py-2 bg-accent text-on-accent rounded-md text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {busy?.op === "save" ? "Saving…" : "Save"}
               </button>
@@ -663,7 +663,7 @@ export default function MemoriesTab({ onWritten }: { onWritten: () => void }) {
                   <button
                     onClick={() => remove(confirming)}
                     disabled={locked}
-                    className="text-xs font-semibold text-white bg-warn rounded-md px-2.5 py-1.5 disabled:opacity-50"
+                    className="text-xs font-semibold text-on-danger bg-danger rounded-md px-2.5 py-1.5 disabled:opacity-50"
                   >
                     {busy?.op === "delete" ? "Deleting…" : "Delete it"}
                   </button>

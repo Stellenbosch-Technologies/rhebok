@@ -85,11 +85,11 @@ fn two_docs() -> Vec<Document> {
     ]
 }
 
-#[test]
-fn a_memory_found_only_by_keyword_gets_its_cosine_from_the_memory_pack() {
-    let dir = tempfile::tempdir().unwrap();
-    let (store, main) = main_store_and_pack(dir.path(), &two_docs());
-    let query = "zorblax";
+fn retriever_with_a_memory_that_only_a_keyword_finds(
+    dir: &std::path::Path,
+    query: &str,
+) -> Retriever {
+    let (store, main) = main_store_and_pack(dir, &two_docs());
     let text = "The zorblax flag disables telemetry in the build.";
     let decoy = memory_record(
         1,
@@ -112,8 +112,8 @@ fn a_memory_found_only_by_keyword_gets_its_cosine_from_the_memory_pack() {
             )),
         ),
     ];
-    let mem = build_pack(&dir.path().join("memory-pack"), rows);
-    let r = Retriever::from_store(
+    let mem = build_pack(&dir.join("memory-pack"), rows);
+    Retriever::from_store(
         store,
         Box::new(common::FakeEmbedder::default()),
         "http://localhost:11434".into(),
@@ -121,10 +121,40 @@ fn a_memory_found_only_by_keyword_gets_its_cosine_from_the_memory_pack() {
     .with_pack(Some(main))
     .with_memory(Ok(Some(mem)), MemoryConfig::default())
     .build()
-    .unwrap();
-    let mut one_candidate = Profile::tier(1);
-    one_candidate.candidates_k = 1;
-    let (hits, report) = r.search_with_report(query, &one_candidate).unwrap();
+    .unwrap()
+}
+
+fn one_candidate() -> Profile {
+    let mut profile = Profile::tier(1);
+    profile.candidates_k = 1;
+    profile
+}
+
+#[test]
+fn a_memory_found_by_keyword_is_listed_with_what_keyword_search_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let query = "zorblax";
+    let explain = retriever_with_a_memory_that_only_a_keyword_finds(dir.path(), query)
+        .search_explained(query, &one_candidate(), 0.0, 4_000)
+        .unwrap();
+    let found_by = |stage: &str| {
+        explain
+            .stages
+            .iter()
+            .filter(|s| s.name == stage)
+            .flat_map(|s| s.hits.iter().map(|h| h.doc_id.as_str()))
+            .collect::<Vec<_>>()
+    };
+    assert!(found_by("bm25").contains(&"mem2"), "{:?}", found_by("bm25"));
+    assert!(!found_by("vector").contains(&"mem2"));
+}
+
+#[test]
+fn a_memory_found_only_by_keyword_gets_its_cosine_from_the_memory_pack() {
+    let dir = tempfile::tempdir().unwrap();
+    let query = "zorblax";
+    let r = retriever_with_a_memory_that_only_a_keyword_finds(dir.path(), query);
+    let (hits, report) = r.search_with_report(query, &one_candidate()).unwrap();
     let m = hits
         .iter()
         .find(|h| h.doc_id == "mem2")

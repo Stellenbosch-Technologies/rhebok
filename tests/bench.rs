@@ -1741,6 +1741,9 @@ fn pooled(doc: &str, relevance: f32) -> rhebok::contexts::retrieval::HitSummary 
         score: 0.0,
         excerpt: String::new(),
         memory_kind: None,
+        superseded: false,
+        superseded_by: None,
+        memory_project: None,
     }
 }
 

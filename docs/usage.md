@@ -190,14 +190,13 @@ id comes from its kind and text, so editing either gives it a new id.
 
 ## Dashboard
 
-![The Search tab: what vector, keyword and graph retrieval each found, the fused ranking with the injection gate, and what reached the prompt](images/search.png)
+![The Search tab: how many notes go to the agent for one question, then the notes with their relevance](images/search.png)
 
 ![The knowledge graph of notes, tags and links](images/graph.png)
 
 `rhebok dashboard` opens a local web dashboard (127.0.0.1 only): the knowledge
-graph with your notes, links, tags and entities; a search view that shows the
-whole pipeline — what vector, keyword and graph retrieval each found, how
-fusion ordered it, and exactly what cleared the injection gate; and a health
+graph with your notes, links, tags and entities; a Search tab that shows what
+goes to your agent for a question; and a health
 view with index counts, skipped files, live re-index progress, and the last
 `rhebok bench` results, and the installed version with an Update button when a
 newer release exists. `--port N` pins the port, `--no-open` skips the
@@ -205,7 +204,30 @@ browser. The dashboard opens the store per request, so it never blocks the
 prompt hook. It answers only requests addressed to `127.0.0.1`, `localhost`
 or `[::1]` on its own port, so an SSH tunnel must use the dashboard's port at
 its local end and a reverse proxy must rewrite `Host`; see
-[Security model](security-model.md#the-dashboard).
+[Security model](security-model.md#the-dashboard). The colours follow the light
+or dark setting of your computer.
+
+On the Search tab, type a question as you would ask your agent. The page lists
+the notes that the prompt hook adds to such a prompt, with their relevance. The
+first three also show their text and how they were found: by meaning (vector
+search), by word (BM25), by name (entities) or by link (the graph). Open another
+note to see the same for it. Under the list you see how many notes were left
+out, and why: the limit of text for one prompt (`max_tokens` of the hook) was
+reached, rhebok found more notes than it takes, or their relevance is under the
+threshold. "See the five stages" shows the same search step by step: what was
+found by meaning, by word and by link, how the results were merged and weighted,
+the threshold, and what was chosen for the prompt.
+
+The hook adds nothing to a prompt of fewer than four words, and the page says so
+when your question is that short. It also says when no connected agent takes the
+notes, and when you search at another quality than your agent does. When you
+save a setting or a memory, or index again, the page asks your question again.
+
+The page does not know in which folder your agent works. A memory that you saved
+for one folder is listed with the name of that folder. It goes to an agent that
+works there, or anywhere in the [project](configuration.md#projects) to which
+the folder belongs. In the folder of a project, your agent gets only the notes
+of that project, and the memories that apply there.
 
 ![The Settings tab on Retrieval: the quality tier, relevance threshold and token budget for the prompt hook and for MCP, each with its default](images/settings.png)
 
