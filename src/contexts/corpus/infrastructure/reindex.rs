@@ -326,7 +326,7 @@ fn build_generation(
     // still have theirs, and `resolve_links` resolves against the whole
     // store rather than the slice it is handed.
     idx.resolve_links(&found.docs)?;
-    stats.deleted = idx.prune_missing(&uris)?;
+    stats.deleted = idx.prune_missing_keeping(&uris, &found.unreadable)?;
     let extraction_stamp = idx.extraction_stamp()?;
     // Written after the swap succeeds, not here — a stamp map saved for an
     // index that never landed would make the next run skip real work.

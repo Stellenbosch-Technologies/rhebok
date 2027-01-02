@@ -399,6 +399,78 @@ fn an_unchanged_corpus_is_skipped_rather_than_re_embedded() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn a_subfolder_that_cannot_be_listed_keeps_its_indexed_notes() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let t = tempfile::tempdir().unwrap();
+    let db = t.path().join("db");
+    let cfg = corpus(t.path(), 8);
+    let sub = t.path().join("notes").join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    for i in 0..2 {
+        std::fs::write(
+            sub.join(format!("s{i}.md")),
+            format!("# Sub {i}\n\nKept while its folder is unreadable, entry {i}."),
+        )
+        .unwrap();
+    }
+
+    rhebok(&db, &cfg).arg("index").assert().success();
+    assert_eq!(docs_in(&db, &cfg), 10);
+
+    std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read_dir(&sub).is_ok() {
+        std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        eprintln!("skipped: chmod 000 does not block listing here (running as root)");
+        return;
+    }
+    let out = rhebok(&db, &cfg).arg("index").assert().success();
+    let stdout = String::from_utf8_lossy(&out.get_output().stdout).to_string();
+    std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let left = docs_in(&db, &cfg);
+    assert!(
+        left == 10,
+        "the unreadable folder's notes were pruned: {left} documents left, want 10; run: {stdout}"
+    );
+}
+
+#[test]
+fn a_source_that_empties_is_not_pruned_without_reindex() {
+    let t = tempfile::tempdir().unwrap();
+    let db = t.path().join("db");
+    let cfg = corpus(t.path(), 8);
+    let notes = t.path().join("notes");
+    let other = t.path().join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(
+        other.join("o.md"),
+        "# Other\n\nA second source that stays populated.",
+    )
+    .unwrap();
+    let ollama = common::fake_ollama();
+    std::fs::write(
+        &cfg,
+        format!(
+            "index_transcripts = false\nsources = [\"{}\", \"{}\"]\n\n[embed]\nollama_url = \"{ollama}\"\n",
+            notes.display(),
+            other.display()
+        ),
+    )
+    .unwrap();
+
+    rhebok(&db, &cfg).arg("index").assert().success();
+    assert_eq!(docs_in(&db, &cfg), 9);
+
+    for i in 0..8 {
+        std::fs::remove_file(notes.join(format!("n{i}.md"))).unwrap();
+    }
+    rhebok(&db, &cfg).arg("index").assert().failure();
+    assert_eq!(docs_in(&db, &cfg), 9);
+}
+
 /// The pack must be published by the SAME rename that publishes the database.
 /// Built anywhere else, there is a window in which the two disagree — and the
 /// row ordinal is the only thing tying vectors to records, so a reader in that

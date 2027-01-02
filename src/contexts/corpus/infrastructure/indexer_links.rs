@@ -1,3 +1,4 @@
+use crate::contexts::corpus::infrastructure::discover::Unreadable;
 use crate::contexts::corpus::infrastructure::indexer::Indexer;
 use crate::contexts::corpus::loaders::links;
 use crate::shared::domain::config::Config;
@@ -6,6 +7,17 @@ use anyhow::{bail, Result};
 
 impl Indexer {
     pub fn prune_missing(&self, live_uris: &[String]) -> Result<usize> {
+        self.prune_missing_keeping(live_uris, &Unreadable::default())
+    }
+
+    /// Like `prune_missing`, but a document under a folder that could not be
+    /// listed this run is kept: discovery never reached it, so its absence
+    /// from `live_uris` says nothing about whether it was deleted.
+    pub fn prune_missing_keeping(
+        &self,
+        live_uris: &[String],
+        unreadable: &Unreadable,
+    ) -> Result<usize> {
         // Restrict to reachable documents BEFORE the empty-index guard, so an
         // index holding nothing but web clippings does not read as "populated"
         // and block a legitimate prune.
@@ -25,15 +37,58 @@ impl Indexer {
             );
         }
 
+        if let Some(root) = self.emptied_source(&prunable, live_uris, unreadable) {
+            bail!(
+                "refusing to prune: source `{}` had documents and discovery found none under it. \
+                 Check `sources` in {}. To rebuild deliberately, run `rhebok index --reindex`.",
+                root.display(),
+                Config::config_path().display()
+            );
+        }
+
         let live: std::collections::HashSet<&str> = live_uris.iter().map(|s| s.as_str()).collect();
         let mut removed = 0;
         for (id, uri) in prunable {
-            if !live.contains(uri.as_str()) {
+            if !live.contains(uri.as_str()) && !unreadable.keeps(&uri) {
                 self.store.delete_document(&id)?;
                 removed += 1;
             }
         }
         Ok(removed)
+    }
+
+    /// A configured source that held documents in the index and yields none
+    /// this run. Its absence may be a folder that could not be read, which is
+    /// handled by `unreadable`, so such a source is never reported here.
+    fn emptied_source(
+        &self,
+        prunable: &[(String, String)],
+        live_uris: &[String],
+        unreadable: &Unreadable,
+    ) -> Option<std::path::PathBuf> {
+        self.config.sources.iter().find_map(|root| {
+            let canonical = root.canonicalize().unwrap_or_else(|_| root.clone());
+            let forms = [root.clone(), canonical.clone()];
+            let blind = unreadable.dirs.iter().any(|dir| {
+                forms
+                    .iter()
+                    .any(|form| dir.starts_with(form) || form.starts_with(dir))
+            });
+            let had = prunable
+                .iter()
+                .any(|(_, uri)| Self::uri_in_roots(uri, &forms));
+            let now = live_uris
+                .iter()
+                .any(|uri| Self::uri_in_roots(uri, &forms));
+            (had && !now && !blind).then(|| root.clone())
+        })
+    }
+
+    fn uri_in_roots(uri: &str, roots: &[std::path::PathBuf]) -> bool {
+        uri.strip_prefix("file://").is_some_and(|path| {
+            let path = std::path::Path::new(path);
+            roots.iter().any(|root| path.starts_with(root))
+        })
     }
 
     /// Wikilinks are written by hand and resolve by title or filename stem, so this
