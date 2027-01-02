@@ -119,3 +119,20 @@ fn file_paths_mentioned_are_captured_for_graph_edges() {
         .collect();
     assert!(files.contains(&"src/db/pool.rs".to_string()));
 }
+
+#[test]
+fn a_request_blob_line_is_not_indexed_as_a_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s.jsonl");
+    let blob = r#"{"type":"api-request-blob","message":{"role":"user","content":"CLAUDE.md skill list tool list"}}"#;
+    let user = r#"{"type":"user","message":{"role":"user","content":"why is the pooler dropping connections?"},"cwd":"/x"}"#;
+    std::fs::write(&path, format!("{blob}\n{user}\n")).unwrap();
+
+    let doc = TranscriptLoader::load_session(&path).unwrap();
+
+    assert!(
+        !doc.text.contains("CLAUDE.md skill list"),
+        "an api-request-blob line was indexed as a turn"
+    );
+    assert!(doc.text.contains("why is the pooler dropping connections?"));
+}

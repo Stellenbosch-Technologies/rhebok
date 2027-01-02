@@ -2,12 +2,13 @@ use crate::contexts::corpus::infrastructure::discover::Kind;
 use crate::shared::infrastructure::index_paths::IndexPaths;
 
 const LINKED_FILE_STAMP: &str = "links1";
+const SESSION_STAMP: &str = "session1";
 
 pub(crate) fn stamp_for(kind: Kind, path: &std::path::Path) -> Option<String> {
     let base = stamp(path)?;
     Some(match kind {
         Kind::Markdown | Kind::Pdf => format!("{LINKED_FILE_STAMP}:{base}"),
-        Kind::Session(_) => base,
+        Kind::Session(_) => format!("{SESSION_STAMP}:{base}"),
     })
 }
 
