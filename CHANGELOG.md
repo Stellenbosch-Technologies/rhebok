@@ -46,6 +46,17 @@
   transcripts with the same file name in different project folders no longer
   take turns forever either.
 
+### Indexing
+
+- **`rhebok index --backfill` is about three times faster.** It now reads the
+  chunks waiting for a vector 1,024 at a time instead of 64, and still embeds
+  them 64 at a time, so a prompt waits no longer than before. When every chunk
+  has a vector it rebuilds only the search files, where it used to rewrite the
+  whole database. On a 10,000-document sample the backfill took 130 s, where it
+  took 419 s. The database is not compacted any more at the end of a backfill,
+  so it stays larger (638 MB against 384 MB on that sample); run
+  `rhebok index --compact` to reclaim the space.
+
 ## 0.4.0 — 2026-12-28
 
 ### First index
