@@ -273,6 +273,20 @@ impl IndexWriter {
         Ok(())
     }
 
+    pub fn insert_chunks_of_a_new_document(
+        &self,
+        doc_id: &str,
+        chunks: &[Chunk],
+        vecs: &[Vec<f32>],
+    ) -> Result<ChunkDelta> {
+        self.insert_chunks(doc_id, chunks, vecs)?;
+        Ok(ChunkDelta {
+            inserted: chunks.len(),
+            inserted_ids: chunks.iter().map(|c| c.id.clone()).collect(),
+            ..ChunkDelta::default()
+        })
+    }
+
     /// Fills in the vector for a chunk published with none — phase 2 of an
     /// asynchronous index (`backfill_vectors` in `backfill.rs`). Touches only
     /// `embedding`; text, hashes and every edge are left exactly as phase 1

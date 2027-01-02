@@ -363,6 +363,7 @@ impl Indexer {
             // Dropped so the receiver ends once every worker has finished.
             drop(tx);
 
+            let mut written_this_run = std::collections::HashSet::new();
             for msg in rx {
                 let (i, chunks, vecs, summarized) = msg?;
                 let flagged;
@@ -414,9 +415,15 @@ impl Indexer {
                 // replace_chunks decides which of this document's chunks
                 // actually need rewriting, so an appended paragraph costs one
                 // new chunk instead of the whole document.
+                let first_write_of_a_new_document =
+                    !known.contains_key(&doc.id) && written_this_run.insert(doc.id.clone());
                 let (delta, extracted) = self.store.in_transaction(|store| {
                     store.upsert_document(doc)?;
-                    let delta = store.replace_chunks(&doc.id, &chunks, &vecs)?;
+                    let delta = if first_write_of_a_new_document {
+                        store.insert_chunks_of_a_new_document(&doc.id, &chunks, &vecs)?
+                    } else {
+                        store.replace_chunks(&doc.id, &chunks, &vecs)?
+                    };
                     let extracted = match extraction {
                         Extraction::NewChunks | Extraction::Deferred => {
                             self.mention_inserted(store, doc, &chunks, &delta.inserted_ids)?
