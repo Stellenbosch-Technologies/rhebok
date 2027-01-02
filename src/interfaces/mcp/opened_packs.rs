@@ -1,5 +1,6 @@
 use super::RhebokTools;
 use crate::contexts::embedding::{self, Embedder};
+use crate::contexts::retrieval::rerank::Reranking;
 use crate::contexts::{memory, retrieval};
 use crate::shared::domain::config::{self, Config, Profile};
 use crate::shared::infrastructure::pack::{self, Pack};
@@ -124,13 +125,14 @@ impl RhebokTools {
             main: pack,
             memory,
         } = self.opened_packs()?;
-        retrieval::configured_from_opened(
+        Ok(retrieval::configured_from_opened(
             &self.config,
             self.config.weights_for(surface),
             profile,
             Box::new(embedder),
             pack,
             memory,
-        )
+        )?
+        .with_reranking(Reranking::configured(&self.config.rerank, surface)))
     }
 }

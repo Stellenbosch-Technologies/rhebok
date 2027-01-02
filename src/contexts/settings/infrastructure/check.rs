@@ -338,4 +338,28 @@ mod tests {
         let errors = check("[embed]\nbackend = \"ollama\"\nindex_backend = \"auto\"\n");
         assert_eq!(errors, Vec::new());
     }
+
+    #[test]
+    fn a_reranker_with_settings_out_of_range_names_each_of_them() {
+        let paths =
+            |text: &str| -> Vec<String> { check(text).into_iter().map(|e| e.path).collect() };
+        assert_eq!(
+            paths("[rerank]\nurl = \"http://127.0.0.1:8088\"\nscale = \"logit\"\n"),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            paths(
+                "[rerank]\nurl = \"nowhere\"\nmodel = \" \"\nweight = 1.5\n\
+                 timeout_ms = 9000\nhook_threshold = -1.0\nmcp_threshold = 2.0\n"
+            ),
+            [
+                "rerank.url",
+                "rerank.model",
+                "rerank.weight",
+                "rerank.timeout_ms",
+                "rerank.hook_threshold",
+                "rerank.mcp_threshold"
+            ]
+        );
+    }
 }

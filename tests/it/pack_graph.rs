@@ -222,7 +222,6 @@ fn a_pack_without_a_graph_refuses_to_expand_rather_than_returning_nothing() {
             calls: Arc::new(AtomicUsize::new(0)),
             queries: Arc::new(AtomicUsize::new(0)),
         }),
-        "http://localhost:11434".into(),
     )
     .build()
     .unwrap();

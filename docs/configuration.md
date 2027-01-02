@@ -148,11 +148,10 @@ afford to wait).
 Higher tiers widen the candidate pool. They do not change how candidates are
 ordered: every tier ranks by the same cosine similarity.
 
-There is no LLM reranking stage. Ollama has no rerank endpoint, so a true
-cross-encoder cannot be served, and the generative substitutes measured as
-noise — `qwen3:0.6b` answers "yes" to every query/passage pair, `qwen3:4b`
-rejects most of them. On the corpus it was measured on, ordering by the
-cosine took `thorough` from 0.80 to 1.00 recall and 706ms to 137ms.
+By default there is no reranking stage. Ollama has no rerank endpoint, so it
+cannot serve a true cross-encoder, and general chat models asked the same
+question measured as noise. You can connect a reranker that runs in its own
+server: see [Reranking](#reranking).
 
 Budgets are ceilings, not targets — on that corpus every tier returned in
 under 160ms. Each sits at least twice the measured warm floor, because a ceiling that trips on a
@@ -438,6 +437,62 @@ where 1% is less than one chunk: there, a word in one chunk is rare and a word
 in two is not. From 100 chunks up, the 1% rule alone decides. Rarity is counted in
 the main index only, so a word that occurs only in your memories or in a
 mounted pack is never rare.
+
+### Reranking
+
+A reranker reads the question and a passage together and scores how well the
+passage answers it. That is slower than comparing embeddings, and better at
+putting the answer first. rhebok does not run the model itself. It calls a
+server that answers `POST /v1/rerank`, the request that llama.cpp, vLLM,
+Infinity and Jina share. Reranking is off until you set a URL:
+
+```toml
+[rerank]
+url = "http://127.0.0.1:8088"
+model = "bge-reranker-v2-m3"
+```
+
+For example, with llama.cpp and a GGUF file of the model:
+
+```bash
+llama-server --model bge-reranker-v2-m3.gguf --reranking --host 127.0.0.1 --port 8088 --ctx-size 8192 --ubatch-size 8192
+```
+
+**The question and the passages go to that URL.** Use a server on your own
+computer unless you accept that your notes leave it.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `url` | empty (off) | The server, without `/v1/rerank` |
+| `model` | `bge-reranker-v2-m3` | The model name sent to the server |
+| `scale` | `logit` | `logit` when scores can be below 0 or above 1, as llama.cpp gives them; `probability` when the server already returns 0 to 1 |
+| `weight` | `0.17` | How much of a hit's relevance comes from the reranker. The rest stays the embedding similarity |
+| `timeout_ms` | `1500` | How long to wait for the server, at most 4000. This time is added to the tier's budget |
+| `hook_threshold` | `0.72` | The injection gate for a reranked list, in place of `[hook] threshold` |
+| `mcp_threshold` | `0.70` | The same for the MCP tool, in place of `[mcp] threshold` |
+
+`instant` never reranks. `fast` and `balanced` rerank 20 candidates, `thorough`
+and `exhaustive` 50. Up to a quarter of those places go to keyword matches that
+the embedding ranked lower.
+
+Mixing in the reranker's score changes the relevance scale, which is why a
+reranked list has its own gates. If the server does not answer in time, or not
+for every passage, rhebok keeps the usual order and the usual gate, and says so
+on stderr. `rhebok bench` prints how many questions were not reranked.
+
+On one index of about 3,400 documents, with EmbeddingGemma 2, `rare_word = 0.15`
+and `bge-reranker-v2-m3` on an Apple M5 Max GPU, `rhebok bench` measured:
+
+| Tier | recall@5 without | recall@5 with | p50 without | p50 with |
+|---|---|---|---|---|
+| fast | 0.85 | 0.89 | 44 ms | 281 ms |
+| balanced | 0.86 | 0.89 | 63 ms | 274 ms |
+| thorough | 0.86 | 0.92 | 66 ms | 753 ms |
+| exhaustive | 0.87 | 0.93 | 139 ms | 764 ms |
+
+At `exhaustive`, a gate of 0.72 cut 3 of 190 answers and let 8 of 26 questions
+with no answer through. The two default gates come from that run. Another
+embedding model has another scale, so run `rhebok bench` and set them yourself.
 
 ### Entities
 

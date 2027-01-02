@@ -90,7 +90,6 @@ fn weighting_retriever() -> Retriever {
         },
         store: None,
         embedder: Box::new(NeverEmbeds),
-        ollama_url: String::new(),
         pack: None,
         memory: None,
         memory_unavailable: None,
@@ -99,6 +98,7 @@ fn weighting_retriever() -> Retriever {
         mounts: Vec::new(),
         follow_entities: false,
         match_entities: false,
+        reranking: None,
     }
 }
 
@@ -816,7 +816,7 @@ fn rows_excluded_before_the_pack_is_given_are_still_excluded() {
     let db = tempfile::tempdir().unwrap();
     let store = store::IndexWriter::open(&db.path().join("db"), 8).unwrap();
 
-    let retriever = Retriever::from_store(store, Box::new(NeverEmbeds), String::new())
+    let retriever = Retriever::from_store(store, Box::new(NeverEmbeds))
         .excluding_rows(&left_out)
         .with_pack(Some(pack.clone()))
         .build()

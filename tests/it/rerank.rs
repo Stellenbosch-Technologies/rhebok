@@ -1,329 +1,252 @@
-use rhebok::contexts::retrieval::rerank::Reranker;
+use crate::common;
+use rhebok::contexts::retrieval::rerank::{CrossEncoder, Reranking};
+use rhebok::contexts::retrieval::{Retriever, StageReport};
+use rhebok::shared::domain::config::{Config, Profile, RerankConfig, ScoreScale, Surface};
 use rhebok::shared::domain::hit::Hit;
-use rhebok::shared::domain::scores::{FusionScore, Relevance};
-use std::io::{Read, Write};
+use rhebok::shared::domain::model::{Document, SourceType};
+use rhebok::shared::infrastructure::pack::{Pack, PackBuilder};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
-use std::thread;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-fn hit(id: &str, text: &str, score: f32) -> Hit {
-    Hit {
-        chunk_id: id.into(),
-        doc_id: "d".into(),
-        text: text.into(),
-        heading_path: String::new(),
-        uri: "file:///d.md".into(),
-        // Deliberately distinct from `score` (rather than e.g. equal to it) so
-        // tests that assert relevance is left untouched, or overwritten, can't
-        // pass by accident just because the two fields happened to coincide.
-        title: "d".into(),
-        page_no: None,
-        score: FusionScore::new(score),
-        relevance: Relevance::new(score / 2.0),
-        source_type: "markdown".into(),
-        inbound: 0,
-        lifecycle: Default::default(),
-        last_used: None,
-        memory: None,
-        mount: None,
-        superseded_by: None,
-    }
+const LONG_ENOUGH: Duration = Duration::from_secs(5);
+
+struct StubReranker {
+    url: String,
+    asked: Arc<Mutex<Vec<serde_json::Value>>>,
 }
 
-fn find_double_crlf(buf: &[u8]) -> Option<usize> {
-    buf.windows(4).position(|w| w == b"\r\n\r\n")
-}
-
-/// Binds a stub HTTP server on an OS-assigned loopback port. `answer` maps a
-/// request index (0-based, in arrival order) to the "yes"/"no" verdict the
-/// stub replies with, letting tests exercise mixed relevance judgements
-/// across several candidates. Follows the same pattern as `tests/it/enrich.rs`.
-fn spawn_stub_server(answers: Vec<&'static str>) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind stub listener");
-    let addr = listener.local_addr().expect("stub listener local_addr");
-
-    thread::spawn(move || {
-        for answer in answers {
-            let Ok((mut stream, _)) = listener.accept() else {
-                return;
-            };
-
-            let mut received: Vec<u8> = Vec::new();
-            let mut buf = [0u8; 4096];
-            loop {
-                match stream.read(&mut buf) {
-                    Ok(0) => break,
-                    Ok(n) => {
-                        received.extend_from_slice(&buf[..n]);
-                        if let Some(header_end) = find_double_crlf(&received) {
-                            let headers = String::from_utf8_lossy(&received[..header_end]);
-                            let content_length: usize = headers
-                                .lines()
-                                .find_map(|l| {
-                                    l.strip_prefix("Content-Length:")
-                                        .or_else(|| l.strip_prefix("content-length:"))
-                                })
-                                .and_then(|v| v.trim().parse().ok())
-                                .unwrap_or(0);
-                            let body_so_far = received.len() - (header_end + 4);
-                            if body_so_far >= content_length {
-                                break;
-                            }
-                        }
+impl StubReranker {
+    fn answering(
+        status: &'static str,
+        answer: impl Fn(&serde_json::Value) -> String + Send + 'static,
+    ) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut reader = BufReader::new(stream.unwrap());
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
+                        length = n.trim().parse().unwrap();
                     }
-                    Err(_) => break,
-                }
-            }
-
-            let body = format!(r#"{{"response":"{answer}"}}"#);
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                body.len(),
-                body,
-            );
-            let _ = stream.write_all(response.as_bytes());
-            let _ = stream.flush();
-        }
-    });
-
-    format!("http://{}", addr)
-}
-
-/// A stub server that accepts exactly `answers_before_death` connections and
-/// then stops accepting entirely, simulating a connection that dies mid-list
-/// (e.g. the model process crashes after scoring the first few candidates).
-fn spawn_dying_stub_server(answers_before_death: usize) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind stub listener");
-    let addr = listener.local_addr().expect("stub listener local_addr");
-
-    thread::spawn(move || {
-        for _ in 0..answers_before_death {
-            let Ok((mut stream, _)) = listener.accept() else {
-                return;
-            };
-
-            let mut received: Vec<u8> = Vec::new();
-            let mut buf = [0u8; 4096];
-            loop {
-                match stream.read(&mut buf) {
-                    Ok(0) => break,
-                    Ok(n) => {
-                        received.extend_from_slice(&buf[..n]);
-                        if let Some(header_end) = find_double_crlf(&received) {
-                            let headers = String::from_utf8_lossy(&received[..header_end]);
-                            let content_length: usize = headers
-                                .lines()
-                                .find_map(|l| {
-                                    l.strip_prefix("Content-Length:")
-                                        .or_else(|| l.strip_prefix("content-length:"))
-                                })
-                                .and_then(|v| v.trim().parse().ok())
-                                .unwrap_or(0);
-                            let body_so_far = received.len() - (header_end + 4);
-                            if body_so_far >= content_length {
-                                break;
-                            }
-                        }
+                    if line.trim().is_empty() {
+                        break;
                     }
-                    Err(_) => break,
                 }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                let request = serde_json::from_slice(&body).unwrap();
+                let body = answer(&request);
+                seen.lock().unwrap().push(request);
+                let _ = write!(
+                    reader.get_mut(),
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
             }
+        });
+        StubReranker { url, asked }
+    }
 
-            let body = r#"{"response":"yes"}"#;
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                body.len(),
-                body,
-            );
-            let _ = stream.write_all(response.as_bytes());
-            let _ = stream.flush();
-        }
-        // Drop the listener: any further connection attempts are refused,
-        // simulating the backend dying after scoring the first few hits.
+    fn preferring(word: &'static str) -> Self {
+        Self::answering("200 OK", move |request| {
+            let results: Vec<serde_json::Value> = request["documents"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(index, d)| {
+                    let wanted = d.as_str().unwrap().contains(word);
+                    let score = if wanted { 1.0 } else { 0.0 };
+                    serde_json::json!({ "index": index, "relevance_score": score })
+                })
+                .collect();
+            serde_json::json!({ "results": results }).to_string()
+        })
+    }
+
+    fn config(&self) -> RerankConfig {
+        config_for(&self.url)
+    }
+}
+
+fn config_for(url: &str) -> RerankConfig {
+    RerankConfig {
+        url: url.to_string(),
+        scale: ScoreScale::Probability,
+        weight: 0.9,
+        ..RerankConfig::default()
+    }
+}
+
+fn notes_pack(dir: &std::path::Path) -> Pack {
+    let (_d, idx, _calls) = common::setup();
+    let docs: Vec<Document> = ["pooling", "baking", "sailing", "welding"]
+        .iter()
+        .map(|topic| {
+            Document::new(
+                SourceType::Markdown,
+                &format!("file:///{topic}.md"),
+                topic,
+                &format!("# {topic}\n\nEverything we wrote down about {topic} so far."),
+            )
+        })
+        .collect();
+    idx.index_documents(&docs).unwrap();
+    PackBuilder::new(dir, "fake@4", 4)
+        .rows(idx.store().all_rows_for_pack().unwrap())
+        .build()
+        .unwrap();
+    Pack::open(dir, "fake@4", 4).unwrap()
+}
+
+fn search(rerank: RerankConfig, gate: f32) -> (Vec<Hit>, StageReport) {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = Config {
+        rerank,
+        ..Config::default()
+    };
+    let mut profile: Profile = cfg.tier(1);
+    profile.budget_ms = 0;
+    profile.mmr_lambda = 1.0;
+    Retriever::packed(
+        notes_pack(dir.path()),
+        Box::new(common::FakeEmbedder {
+            calls: Default::default(),
+            queries: Default::default(),
+        }),
+    )
+    .with_reranking(Reranking::configured(&cfg.rerank, Surface::Hook))
+    .build()
+    .unwrap()
+    .search_gated_with_report("what did we write about it", &profile, gate)
+    .unwrap()
+}
+
+fn titles(hits: &[Hit]) -> Vec<&str> {
+    hits.iter().map(|h| h.title.as_str()).collect()
+}
+
+#[test]
+fn the_passage_the_reranker_prefers_comes_first() {
+    for word in ["pooling", "baking", "sailing", "welding"] {
+        let stub = StubReranker::preferring(word);
+        let (hits, report) = search(stub.config(), 0.0);
+        assert_eq!(titles(&hits)[0], word, "{:?}", titles(&hits));
+        assert_eq!(hits.len(), 4);
+        assert!(report.stages_run.contains(&"rerank"));
+        assert_eq!(report.rerank_unavailable, None);
+    }
+}
+
+#[test]
+fn the_reranked_gate_replaces_the_caller_s_gate() {
+    let stub = StubReranker::preferring("sailing");
+    let mut cfg = stub.config();
+    cfg.hook_threshold = 0.5;
+    let (hits, report) = search(cfg, 0.999_9);
+    assert_eq!(titles(&hits), ["sailing"]);
+    assert_eq!(report.reranked_gate, Some(0.5));
+}
+
+#[test]
+fn a_search_without_a_gate_stays_without_one() {
+    let mut cfg = StubReranker::preferring("sailing").config();
+    cfg.hook_threshold = 1.0;
+    let (hits, report) = search(cfg, 0.0);
+    assert_eq!(hits.len(), 4);
+    assert_eq!(report.reranked_gate, None);
+}
+
+#[test]
+fn a_reranker_that_cannot_answer_leaves_order_and_gate_alone_and_says_why() {
+    let (usual, _) = search(RerankConfig::default(), 0.5);
+    let broken = [
+        config_for("http://127.0.0.1:1"),
+        StubReranker::answering("500 Internal Server Error", |_| "{}".into()).config(),
+        StubReranker::answering("200 OK", |_| "not json".into()).config(),
+        StubReranker::answering("200 OK", |_| {
+            r#"{"results":[{"index":0,"relevance_score":1.0}]}"#.into()
+        })
+        .config(),
+    ];
+    for mut cfg in broken {
+        cfg.hook_threshold = 1.0;
+        let (hits, report) = search(cfg, 0.5);
+        assert_eq!(titles(&hits), titles(&usual));
+        assert_eq!(hits[0].relevance, usual[0].relevance);
+        assert!(report.rerank_unavailable.is_some());
+        assert_eq!(report.reranked_gate, None);
+        assert!(!report.stages_run.contains(&"rerank"));
+    }
+}
+
+#[test]
+fn with_no_url_nothing_is_asked_and_nothing_is_reported() {
+    let (_, report) = search(RerankConfig::default(), 0.5);
+    assert!(!report.stages_run.contains(&"rerank"));
+    assert_eq!(report.rerank_unavailable, None);
+}
+
+#[test]
+fn the_reranker_reads_the_title_with_the_text() {
+    let stub = StubReranker::preferring("sailing");
+    search(stub.config(), 0.0);
+    let asked = stub.asked.lock().unwrap();
+    assert_eq!(asked[0]["query"], "what did we write about it");
+    assert_eq!(asked[0]["model"], "bge-reranker-v2-m3");
+    let documents = asked[0]["documents"].as_array().unwrap();
+    assert_eq!(documents.len(), 4);
+    assert!(documents.iter().all(|d| {
+        let (heading, text) = d.as_str().unwrap().split_once('\n').unwrap();
+        !heading.is_empty() && text.contains("Everything we wrote down")
+    }));
+}
+
+#[test]
+fn logits_become_probabilities_and_keep_the_passage_they_belong_to() {
+    let stub = StubReranker::answering("200 OK", |_| {
+        r#"{"results":[{"index":1,"relevance_score":4.0},{"index":0,"relevance_score":0.0}]}"#
+            .into()
     });
-
-    format!("http://{}", addr)
+    let mut cfg = stub.config();
+    cfg.scale = ScoreScale::Logit;
+    let scores = CrossEncoder::new(&cfg)
+        .score("q", &["a".into(), "b".into()], LONG_ENOUGH)
+        .unwrap();
+    assert_eq!(scores[0], 0.5);
+    assert!((scores[1] - 0.982).abs() < 0.001, "{scores:?}");
 }
 
 #[test]
-fn unreachable_backend_returns_input_order_rather_than_failing() {
-    let r = Reranker::new("http://127.0.0.1:1", "nope");
-    let input = vec![hit("1", "a", 0.9), hit("2", "b", 0.8)];
-    let out = r.rerank("query", input.clone(), 10);
-    assert_eq!(out.len(), 2);
-    assert_eq!(out[0].chunk_id, "1", "must degrade to the pre-rerank order");
+fn a_score_that_is_no_probability_is_refused_with_the_setting_to_change() {
+    let stub = StubReranker::answering("200 OK", |_| {
+        r#"{"results":[{"index":0,"relevance_score":4.0}]}"#.into()
+    });
+    let refused = CrossEncoder::new(&stub.config())
+        .score("q", &["a".into()], LONG_ENOUGH)
+        .unwrap_err();
+    assert!(format!("{refused:#}").contains("scale = \"logit\""));
 }
 
 #[test]
-fn empty_input_is_handled() {
-    let r = Reranker::new("http://127.0.0.1:1", "nope");
-    assert!(r.rerank("query", vec![], 10).is_empty());
-}
-
-#[test]
-fn only_top_n_candidates_are_scored_the_tail_is_appended_unchanged() {
-    let r = Reranker::new("http://127.0.0.1:1", "nope");
-    let input: Vec<Hit> = (0..30)
-        .map(|i| hit(&i.to_string(), "t", 1.0 - i as f32 / 100.0))
-        .collect();
-    let out = r.rerank("query", input, 5);
-    assert_eq!(out.len(), 30, "tail must be preserved, not dropped");
-}
-
-#[test]
-fn tail_relative_order_is_untouched_by_reranking() {
-    let r = Reranker::new("http://127.0.0.1:1", "nope");
-    let input: Vec<Hit> = (0..30)
-        .map(|i| hit(&i.to_string(), "t", 1.0 - i as f32 / 100.0))
-        .collect();
-    let out = r.rerank("query", input, 5);
-    let tail_ids: Vec<&str> = out[5..].iter().map(|h| h.chunk_id.as_str()).collect();
-    let expected: Vec<String> = (5..30).map(|i| i.to_string()).collect();
-    assert_eq!(
-        tail_ids, expected,
-        "hits 6-30 must come back in original relative order"
-    );
-}
-
-#[test]
-fn top_n_larger_than_input_scores_everything_without_panicking() {
-    let url = spawn_stub_server(vec!["yes", "no", "yes"]);
-    let r = Reranker::new(&url, "model");
-    let input = vec![hit("1", "a", 0.5), hit("2", "b", 0.4), hit("3", "c", 0.3)];
-    let out = r.rerank("query", input, 100);
-    assert_eq!(out.len(), 3);
-}
-
-#[test]
-fn success_path_against_stub_server_reorders_by_relevance() {
-    // Candidate "2" is scored "no" while "1" and "3" score "yes"; the "yes"
-    // hits must sort ahead of "2", and since "1" and "3" tie at 1.0 the
-    // stable sort must keep them in their original relative order (1 before 3).
-    let url = spawn_stub_server(vec!["yes", "no", "yes"]);
-    let r = Reranker::new(&url, "model");
-    let input = vec![hit("1", "a", 0.1), hit("2", "b", 0.2), hit("3", "c", 0.3)];
-    let out = r.rerank("query", input, 10);
-    assert_eq!(
-        out.iter().map(|h| h.chunk_id.as_str()).collect::<Vec<_>>(),
-        vec!["1", "3", "2"]
-    );
-}
-
-#[test]
-fn reranked_order_is_deterministic_across_many_runs() {
-    // All hits tie at 1.0 ("yes" for every one of 10 candidates). If the
-    // sort weren't stable (or the input order weren't already deterministic)
-    // repeated runs would scatter into different orderings, exactly the bug
-    // Task 16 fixed for fusion. Run many times and count distinct orderings.
-    let input: Vec<Hit> = (0..10)
-        .map(|i| hit(&i.to_string(), "t", 1.0 - i as f32 / 100.0))
-        .collect();
-    let mut orderings = std::collections::HashSet::new();
-    for _ in 0..50 {
-        let url = spawn_stub_server(vec!["yes"; 10]);
-        let r = Reranker::new(&url, "model");
-        let out = r.rerank("query", input.clone(), 10);
-        let order: Vec<String> = out.iter().map(|h| h.chunk_id.clone()).collect();
-        orderings.insert(order);
-    }
-    assert_eq!(
-        orderings.len(),
-        1,
-        "expected exactly 1 distinct ordering across 50 runs, got {}",
-        orderings.len()
-    );
-}
-
-#[test]
-fn mid_list_connection_death_returns_original_pre_rerank_order() {
-    // The stub answers the first 2 requests then stops accepting connections,
-    // simulating the backend dying partway through scoring 5 candidates.
-    // Per the infallible-by-signature contract, ANY failure — even midway
-    // through the head — must discard partial scores and fall back to the
-    // original, pre-rerank order rather than returning a partially-reordered
-    // (and therefore inconsistent) list.
-    let url = spawn_dying_stub_server(2);
-    let r = Reranker::new(&url, "model");
-    let input: Vec<Hit> = (0..5)
-        .map(|i| hit(&i.to_string(), "t", 1.0 - i as f32 / 100.0))
-        .collect();
-    let original_order: Vec<String> = input.iter().map(|h| h.chunk_id.clone()).collect();
-    let out = r.rerank("query", input, 5);
-    let out_order: Vec<String> = out.iter().map(|h| h.chunk_id.clone()).collect();
-    assert_eq!(
-        out_order, original_order,
-        "a mid-list failure must fall back to pre-rerank order, not a partial reorder"
-    );
-}
-
-#[test]
-fn mid_list_connection_death_leaves_every_score_and_relevance_pristine() {
-    // The order-only assertion above is not enough: mutating `head` in place
-    // meant a mid-list failure left the candidates scored BEFORE the failure
-    // holding their fresh 1.0/0.0 verdicts while the rest kept RRF-scale
-    // values, all while happening to preserve the id order. That mixture
-    // silently corrupts the gate downstream. Assert the exact floats.
-    let url = spawn_dying_stub_server(2);
-    let r = Reranker::new(&url, "model");
-    let input: Vec<Hit> = (0..5)
-        .map(|i| hit(&i.to_string(), "t", 1.0 - i as f32 / 100.0))
-        .collect();
-    let original: Vec<(f32, f32)> = input
-        .iter()
-        .map(|h| (h.score.value(), h.relevance.value()))
-        .collect();
-
-    let out = r.rerank("query", input, 5);
-
-    let after: Vec<(f32, f32)> = out
-        .iter()
-        .map(|h| (h.score.value(), h.relevance.value()))
-        .collect();
-    assert_eq!(
-        after, original,
-        "a mid-list failure must leave every score AND relevance exactly as it was, not a mixture of scales"
-    );
-}
-
-#[test]
-fn success_path_reorders_without_redefining_relevance() {
-    // The reranker orders; it does not get to redefine what relevance MEANS.
-    //
-    // It used to write its binary verdict into `relevance`, replacing a
-    // calibrated [0,1] cosine with 1.0 or 0.0. That made `threshold` inert at
-    // tiers 3 and 4 — every value in (0,1] gated identically — and fed
-    // `rhebok bench` a scale no other tier produces, so the number it
-    // recommended was derived from a mixture of two incomparable signals.
-    let url = spawn_stub_server(vec!["yes", "no", "yes"]);
-    let r = Reranker::new(&url, "model");
-    let input = vec![hit("1", "a", 0.1), hit("2", "b", 0.2), hit("3", "c", 0.3)];
-    let before: std::collections::HashMap<String, f32> = input
-        .iter()
-        .map(|h| (h.chunk_id.clone(), h.relevance.value()))
-        .collect();
-
-    let out = r.rerank("query", input, 10);
-
-    let by_id: std::collections::HashMap<&str, &rhebok::shared::domain::hit::Hit> =
-        out.iter().map(|h| (h.chunk_id.as_str(), h)).collect();
-
-    // Verdicts land on `score`, which is what ordering reads.
-    assert_eq!(by_id["1"].score.value(), 1.0, "\"yes\" must score 1.0");
-    assert_eq!(by_id["2"].score.value(), 0.0, "\"no\" must score 0.0");
-    assert_eq!(by_id["3"].score.value(), 1.0, "\"yes\" must score 1.0");
-
-    // Relevance is untouched — still the bi-encoder cosine it arrived with.
-    for h in &out {
-        assert_eq!(
-            h.relevance.value(),
-            before[&h.chunk_id],
-            "rerank must not overwrite the cosine relevance the gate is calibrated against"
-        );
-    }
-
-    // And the rejected hit sorts last rather than being laundered into a score.
-    assert_eq!(
-        out.last().unwrap().chunk_id,
-        "2",
-        "the rejected hit must sort last"
-    );
+fn a_slow_reranker_is_given_up_on_in_the_time_allowed() {
+    let stub = StubReranker::answering("200 OK", |_| {
+        std::thread::sleep(Duration::from_secs(20));
+        "{}".into()
+    });
+    let started = std::time::Instant::now();
+    let given_up =
+        CrossEncoder::new(&stub.config()).score("q", &["a".into()], Duration::from_millis(100));
+    assert!(given_up.is_err());
+    assert!(started.elapsed() < Duration::from_secs(10));
 }

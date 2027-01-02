@@ -17,6 +17,7 @@ use crate::contexts::retrieval::domain::search_report::{
     summarize, Boost, Explain, HitSummary, StageReport, StageTrace,
 };
 use crate::contexts::retrieval::rare::RareTerms;
+use crate::contexts::retrieval::rerank::Reranking;
 use crate::shared::domain::config::Profile;
 use crate::shared::domain::hit::Hit;
 use crate::shared::domain::scores::Relevance;
@@ -38,7 +39,6 @@ pub struct Retriever {
     /// lifecycles are read from it once, when the retriever is built.
     store: Option<IndexReader>,
     embedder: Box<dyn Embedder>,
-    ollama_url: String,
     /// Present when a pack was published beside the index. Absent for an
     /// index built before packs existed, in which case every query is refused
     /// — see `Pipeline::start`.
@@ -50,6 +50,7 @@ pub struct Retriever {
     mounts: Vec<(String, Arc<Pack>)>,
     follow_entities: bool,
     match_entities: bool,
+    reranking: Option<Reranking>,
 }
 
 impl Retriever {
@@ -242,13 +243,14 @@ impl Retriever {
         Ok(Explain {
             stages,
             fused,
-            threshold,
+            threshold: report.reranked_gate.unwrap_or(threshold),
             injected,
             cut,
             degraded: report.degraded,
             bm25_unavailable: None,
             vectors_unavailable: report.vectors_unavailable,
             memory_unavailable: report.memory_unavailable,
+            rerank_unavailable: report.rerank_unavailable,
             rare_terms: report.rare_terms,
             boosts: report.boosts,
             entities: report.entities,

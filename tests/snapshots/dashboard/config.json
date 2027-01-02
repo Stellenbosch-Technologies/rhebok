@@ -114,6 +114,15 @@
         "status": "counts"
       },
       "projects": {},
+      "rerank": {
+        "hook_threshold": 0.72,
+        "mcp_threshold": 0.7,
+        "model": "bge-reranker-v2-m3",
+        "scale": "logit",
+        "timeout_ms": 1500,
+        "url": "",
+        "weight": 0.17
+      },
       "sources": [],
       "update": {
         "check": true
@@ -252,6 +261,15 @@
         "status": "counts"
       },
       "projects": {},
+      "rerank": {
+        "hook_threshold": 0.72,
+        "mcp_threshold": 0.7,
+        "model": "bge-reranker-v2-m3",
+        "scale": "logit",
+        "timeout_ms": 1500,
+        "url": "",
+        "weight": 0.17
+      },
       "sources": [],
       "update": {
         "check": true

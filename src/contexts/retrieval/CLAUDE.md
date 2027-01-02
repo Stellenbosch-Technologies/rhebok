@@ -293,3 +293,15 @@ answers >=, `expect_none` <=) and gains +0.005 to +0.010 at tiers 1-4. `link`
 passes only by equality and buys nothing measurable on this corpus. Both ship
 `false`; the author's install sets `enabled = true`, `match = true` and leaves
 `link` off.
+
+**The reranker writes `relevance`, and a reranked list has its own gate.**
+`Pipeline::rerank` runs after the measure stage and BEFORE `weight_and_gate`.
+It used to run after the gate and change only `score`; then the cosine gate
+had already cut what the reranker would have rescued, and order and gate
+disagreed. `Reranking::blend_into` mixes the cross-encoder's probability into
+`relevance`, which moves the scale, so the pipeline swaps the caller's gate for
+`[rerank] hook_threshold` or `mcp_threshold`, only when every passage was
+scored, and never for an ungated search (a gate of 0). A hit outside the
+reranked pool is dropped rather than kept on the other scale. Any failure
+returns the original list with the original gate: a half-reranked list would
+compare two scales.

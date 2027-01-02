@@ -574,7 +574,7 @@ fn retriever_with_corpus_querying_with(
         .build()
         .unwrap();
     let pack = rhebok::shared::infrastructure::pack::Pack::open(&pack_dir, "fake@4", 4).unwrap();
-    let retriever = Retriever::from_store(store, embedder, "http://localhost:11434".into())
+    let retriever = Retriever::from_store(store, embedder)
         .with_pack(Some(pack))
         .build()
         .unwrap();
@@ -597,7 +597,7 @@ pub fn empty_retriever() -> (tempfile::TempDir, Retriever) {
         calls: Arc::new(AtomicUsize::new(0)),
         queries: Arc::new(AtomicUsize::new(0)),
     });
-    let retriever = Retriever::from_store(store, embedder, "http://localhost:11434".into())
+    let retriever = Retriever::from_store(store, embedder)
         .with_pack(Some(pack))
         .build()
         .unwrap();

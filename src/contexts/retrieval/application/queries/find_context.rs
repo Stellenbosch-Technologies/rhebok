@@ -148,6 +148,11 @@ fn degradation_notes(profile: &Profile, report: &StageReport) -> Vec<String> {
             "rhebok: memory unavailable — {reason}; run `rhebok memory rebuild`"
         ));
     }
+    if let Some(reason) = &report.rerank_unavailable {
+        notes.push(format!(
+            "rhebok: reranker unavailable, kept the usual order — {reason}"
+        ));
+    }
     notes
 }
 

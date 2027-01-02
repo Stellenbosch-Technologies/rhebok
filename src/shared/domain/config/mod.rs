@@ -5,6 +5,7 @@ mod home_path;
 mod memory;
 mod pdf;
 mod profile;
+mod rerank;
 mod surface;
 mod update;
 mod weights;
@@ -16,6 +17,7 @@ pub(crate) use home_path::expand_tilde;
 pub use memory::MemoryConfig;
 pub use pdf::{ModelDownloads, OcrEngineChoice, OcrMode, PdfConfig};
 pub use profile::{GraphExpansion, Profile, Rerank, Surface, TierBudgets};
+pub use rerank::{RerankConfig, ScoreScale};
 pub use surface::{SurfaceConfig, MCP_TRANSCRIPT_WEIGHT};
 pub use update::UpdateConfig;
 pub use weights::{Decay, WeightOverrides, Weights};
@@ -87,6 +89,8 @@ pub struct Config {
     #[serde(default)]
     pub budget_ms: TierBudgets,
     #[serde(default)]
+    pub rerank: RerankConfig,
+    #[serde(default)]
     pub backup: BackupConfig,
     #[serde(default)]
     pub prehook: prehook_config::PrehookConfig,
@@ -113,6 +117,7 @@ impl Default for Config {
             entities: EntitiesConfig::default(),
             update: UpdateConfig::default(),
             budget_ms: TierBudgets::default(),
+            rerank: RerankConfig::default(),
             backup: BackupConfig::default(),
             prehook: prehook_config::PrehookConfig::default(),
             projects: std::collections::BTreeMap::new(),
@@ -154,6 +159,14 @@ impl Config {
         let mut profile = Profile::tier(t);
         if let Some(budget) = self.budget_ms.for_tier(profile.name) {
             profile.budget_ms = budget;
+        }
+        self.with_reranking(profile)
+    }
+
+    pub fn with_reranking(&self, mut profile: Profile) -> Profile {
+        profile.rerank = self.rerank.stage_for(profile.name);
+        if let (Some(stage), true) = (&profile.rerank, profile.budget_ms != 0) {
+            profile.budget_ms += stage.timeout_ms;
         }
         profile
     }

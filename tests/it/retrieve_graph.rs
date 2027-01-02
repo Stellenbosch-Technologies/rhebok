@@ -806,16 +806,12 @@ fn an_entity_linked_hit_is_ranked_by_relevance_like_any_graph_hit() {
     let high = row_chunk(HIGH_DOC, 0);
 
     let search = |follow: bool| {
-        rhebok::contexts::retrieval::Retriever::packed(
-            pack.clone(),
-            Box::new(FixedQuery),
-            String::new(),
-        )
-        .with_entity_links(follow)
-        .build()
-        .unwrap()
-        .search_explained("pooling rollout", &profile, 0.0, 1_000_000)
-        .unwrap()
+        rhebok::contexts::retrieval::Retriever::packed(pack.clone(), Box::new(FixedQuery))
+            .with_entity_links(follow)
+            .build()
+            .unwrap()
+            .search_explained("pooling rollout", &profile, 0.0, 1_000_000)
+            .unwrap()
     };
     let graph_hits = |e: &rhebok::contexts::retrieval::Explain| -> Vec<String> {
         e.stages

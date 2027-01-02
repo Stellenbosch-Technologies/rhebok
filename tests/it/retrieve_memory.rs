@@ -113,15 +113,11 @@ fn retriever_with_a_memory_that_only_a_keyword_finds(
         ),
     ];
     let mem = build_pack(&dir.join("memory-pack"), rows);
-    Retriever::from_store(
-        store,
-        Box::new(common::FakeEmbedder::default()),
-        "http://localhost:11434".into(),
-    )
-    .with_pack(Some(main))
-    .with_memory(Ok(Some(mem)), MemoryConfig::default())
-    .build()
-    .unwrap()
+    Retriever::from_store(store, Box::new(common::FakeEmbedder::default()))
+        .with_pack(Some(main))
+        .with_memory(Ok(Some(mem)), MemoryConfig::default())
+        .build()
+        .unwrap()
 }
 
 fn one_candidate() -> Profile {
@@ -177,14 +173,10 @@ fn with_no_memory_pack_results_are_identical_to_before() {
     let dir = tempfile::tempdir().unwrap();
     let before: Vec<(String, f32)> = {
         let (store, main) = main_store_and_pack(dir.path(), &two_docs());
-        let plain = Retriever::from_store(
-            store,
-            Box::new(common::FakeEmbedder::default()),
-            "http://localhost:11434".into(),
-        )
-        .with_pack(Some(main))
-        .build()
-        .unwrap();
+        let plain = Retriever::from_store(store, Box::new(common::FakeEmbedder::default()))
+            .with_pack(Some(main))
+            .build()
+            .unwrap();
         plain
             .search("transaction mode", &Profile::tier(1))
             .unwrap()
@@ -193,18 +185,14 @@ fn with_no_memory_pack_results_are_identical_to_before() {
             .collect()
     };
     let (store, main) = main_store_and_pack(dir.path(), &two_docs());
-    let with = Retriever::from_store(
-        store,
-        Box::new(common::FakeEmbedder::default()),
-        "http://localhost:11434".into(),
-    )
-    .with_pack(Some(main))
-    .with_memory(
-        Ok(None::<rhebok::shared::infrastructure::pack::Pack>),
-        MemoryConfig::default(),
-    )
-    .build()
-    .unwrap();
+    let with = Retriever::from_store(store, Box::new(common::FakeEmbedder::default()))
+        .with_pack(Some(main))
+        .with_memory(
+            Ok(None::<rhebok::shared::infrastructure::pack::Pack>),
+            MemoryConfig::default(),
+        )
+        .build()
+        .unwrap();
     let hits = with.search("transaction mode", &Profile::tier(1)).unwrap();
     let after: Vec<(String, f32)> = hits
         .iter()
@@ -244,7 +232,7 @@ fn a_vectorless_main_pack_beside_a_vectored_memory_pack_still_embeds_the_query()
         calls: Arc::new(AtomicUsize::new(0)),
         queries: queries.clone(),
     });
-    let r = Retriever::from_store(store, emb, "http://localhost:11434".into())
+    let r = Retriever::from_store(store, emb)
         .with_pack(Some(main))
         .with_memory(Ok(Some(mem)), MemoryConfig::default())
         .build()
@@ -289,15 +277,11 @@ fn graph_expansion_seeds_from_main_hits_even_when_memories_outrank_them() {
         })
         .collect();
     let mem = build_pack(&dir.path().join("mem"), rows);
-    let r = Retriever::from_store(
-        store,
-        Box::new(common::FakeEmbedder::default()),
-        "http://localhost:11434".into(),
-    )
-    .with_pack(Some(main))
-    .with_memory(Ok(Some(mem)), MemoryConfig::default())
-    .build()
-    .unwrap();
+    let r = Retriever::from_store(store, Box::new(common::FakeEmbedder::default()))
+        .with_pack(Some(main))
+        .with_memory(Ok(Some(mem)), MemoryConfig::default())
+        .build()
+        .unwrap();
     let explain = r
         .search_explained(query, &Profile::tier(2), 0.0, 4000)
         .unwrap();
@@ -344,15 +328,11 @@ fn episodes_decay_and_lessons_do_not() {
         episode_half_life_days: 30.0,
         ..MemoryConfig::default()
     };
-    let r = Retriever::from_store(
-        store,
-        Box::new(common::FakeEmbedder::default()),
-        "http://localhost:11434".into(),
-    )
-    .with_pack(Some(main))
-    .with_memory(Ok(Some(mem)), cfg)
-    .build()
-    .unwrap();
+    let r = Retriever::from_store(store, Box::new(common::FakeEmbedder::default()))
+        .with_pack(Some(main))
+        .with_memory(Ok(Some(mem)), cfg)
+        .build()
+        .unwrap();
     let hits = r.search(text, &Profile::tier(1)).unwrap();
     let ep = hits.iter().find(|h| h.doc_id == "mem1").unwrap();
     let ls = hits.iter().find(|h| h.doc_id == "mem2").unwrap();
@@ -369,20 +349,16 @@ fn episodes_decay_and_lessons_do_not() {
 fn an_unusable_memory_pack_is_reported_and_the_main_query_still_answers() {
     let dir = tempfile::tempdir().unwrap();
     let (store, main) = main_store_and_pack(dir.path(), &two_docs());
-    let r = Retriever::from_store(
-        store,
-        Box::new(common::FakeEmbedder::default()),
-        "http://localhost:11434".into(),
-    )
-    .with_pack(Some(main))
-    .with_memory(
-        Err::<Option<rhebok::shared::infrastructure::pack::Pack>, _>(anyhow::anyhow!(
-            "model mismatch"
-        )),
-        MemoryConfig::default(),
-    )
-    .build()
-    .unwrap();
+    let r = Retriever::from_store(store, Box::new(common::FakeEmbedder::default()))
+        .with_pack(Some(main))
+        .with_memory(
+            Err::<Option<rhebok::shared::infrastructure::pack::Pack>, _>(anyhow::anyhow!(
+                "model mismatch"
+            )),
+            MemoryConfig::default(),
+        )
+        .build()
+        .unwrap();
     let (hits, report) = r
         .search_with_report("transaction mode", &Profile::tier(1))
         .unwrap();
@@ -431,15 +407,11 @@ fn the_vector_stage_breaks_a_main_memory_relevance_tie_on_chunk_id() {
 
     let store_dir = tempfile::tempdir().unwrap();
     let store = IndexWriter::open(store_dir.path(), 4).unwrap();
-    let r = Retriever::from_store(
-        store,
-        Box::new(common::FakeEmbedder::default()),
-        "http://localhost:11434".into(),
-    )
-    .with_pack(Some(main))
-    .with_memory(Ok(Some(memory_pack)), MemoryConfig::default())
-    .build()
-    .unwrap();
+    let r = Retriever::from_store(store, Box::new(common::FakeEmbedder::default()))
+        .with_pack(Some(main))
+        .with_memory(Ok(Some(memory_pack)), MemoryConfig::default())
+        .build()
+        .unwrap();
 
     let explain = r
         .search_explained(query, &Profile::tier(1), 0.0, 100_000)
@@ -500,21 +472,17 @@ fn a_memory_claude_saved_below_the_confidence_floor_is_not_retrieved() {
         saved(4, Origin::Distill, 10),
     ];
     let mem = build_pack(&dir.path().join("mem"), rows);
-    let r = Retriever::from_store(
-        store,
-        Box::new(common::FakeEmbedder::default()),
-        "http://localhost:11434".into(),
-    )
-    .with_pack(Some(main))
-    .with_memory(
-        Ok(Some(mem)),
-        MemoryConfig {
-            min_confidence: 80,
-            ..MemoryConfig::default()
-        },
-    )
-    .build()
-    .unwrap();
+    let r = Retriever::from_store(store, Box::new(common::FakeEmbedder::default()))
+        .with_pack(Some(main))
+        .with_memory(
+            Ok(Some(mem)),
+            MemoryConfig {
+                min_confidence: 80,
+                ..MemoryConfig::default()
+            },
+        )
+        .build()
+        .unwrap();
     let hits = r.search(query, &Profile::tier(1)).unwrap();
     let mut memories: Vec<&str> = hits
         .iter()

@@ -2,16 +2,16 @@ use super::search_index::{unmeasured, MainIndex, MemoryIndex, MountedIndex, Sear
 use super::{needs_query_embed, Retriever};
 use crate::contexts::corpus::entities::match_entities;
 use crate::contexts::embedding::EmbedUnavailable;
+use crate::contexts::retrieval::domain::candidates::worth_reranking;
 use crate::contexts::retrieval::domain::search_report::{summarize, StageReport, StageTrace};
 use crate::contexts::retrieval::fusion;
 use crate::contexts::retrieval::rare::RareTerms;
-use crate::contexts::retrieval::rerank::Reranker;
 use crate::shared::domain::config::{GraphExpansion, Profile};
 use crate::shared::domain::hit::Hit;
 use crate::shared::domain::scores::Relevance;
 use crate::shared::infrastructure::pack::{Pack, PackRefused};
 use anyhow::Result;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// How much a graph neighbour counts against a direct match in fusion.
 const GRAPH_WEIGHT: f32 = 0.2;
@@ -38,6 +38,7 @@ pub(super) struct Pipeline<'a> {
     named_entities: Vec<u32>,
     rare: RareTerms,
     query_vector: Vec<f32>,
+    keyword_order: Vec<String>,
 }
 
 struct VectorHits {
@@ -101,6 +102,7 @@ impl<'a> Pipeline<'a> {
             named_entities,
             rare,
             query_vector,
+            keyword_order: Vec::new(),
         })
     }
 
@@ -125,8 +127,8 @@ impl<'a> Pipeline<'a> {
         }
         let mut fused = self.fuse(lists);
         self.measure_what_vectors_missed(&mut fused);
+        let mut fused = self.rerank(fused);
         self.weight_and_gate(&mut fused);
-        let fused = self.rerank(fused);
         Ok(self.diversify(fused))
     }
 
@@ -195,6 +197,11 @@ impl<'a> Pipeline<'a> {
                 lists.push((DIRECT_WEIGHT, found));
             }
         }
+        self.keyword_order = lists[first..]
+            .iter()
+            .flat_map(|(_, found)| found)
+            .map(|h| h.chunk_id.clone())
+            .collect();
         self.show("bm25", lists[first..].iter().flat_map(|(_, found)| found));
         Ok(())
     }
@@ -362,20 +369,29 @@ impl<'a> Pipeline<'a> {
     }
 
     fn rerank(&mut self, hits: Vec<Hit>) -> Vec<Hit> {
-        let Some(wanted) = &self.profile.rerank else {
+        let (Some(stage), Some(reranking)) = (&self.profile.rerank, &self.retriever.reranking)
+        else {
             return hits;
         };
-        if self.out_of_time() {
+        if hits.is_empty() {
             return hits;
         }
-        let url = &self.retriever.ollama_url;
-        // Give the reranker only the time that is actually left.
-        let reranker = match self.profile.time_left_ms(self.elapsed_ms()) {
-            Some(left) => Reranker::with_budget(url, &wanted.model, left as u64),
-            None => Reranker::new(url, &wanted.model),
-        };
-        self.report.stages_run.push("rerank");
-        reranker.rerank(self.query, hits, wanted.top_n)
+        let mut pool = worth_reranking(hits.clone(), &self.keyword_order, stage.candidates);
+        let allowed = Duration::from_millis(stage.timeout_ms.into());
+        match reranking.blend_into(self.query, &mut pool, allowed) {
+            Ok(()) => {
+                self.report.stages_run.push("rerank");
+                if self.min_relevance > 0.0 {
+                    self.min_relevance = reranking.gate;
+                    self.report.reranked_gate = Some(reranking.gate);
+                }
+                pool
+            }
+            Err(why) => {
+                self.report.rerank_unavailable = Some(format!("{why:#}"));
+                hits
+            }
+        }
     }
 
     /// Guarded like every other optional stage: MMR is O(n*k) similarity

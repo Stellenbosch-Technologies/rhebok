@@ -298,14 +298,12 @@ pub fn hook_retriever(
     let dims = cfg.embed.dimensions;
     let pack = Pack::open(dir, model_id, dims)?;
     let embedder = QueryEmbedder::new(model_id.to_string(), dims, queries);
-    Ok(
-        Retriever::packed(pack, Box::new(embedder), cfg.embed.ollama_url.clone())
-            .with_memory(Ok(None::<pack::Pack>), cfg.memory.clone())
-            .with_weights(cfg.weights_for(Surface::Hook))
-            .with_entity_links(cfg.entities.follows_links())
-            .with_entity_matches(cfg.entities.matches_query())
-            .build()?,
-    )
+    Ok(Retriever::packed(pack, Box::new(embedder))
+        .with_memory(Ok(None::<pack::Pack>), cfg.memory.clone())
+        .with_weights(cfg.weights_for(Surface::Hook))
+        .with_entity_links(cfg.entities.follows_links())
+        .with_entity_matches(cfg.entities.matches_query())
+        .build()?)
 }
 
 pub fn time_tier(retriever: &Retriever, queries: &[Query], tier: u8) -> Result<TierLatency> {

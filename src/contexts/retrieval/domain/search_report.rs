@@ -14,6 +14,8 @@ pub struct StageReport {
     /// tell the two apart.
     pub vectors_unavailable: Option<String>,
     pub memory_unavailable: Option<String>,
+    pub rerank_unavailable: Option<String>,
+    pub reranked_gate: Option<f32>,
     pub rare_terms: Vec<(String, f32)>,
     pub boosts: Vec<Boost>,
     pub entities: Vec<String>,
@@ -69,6 +71,7 @@ pub struct Explain {
     /// See `StageReport::vectors_unavailable`.
     pub vectors_unavailable: Option<String>,
     pub memory_unavailable: Option<String>,
+    pub rerank_unavailable: Option<String>,
     pub rare_terms: Vec<(String, f32)>,
     pub boosts: Vec<Boost>,
     pub entities: Vec<String>,

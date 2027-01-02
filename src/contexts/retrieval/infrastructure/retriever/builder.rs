@@ -2,6 +2,7 @@ use super::Retriever;
 use crate::contexts::embedding::Embedder;
 use crate::contexts::projects::MemoryFilter;
 use crate::contexts::retrieval::domain::ranking::{Authority, LifecycleSource, Ranking};
+use crate::contexts::retrieval::rerank::Reranking;
 use crate::shared::domain::config::{Config, MemoryConfig, Weights};
 use crate::shared::infrastructure::clock::now_secs;
 use crate::shared::infrastructure::pack::scope::{self, RowSet, ScopeError};
@@ -15,7 +16,6 @@ use std::sync::Arc;
 pub struct RetrieverBuilder {
     store: Option<IndexReader>,
     embedder: Box<dyn Embedder>,
-    ollama_url: String,
     pack: Option<Arc<Pack>>,
     weights: Weights,
     memory: Option<Arc<Pack>>,
@@ -27,6 +27,7 @@ pub struct RetrieverBuilder {
     mounts: Vec<(String, Arc<Pack>)>,
     follow_entities: bool,
     match_entities: bool,
+    reranking: Option<Reranking>,
 }
 
 struct WantedScope {
@@ -38,9 +39,8 @@ impl Retriever {
     pub fn from_store(
         store: impl Into<IndexReader>,
         embedder: Box<dyn Embedder>,
-        ollama_url: String,
     ) -> RetrieverBuilder {
-        RetrieverBuilder::new(Some(store.into()), None, embedder, ollama_url)
+        RetrieverBuilder::new(Some(store.into()), None, embedder)
     }
 
     /// A retriever backed by `pack` alone — no store is ever opened.
@@ -54,12 +54,8 @@ impl Retriever {
     /// Authority weighting used to be the second disqualifier and no longer
     /// is: `pack.links` carries the inbound counts, so `build` picks
     /// `Authority::Pack` here and the lift runs with no database open.
-    pub fn packed(
-        pack: impl Into<Arc<Pack>>,
-        embedder: Box<dyn Embedder>,
-        ollama_url: String,
-    ) -> RetrieverBuilder {
-        RetrieverBuilder::new(None, Some(pack.into()), embedder, ollama_url)
+    pub fn packed(pack: impl Into<Arc<Pack>>, embedder: Box<dyn Embedder>) -> RetrieverBuilder {
+        RetrieverBuilder::new(None, Some(pack.into()), embedder)
     }
 }
 
@@ -68,12 +64,10 @@ impl RetrieverBuilder {
         store: Option<IndexReader>,
         pack: Option<Arc<Pack>>,
         embedder: Box<dyn Embedder>,
-        ollama_url: String,
     ) -> Self {
         Self {
             store,
             embedder,
-            ollama_url,
             pack,
             weights: Config::default().weights,
             memory: None,
@@ -85,6 +79,7 @@ impl RetrieverBuilder {
             mounts: Vec::new(),
             follow_entities: false,
             match_entities: false,
+            reranking: None,
         }
     }
 
@@ -128,6 +123,11 @@ impl RetrieverBuilder {
         self
     }
 
+    pub fn with_reranking(mut self, reranking: Option<Reranking>) -> Self {
+        self.reranking = reranking;
+        self
+    }
+
     pub fn with_memory_filter(mut self, filter: MemoryFilter) -> Self {
         self.memory_filter = Some(filter);
         self
@@ -162,7 +162,6 @@ impl RetrieverBuilder {
             },
             store: self.store,
             embedder: self.embedder,
-            ollama_url: self.ollama_url,
             pack: self.pack,
             memory: self.memory,
             memory_unavailable: self.memory_unavailable,
@@ -171,6 +170,7 @@ impl RetrieverBuilder {
             mounts: self.mounts,
             follow_entities: self.follow_entities,
             match_entities: self.match_entities,
+            reranking: self.reranking,
         })
     }
 

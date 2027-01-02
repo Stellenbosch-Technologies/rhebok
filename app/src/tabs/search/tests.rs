@@ -99,6 +99,7 @@ fn explain(
         bm25_unavailable: None,
         vectors_unavailable: None,
         memory_unavailable: None,
+        rerank_unavailable: None,
         elapsed_ms: 87,
         rare_terms: Vec::new(),
         boosts: Vec::new(),
