@@ -5,4 +5,6 @@ const figures = import.meta.glob<string>("./base/products/rhebok/figures/*", { e
 
 export const draw = drawings([rhebok], (file: string) => figures[`./base/products/rhebok/figures/${file}`]);
 
+export const EMPTY = { __html: draw.empty("rhebok") };
+
 export const inside = (element: string) => element.slice(element.indexOf(">") + 1, element.lastIndexOf("<"));

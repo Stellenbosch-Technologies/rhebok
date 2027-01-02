@@ -66,11 +66,11 @@ export const tests = {
     assert(new Set(runbook).size > 1, `the runbook's chunks are indistinguishable: ${JSON.stringify(runbook)}`);
   },
 
-  "the retrieval card says how to populate it": async ({ page }) => {
+  "“How well it finds” says how to measure it": async ({ page }) => {
     await openTab(page, "Health");
     const card = await page.waitForSelector("[data-testid=retrieval-panel]", { timeout: 10_000 });
     const text = await card.evaluate((el) => el.innerText);
-    assert(text.includes("rhebok bench"), `retrieval card has no empty state:\n${text}`);
+    assert(text.includes("rhebok bench"), `no command to measure with:\n${text}`);
   },
 
   "hovering a graph node names it": async ({ page }) => {

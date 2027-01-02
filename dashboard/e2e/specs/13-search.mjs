@@ -1,6 +1,6 @@
 import { assert, clickButton, openStages, openTab, reloadPage, searchFor, waitForText } from "../helpers.mjs";
 import {
-  agent, answerInstead, BREAKWATER, changed, connect, CRANE, FIELD, focused, HARBOUR, headline, indexHarbour, LONG_TITLE, PONTOON, sentRows, summary, TIDES,
+  agent, answerInstead, BREAKWATER, changed, connect, CRANE, FIELD, focused, HARBOUR, headline, indexHarbour, json, LONG_TITLE, PONTOON, sentRows, summary, TIDES,
 } from "../harbour.mjs";
 
 export const fresh = true;
@@ -344,7 +344,8 @@ export const tests = {
     await searchFor(page, HARBOUR);
     const [ofShell, ofPlain, ofData] = await previews();
     assert(ofShell === "start the lantern pump pump --start" && ofPlain === "pump --start pump --stop Run both in the lantern room." && ofData === '"pump": "start"', `the previews: ${JSON.stringify([ofShell, ofPlain, ofData])}`);
-    for (const more of (await page.$$(".hit-more")).slice(0, 3)) await more.click();
+    await page.$$eval(".hit-more", (all) => all.slice(0, 3).forEach((more) => more.click()));
+    await page.waitForFunction(() => document.querySelectorAll(".base-claim .hit-text").length === 3, { timeout: 5_000 });
     const whole = await page.$$eval(".base-claim .hit-text", (all) => all.map((el) => el.innerText.trim()));
     const starts = ["```bash\n#", "```\npump --start", "```\n{"];
     assert(starts.every((start, i) => whole[i].startsWith(start) && whole[i].split("```").length === 3), `both ends of the code are there: ${JSON.stringify(whole)}`);
@@ -352,6 +353,20 @@ export const tests = {
     await searchFor(page, TIDES);
     const [ofOneLine] = await previews();
     assert(ofOneLine.includes("pump --start") && !ofOneLine.includes("Repairs"), `the words of the next section stay out: ${ofOneLine}`);
+  },
+
+  "the facts of a note that could not be read can be asked for again, and the keyboard stays at that note": async ({ page }) => {
+    let isBroken = true;
+    await answerInstead(page, { "/api/document": async (real) => (isBroken ? json(null, 500) : json(await real())) });
+    await searchFor(page, HARBOUR);
+    const title = await page.$eval(".base-claim h2", (el) => el.innerText);
+    await page.$eval(".hit-more", (el) => el.click());
+    await waitForText(page, "rhebok gave no reason, only the number 500.");
+    isBroken = false;
+    await page.evaluate(() => [...document.querySelectorAll(".base-claim button")].find((el) => el.innerText === "Try again").focus());
+    await page.keyboard.press("Enter");
+    await page.waitForSelector(".base-claim .facts", { timeout: 5_000 });
+    assert((await focused(page)) === title, `the keyboard is on the title of the note: ${await focused(page)}`);
   },
 
   "with text twice as large nothing is cut off, also in the narrowest window": async ({ page }) => {

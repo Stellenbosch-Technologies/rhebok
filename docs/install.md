@@ -243,7 +243,7 @@ about 10% faster per query and indexed about 28% faster. The two models score
 on different scales, which is why each comes with its own relevance gates.
 
 Choose with `rhebok install --embed-model qwen3` or `--embed-model gemma`, or
-with the Model picker in the dashboard's Settings, under Embedding. Both set
+with "Choose a model" in the dashboard's Settings, under Embedding. Both set
 the model, its dimensions and both gates together. Switching an existing
 install makes its index unreadable, so run `rhebok index --reindex`
 afterwards; on a large index that takes hours. If your Ollama is older than
@@ -306,7 +306,7 @@ whichever way you prefer:
   agents, then index. It ends on the Search page with a first search taken
   from your own notes. If sessions were already indexed, the setup doesn't
   appear; open **Settings › Sources**, add your folders, and click
-  **Re-index now**.
+  **Index now**.
 - **From the terminal:**
 
   ```bash
@@ -393,8 +393,9 @@ stays open and shows the reason.
 
 `rhebok update --check` reports the installed and latest versions without
 installing. If no release has been published yet, both commands say so and
-exit successfully, and `rhebok status` and the dashboard show "no release
-published yet" beside the version; there is nothing to fix.
+exit successfully. `rhebok status` shows "no release published yet" beside the
+version, and the dashboard says "No version is published yet". There is nothing
+to fix.
 
 The update check asks GitHub's API without logging in, which GitHub limits to
 60 requests an hour per network. If you hit that limit, wait, or set

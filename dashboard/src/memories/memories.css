@@ -1,0 +1,34 @@
+.memories > [role="status"] { scroll-margin-block: 1rem; }
+.memory-filter { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.75rem; }
+.memory-narrow-down { display: flex; flex-wrap: wrap; gap: 0.625rem; }
+.memory-narrow-down > input { flex: 1 1 14rem; }
+.memory-narrow-down > select { flex: 0 1 18rem; min-width: 0; }
+.memory-place { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; align-items: start; margin-top: 0.875rem; }
+.memory-list { min-width: 0; }
+.memory-list > .rows { margin-top: 0.5rem; }
+.memory-row { display: grid; gap: 0.125rem; width: 100%; min-height: 2.75rem; padding: 0.625rem 0.75rem 0.6875rem; text-align: left; cursor: pointer; }
+.memory-row:disabled { cursor: default; }
+.memory-row[aria-current="true"] { background: var(--base-soft); box-shadow: inset 3px 0 var(--base-accent); }
+.memory-text { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.memory-row > .base-note { overflow-wrap: anywhere; }
+.memory-editor { display: grid; gap: 1.125rem; overflow: auto; }
+.memory-editor > .part-head { margin: 0; }
+.memory-news { scroll-margin-block: 1rem 5rem; }
+.memory-news:empty { margin-top: -1.125rem; }
+.memory-editor .base-notice { margin: 0; }
+.memory-number { width: 7rem; }
+.memory-near { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.125rem 1rem; padding: 0.5rem 0; overflow-wrap: anywhere; }
+.memory-near > * { min-width: 0; overflow-wrap: anywhere; }
+@media (hover: hover) { .memory-row:not(:disabled, [aria-current="true"]):hover { background: var(--base-quiet); } }
+@media (forced-colors: active) { .memory-row[aria-current="true"] { outline: 2px solid; outline-offset: -2px; } }
+
+@container base-app (min-width: 70rem) {
+  .memory-place[data-open="true"] { grid-template-columns: minmax(0, 1fr) 26rem; }
+  .memory-back { display: none; }
+}
+@container base-app (max-width: 69.99rem) {
+  .memories[data-open="true"] :is(.page-head p, .page-head .acts, .memory-filter, .memory-list) { display: none; }
+  .memories[data-open="true"] > .page-head { margin: 0 0 0.75rem; }
+  .memory-close { display: none; }
+  .memory-editor { position: static; max-height: none; padding: 0; border: 0; background: none; overflow: visible; }
+}

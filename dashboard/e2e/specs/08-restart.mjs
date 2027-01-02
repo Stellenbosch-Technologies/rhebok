@@ -33,14 +33,14 @@ export const tests = {
     });
     await page.reload({ waitUntil: "networkidle0" });
     const card = await versionCard(page);
-    await waitForText(page, "an index is running");
+    await waitForText(page, "An index run is going on.");
     await clickButton(page, "Restart");
-    await waitForText(page, "Restart stops it and starts it again");
+    await waitForText(page, "Stop the index run and restart?");
     await card.screenshot({ path: join(SHOTS, "08-restart-confirm.png") });
-    await clickButton(page, "Cancel");
+    await clickButton(page, "Keep it running");
     await page.waitForSelector("xpath/.//button[normalize-space()='Restart']");
     const text = await page.evaluate(() => document.body.innerText);
-    assert(!text.includes("Restart stops it"), "the warning stayed after Cancel");
+    assert(!text.includes("Stop the index run and restart?"), "the question stayed after the answer");
     assert(!text.includes("the confirmation was skipped"), "Restart was sent without the confirmation");
   },
 

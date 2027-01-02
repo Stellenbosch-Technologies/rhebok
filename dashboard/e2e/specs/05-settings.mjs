@@ -43,7 +43,7 @@ async function fill(page, selector, value) {
 async function saveThroughBar(page) {
   await page.waitForFunction(() => {
     const bar = document.querySelector("[data-testid=save-bar]");
-    return bar && !bar.innerText.includes("checking");
+    return bar && !bar.innerText.includes("Checking");
   });
   await clickText(page, "[data-testid=save-bar] button", "Save");
   await page.waitForSelector("[data-testid=diff-preview]");
@@ -56,19 +56,17 @@ export const tests = {
   "retrieval changes are previewed, saved and survive a reload": async ({ page, sandbox }) => {
     sandbox.writeConfig();
     await openSettings(page, "Retrieval");
-    await fill(page, 'input[aria-label="hook.threshold"]', "0.5");
-    const radios = await page.$$("button[role=radio]");
-    const labels = await Promise.all(radios.map((r) => r.evaluate((el) => el.innerText.trim())));
-    await radios[labels.findIndex((l) => l.startsWith("balanced"))].click();
+    await fill(page, 'input[name="hook.threshold"]', "0.5");
+    await clickText(page, "[data-path='hook.quality'] label", "balanced");
     await waitForText(page, "2 unsaved changes");
-    await page.waitForFunction(() => !document.querySelector("[data-testid=save-bar]").innerText.includes("checking"));
+    await page.waitForFunction(() => !document.querySelector("[data-testid=save-bar]").innerText.includes("Checking"));
     await clickText(page, "[data-testid=save-bar] button", "Save");
     const preview = await page.$eval("[data-testid=diff-preview]", (el) => el.innerText);
-    assert(/hook\.threshold[\s\S]*default 0\.66[\s\S]*0\.5/.test(preview), `the preview shows old and new:\n${preview}`);
+    assert(/hook\.threshold[\s\S]*Now: 0\.66, the default[\s\S]*New: 0\.5/.test(preview), `the preview shows old and new:\n${preview}`);
     assert(preview.includes("hook.quality"), `the preview lists the tier:\n${preview}`);
     await clickText(page, "[data-testid=save-bar] button", "Write config.toml");
     await page.waitForSelector("[data-testid=settings-notice]");
-    await waitForText(page, "nothing needs a restart");
+    await waitForText(page, "It counts from your next prompt on.");
     assert(!(await page.$("[data-testid=save-bar]")), "the save bar goes away after a save");
 
     const { json } = await api(page, "/api/config");
@@ -77,9 +75,9 @@ export const tests = {
 
     await page.reload({ waitUntil: "networkidle0" });
     await openSettings(page, "Retrieval");
-    const value = await page.$eval('input[aria-label="hook.threshold"]', (el) => el.value);
+    const value = await page.$eval('input[name="hook.threshold"]', (el) => el.value);
     assert(value === "0.5", `the reloaded form shows the saved threshold, got ${value}`);
-    const checked = await page.$eval("button[role=radio][aria-checked=true]", (el) => el.innerText);
+    const checked = await page.$eval("input[name='hook.quality']:checked", (el) => el.closest("label").innerText);
     assert(checked.startsWith("balanced"), `the reloaded form shows the saved tier, got ${checked}`);
   },
 
@@ -87,10 +85,10 @@ export const tests = {
     sandbox.writeConfig();
     await openSettings(page, "Retrieval");
     const shell = await page.$eval('[data-path="budget_ms.exhaustive"]', (el) => el.innerText);
-    assert(/default 1600/.test(shell), `the field names the shipped budget:\n${shell}`);
-    const shown = await page.$eval('input[aria-label="budget_ms.exhaustive"]', (el) => el.value);
+    assert(/Default: 1600/.test(shell), `the field names the shipped budget:\n${shell}`);
+    const shown = await page.$eval('input[name="budget_ms.exhaustive"]', (el) => el.value);
     assert(shown === "1600", `the field shows the shipped budget, got ${shown}`);
-    await fill(page, 'input[aria-label="budget_ms.exhaustive"]', "0");
+    await fill(page, 'input[name="budget_ms.exhaustive"]', "0");
     await saveThroughBar(page);
     await page.waitForSelector("[data-testid=settings-notice]");
     const { json } = await api(page, "/api/config");
@@ -99,16 +97,16 @@ export const tests = {
     assert(/\[budget_ms\]\s*exhaustive = 0/.test(readFileSync(sandbox.configPath, "utf8")), "config.toml carries the budget");
     await page.reload({ waitUntil: "networkidle0" });
     await openSettings(page, "Retrieval");
-    const reloaded = await page.$eval('input[aria-label="budget_ms.exhaustive"]', (el) => el.value);
+    const reloaded = await page.$eval('input[name="budget_ms.exhaustive"]', (el) => el.value);
     assert(reloaded === "0", `the reloaded form shows the saved budget, got ${reloaded}`);
   },
 
   "the claude code status line style is chosen and saved": async ({ page, sandbox }) => {
     sandbox.writeConfig();
     await openSettings(page, "Retrieval");
-    const shown = await page.$eval('select[aria-label="prehook.status"]', (el) => el.value);
+    const shown = await page.$eval('select[name="prehook.status"]', (el) => el.value);
     assert(shown === "counts", `the form shows the shipped style, got ${shown}`);
-    await page.select('select[aria-label="prehook.status"]', "words");
+    await page.select('select[name="prehook.status"]', "words");
     await saveThroughBar(page);
     await page.waitForSelector("[data-testid=settings-notice]");
     const { json } = await api(page, "/api/config");
@@ -120,8 +118,8 @@ export const tests = {
     sandbox.writeConfig();
     const before = readFileSync(sandbox.configPath, "utf8");
     await openSettings(page, "Retrieval");
-    await fill(page, 'input[aria-label="hook.threshold"]', "3");
-    await waitForText(page, "must be between 0 and 1");
+    await fill(page, 'input[name="hook.threshold"]', "3");
+    await waitForText(page, "Must be between 0 and 1");
     const disabled = await page.$$eval("[data-testid=save-bar] button", (bs) =>
       bs.filter((b) => b.innerText.trim() === "Save").every((b) => b.disabled),
     );
@@ -132,7 +130,7 @@ export const tests = {
   "a source that does not exist is refused before it is added": async ({ page, sandbox }) => {
     sandbox.writeConfig();
     await openSettings(page, "Sources");
-    await fill(page, 'input[aria-label="add to sources"]', join(sandbox.root, "no-such-folder"));
+    await fill(page, 'input[name="sources"]', join(sandbox.root, "no-such-folder"));
     const error = await page.waitForSelector("[data-testid=sources-candidate-error]");
     const text = await error.evaluate((el) => el.innerText);
     assert(text.includes("does not exist"), `inline error: ${text}`);
@@ -146,7 +144,7 @@ export const tests = {
     mkdirSync(extra, { recursive: true });
     writeFileSync(join(extra, "kombucha.md"), "# Kombucha\n\nThe second fermentation runs three days with ginger.\n");
     await openSettings(page, "Sources");
-    await fill(page, 'input[aria-label="add to sources"]', extra);
+    await fill(page, 'input[name="sources"]', extra);
     await page.waitForFunction(
       () => [...document.querySelectorAll("button")].some((b) => b.innerText.trim() === "Add folder" && !b.disabled),
       { timeout: 10_000 },
@@ -157,7 +155,7 @@ export const tests = {
     const { json } = await api(page, "/api/config");
     assert(json.effective.sources.includes(extra), `the new source is saved: ${JSON.stringify(json.effective.sources)}`);
 
-    await clickText(page, "button", "Re-index now");
+    await clickText(page, "button", "Index now");
     await page.waitForFunction(
       () => document.querySelector("[data-testid=index-progress]") || document.body.innerText.includes("Index finished"),
       { timeout: 30_000 },
@@ -166,18 +164,18 @@ export const tests = {
     await waitForText(page, `${sandbox.corpusDocuments() + 1} notes with`, 10_000);
   },
 
-  "a hand edit made while the page is open is a conflict, and keep editing saves on top": async ({ page, sandbox }) => {
+  "a hand edit made while the page is open is a conflict, and keeping your changes saves on top": async ({ page, sandbox }) => {
     sandbox.writeConfig();
     await openSettings(page, "Retrieval");
-    const inputs = await page.$$('input[aria-label="hook.max_tokens"]');
+    const inputs = await page.$$('input[name="hook.max_tokens"]');
     assert(inputs.length === 1, "one hook max_tokens field");
-    await fill(page, 'input[aria-label="hook.max_tokens"]', "900");
+    await fill(page, 'input[name="hook.max_tokens"]', "900");
     sandbox.writeConfig("\n[mcp]\nmax_tokens = 1234\n");
     await saveThroughBar(page);
     await page.waitForSelector("[data-testid=conflict]");
     const onDisk = readFileSync(sandbox.configPath, "utf8");
     assert(!onDisk.includes("900"), `the hand edit was not overwritten:\n${onDisk}`);
-    await clickText(page, "[data-testid=conflict] button", "Keep editing");
+    await clickText(page, "[data-testid=conflict] button", "Keep my changes");
     await page.waitForFunction(() => !document.querySelector("[data-testid=conflict]"));
     await saveThroughBar(page);
     await page.waitForSelector("[data-testid=settings-notice]");
@@ -190,11 +188,11 @@ export const tests = {
     try {
       await openSettings(page, "Embedding");
       const shell = await page.$eval('[data-path="embed.long_document_chunks"]', (el) => el.innerText);
-      assert(/default 20/.test(shell), `the field names the shipped threshold:\n${shell}`);
-      const shown = await page.$eval('input[aria-label="embed.long_document_chunks"]', (el) => el.value);
+      assert(/Default: 20/.test(shell), `the field names the shipped threshold:\n${shell}`);
+      const shown = await page.$eval('input[name="embed.long_document_chunks"]', (el) => el.value);
       assert(shown === "20", `the field shows the shipped threshold, got ${shown}`);
-      await page.click('[aria-label="embed.summarize_long_documents"]');
-      await fill(page, 'input[aria-label="embed.long_document_chunks"]', "8");
+      await page.click('input[name="embed.summarize_long_documents"]');
+      await fill(page, 'input[name="embed.long_document_chunks"]', "8");
       await saveThroughBar(page);
       await page.waitForSelector("[data-testid=settings-notice]");
       const { json } = await api(page, "/api/config");
@@ -204,7 +202,7 @@ export const tests = {
       assert(/long_document_chunks = 8/.test(text) && /summarize_long_documents = true/.test(text), `config.toml:\n${text}`);
       await page.reload({ waitUntil: "networkidle0" });
       await openSettings(page, "Embedding");
-      const reloaded = await page.$eval('input[aria-label="embed.long_document_chunks"]', (el) => el.value);
+      const reloaded = await page.$eval('input[name="embed.long_document_chunks"]', (el) => el.value);
       assert(reloaded === "8", `the reloaded form shows the saved threshold, got ${reloaded}`);
     } finally {
       sandbox.writeConfig();
@@ -225,7 +223,7 @@ export const tests = {
   "changing the model warns that a full re-index is needed": async ({ page, sandbox }) => {
     sandbox.writeConfig();
     await openSettings(page, "Embedding");
-    await fill(page, 'input[aria-label="embed.model"]', "nomic-embed-text");
+    await fill(page, 'input[name="embed.model"]', "nomic-embed-text");
     await page.waitForSelector("[data-testid=reindex-warning]");
     await waitForText(page, "rhebok index --reindex");
     await clickText(page, "[data-testid=save-bar] button", "Discard");
@@ -236,12 +234,12 @@ export const tests = {
     sandbox.writeConfig("prefix_scheme = \"qwen3\"\n\n[hook]\nthreshold = 0.68\n");
     try {
       await openSettings(page, "Embedding");
-      const picker = await page.waitForSelector('select[aria-label="embed.choice"]');
+      const picker = await page.waitForSelector('select[name="embed.choice"]');
       assert((await picker.evaluate((el) => el.value)) === "qwen3", "the default model is preselected");
       await picker.select("gemma");
       await page.waitForSelector("[data-testid=reindex-warning]");
-      await waitForText(page, "needs Ollama 0.40.0 or newer");
-      const model = await page.$eval('input[aria-label="embed.model"]', (el) => el.value);
+      await waitForText(page, "needs Ollama 0.40 or newer");
+      const model = await page.$eval('input[name="embed.model"]', (el) => el.value);
       assert(model === "embeddinggemma-2:270m-bf16-text", `model field follows the picker: ${model}`);
       await saveThroughBar(page);
       await page.waitForFunction(() => !document.querySelector("[data-testid=reindex-warning]"));
@@ -264,14 +262,14 @@ export const tests = {
     const secret = "sk-e2e-never-shown";
     try {
       await openSettings(page, "Embedding");
-      await clickText(page, "button[role=radio]", "Remote endpoint");
-      await fill(page, 'input[aria-label="endpoint.url"]', `${sandbox.ollama.url}/v1`);
-      await fill(page, 'input[aria-label="endpoint.model"]', "stub-model");
+      await clickText(page, "[data-testid=settings] label", "At a remote endpoint");
+      await fill(page, 'input[name="endpoint.url"]', `${sandbox.ollama.url}/v1`);
+      await fill(page, 'input[name="endpoint.model"]', "stub-model");
       await clickText(page, "button", "Set token");
-      await fill(page, 'input[aria-label="embed.token"]', secret);
+      await fill(page, 'input[name="embed.token"]', secret);
       await clickText(page, "button", "Save endpoint");
-      await page.waitForFunction(() => document.querySelector("[data-testid=token-state]")?.innerText === "set");
-      assert(!(await page.$('input[aria-label="embed.token"]')), "the token field closes after saving");
+      await page.waitForFunction(() => document.querySelector("[data-testid=token-state]")?.innerText === "Saved");
+      assert(!(await page.$('input[name="embed.token"]')), "the token field closes after saving");
       const html = await page.content();
       assert(!html.includes(secret), "the page never holds the token after saving");
       const { json } = await api(page, "/api/config");
@@ -280,7 +278,7 @@ export const tests = {
 
       await page.reload({ waitUntil: "networkidle0" });
       await openSettings(page, "Embedding");
-      await page.waitForFunction(() => document.querySelector("[data-testid=token-state]")?.innerText === "set");
+      await page.waitForFunction(() => document.querySelector("[data-testid=token-state]")?.innerText === "Saved");
       assert(!(await page.content()).includes(secret), "a reload does not bring the token back");
     } finally {
       await api(page, "/api/config/embed", { url: null, model: null, token: null });
@@ -290,7 +288,7 @@ export const tests = {
   "the raw TOML view turns an edit into unsaved changes and keeps comments": async ({ page, sandbox }) => {
     sandbox.writeConfig("# keep this comment\n");
     await openSettings(page, "Advanced");
-    const raw = await page.waitForSelector('textarea[aria-label="raw config.toml"]');
+    const raw = await page.waitForSelector('textarea[aria-label="The text of config.toml"]');
     const shown = await raw.evaluate((el) => el.value);
     assert(shown.includes("ollama_url") && !shown.includes("keep this comment"), `the raw view mirrors the file's keys:\n${shown}`);
     await raw.click();

@@ -15,6 +15,14 @@ if (process.env.RHEBOK_E2E_CHROME) options.executablePath = process.env.RHEBOK_E
 const browser = await puppeteer.launch(options);
 try {
   const page = await browser.newPage();
+  const toBottom = () => page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const toTop = () => page.evaluate(() => window.scrollTo(0, 0));
+  const ask = async (words) => {
+    const input = await page.waitForSelector('input[aria-label="Search your knowledge base"]');
+    await input.type(words);
+    await page.keyboard.press("Enter");
+    await page.waitForNetworkIdle({ idleTime: 500 });
+  };
   await page.setViewport({ width: Number(process.env.RHEBOK_PARITY_WIDTH ?? 1400), height: 900, deviceScaleFactor: 2 });
   const graph = tab === "graph" ? process.env.RHEBOK_PARITY_GRAPH : undefined;
   if (graph === "error") {
@@ -59,11 +67,11 @@ try {
     if (onboarding === "added" || onboarding === "search") {
       if (!folder) throw new Error("RHEBOK_PARITY_FOLDER is not set");
       await page.type("input[aria-label='folder to index']", folder);
-      await page.waitForFunction(() => !document.body.innerText.includes("checking…"));
+      await page.waitForFunction(() => !document.body.innerText.includes("Checking the path…"));
       await press("Add folder");
       await page.waitForFunction((f) => [...document.querySelectorAll("[data-testid=setup-folders] [data-item]")].some((e) => e.dataset.item === f), {}, folder);
     }
-    if (onboarding === "connect" || onboarding === "index") await press("continue without saving");
+    if (onboarding === "connect" || onboarding === "index") await press("Continue without saving");
     if (onboarding === "search") await press("Save and continue");
     if (onboarding !== "folders" && onboarding !== "added") {
       await page.waitForFunction(() => document.querySelector("[data-agent]") || document.body.innerText.includes("No coding agent"), { timeout: 30_000 });
@@ -81,19 +89,16 @@ try {
   }
   const query = process.env.RHEBOK_PARITY_QUERY;
   if (tab === "search" && query) {
-    const input = await page.waitForSelector("input");
-    await input.type(query);
-    await page.keyboard.press("Enter");
-    await page.waitForNetworkIdle({ idleTime: 500 });
+    await ask(query);
     if (process.env.RHEBOK_PARITY_EXPAND) {
-      const toggle = await page.waitForSelector("button[aria-expanded]");
+      const toggle = await page.waitForSelector(".hit-more, .hit-row");
       await toggle.click();
       await page.waitForNetworkIdle({ idleTime: 500 });
     }
   }
   const memories = process.env.RHEBOK_PARITY_MEMORIES;
   if (tab === "memories" && ["open", "confirm", "long"].includes(memories)) {
-    const row = await page.waitForSelector("xpath/.//button[.//span[@title]]");
+    const row = await page.waitForSelector("[data-memory]");
     await row.click();
     await page.waitForNetworkIdle({ idleTime: 500 });
     if (memories === "confirm") {
@@ -102,24 +107,22 @@ try {
     }
   }
   if (tab === "memories" && memories === "new") {
-    const create = await page.waitForSelector("xpath/.//button[normalize-space()='New']");
+    const create = await page.waitForSelector("xpath/.//button[normalize-space()='New memory']");
     await create.click();
   }
   const integrations = process.env.RHEBOK_PARITY_INTEGRATIONS;
   if (tab === "integrations" && integrations) {
     const click = async (text, agent) => {
-      const button = await page.waitForSelector(`xpath/.//*[@data-agent='${agent}']//button[normalize-space()='${text}' and not(@disabled)]`);
+      const button = await page.waitForSelector(`xpath/.//*[@data-agent='${agent}']//button[normalize-space()='${text}' and not(@aria-disabled='true')]`);
       await button.click();
       await page.waitForNetworkIdle({ idleTime: 500 });
     };
-    if (integrations === "open") await page.click("[data-testid=not-installed] summary");
+    if (integrations === "open") await page.$eval("[data-testid=not-installed]", (el) => el.scrollIntoView());
     if (integrations === "confirm" || integrations === "disconnect") await click("Disconnect", "cursor");
-    if (integrations === "disconnect") await click("Disconnect", "cursor");
+    if (integrations === "disconnect") await click("Disconnect it", "cursor");
     if (integrations === "change") await click("Connect", "cursor");
     if (integrations === "refusal") await click("Repair", "gemini");
-    if (integrations === "snippets") {
-      await page.$eval("[data-testid=integrations]", (el) => (el.scrollTop = el.scrollHeight));
-    }
+    if (integrations === "snippets") await toBottom();
   }
   const settings = process.env.RHEBOK_PARITY_SETTINGS;
   if (tab === "settings" && settings) {
@@ -132,7 +135,7 @@ try {
     const checked = () =>
       page.waitForFunction(() => {
         const bar = document.querySelector("[data-testid=save-bar]");
-        return bar && !bar.innerText.includes("checking");
+        return bar && !bar.innerText.includes("Checking…");
       });
     if (settings === "reindex") {
       await page.setRequestInterception(true);
@@ -146,13 +149,13 @@ try {
           request.continue();
         }
       });
-      await button("Re-index now", "settings");
+      await button("Index now", "settings");
       await page.waitForSelector("[data-testid=index-progress]");
-      await page.$eval("[data-testid=settings] .overflow-auto", (el) => (el.scrollTop = el.scrollHeight));
+      await toBottom();
     }
     if (settings === "notice") {
       await button("Embedding", "settings");
-      const model = await page.waitForSelector('input[aria-label="embed.model"]');
+      const model = await page.waitForSelector('input[name="embed.model"]');
       await model.click({ count: 3 });
       await page.keyboard.press("Backspace");
       await model.type("nomic-embed-text");
@@ -191,8 +194,8 @@ try {
       await button(section, "settings");
       await page.waitForNetworkIdle({ idleTime: 300 }).catch(() => {});
     }
-    const fillIn = async (label, text) => {
-      const field = await page.waitForSelector(`input[aria-label="${label}"]`);
+    const fillIn = async (name, text) => {
+      const field = await page.waitForSelector(`input[name="${name}"]`);
       await field.click({ count: 3 });
       await page.keyboard.press("Backspace");
       await field.type(text);
@@ -202,12 +205,12 @@ try {
       await checked();
     }
     if (settings === "slider-key") {
-      await page.focus('input[aria-label="hook.threshold slider"]');
+      await page.focus('[data-path="hook.threshold"] input[type=range]');
       await page.keyboard.press("ArrowRight");
       await checked();
     }
     if (settings === "remote" || settings === "saved") {
-      await page.click("xpath/.//button[@role='radio' and normalize-space()='Remote endpoint']");
+      await page.click('input[name="embed.place"][value=remote]');
       if (settings === "saved") {
         await fillIn("endpoint.url", "http://127.0.0.1:9/v1");
         await fillIn("endpoint.model", "stub-model");
@@ -216,9 +219,9 @@ try {
       await fillIn("embed.token", "sk-parity-secret");
       if (settings === "saved") {
         await button("Save endpoint", "settings");
-        await page.waitForSelector("xpath/.//*[@role='status' and contains(., 'Endpoint saved')]");
+        await page.waitForSelector("xpath/.//*[@role='status' and contains(., 'The endpoint is saved')]");
       }
-      await page.$eval("[data-testid=settings] .overflow-auto", (el) => (el.scrollTop = 0));
+      await toTop();
     }
     if (settings === "test-ok" || settings === "test-fail") {
       await button("Test connection", "settings");
@@ -229,13 +232,12 @@ try {
       await checked();
     }
     if (settings === "weights") {
-      await page.type('input[aria-label="hook.weights.transcript"]', "0.5");
+      await page.type('input[name="hook.weights.transcript"]', "0.5");
       await checked();
     }
     if (settings.startsWith("raw")) {
-      const bottom = () => page.$eval("[data-testid=settings] .overflow-auto", (el) => (el.scrollTop = el.scrollHeight));
-      await bottom();
-      const area = 'textarea[aria-label="raw config.toml"]';
+      await toBottom();
+      const area = 'textarea[aria-label="The text of config.toml"]';
       const typed = { "raw-edit": "[mcp]\nmax_tokens = 900\n", "raw-error": "oops = = 1\n" }[settings];
       if (typed) {
         await page.$eval(area, (el) => {
@@ -249,22 +251,22 @@ try {
         await page.evaluate(() => {
           Object.defineProperty(navigator, "clipboard", { value: { writeText: () => Promise.resolve() }, configurable: true });
         });
-        await button("Copy", "settings");
-        await page.waitForSelector("xpath/.//button[normalize-space()='Copied']");
+        await button("Copy the text of config.toml", "settings");
+        await page.waitForFunction(() => document.querySelector("[data-testid=settings]").textContent.includes("Copied."));
       }
       await page.$eval(area, (el) => el.blur());
-      await bottom();
+      await toBottom();
     }
     if (["retrieval-end", "embedding-end", "updates-end"].includes(settings)) {
-      await page.$eval("[data-testid=settings] .overflow-auto", (el) => (el.scrollTop = el.scrollHeight));
+      await toBottom();
     }
     if (settings === "narrow") {
-      await page.click('button[role=switch][aria-label="index_transcripts"]');
+      await page.click('input[role=switch][name="index_transcripts"]');
       await checked();
-      await page.$eval("[data-testid=settings] .overflow-auto", (el) => (el.scrollTop = el.scrollHeight));
+      await toBottom();
     }
     if (settings === "edit" || settings === "conflict") {
-      await page.click('button[role=switch][aria-label="index_transcripts"]');
+      await page.click('input[role=switch][name="index_transcripts"]');
       await checked();
       if (settings === "conflict") appendFileSync(process.env.RHEBOK_CONFIG, "\n# edited by hand\n");
       await button("Save", "save-bar");
@@ -275,12 +277,12 @@ try {
       }
     }
     if (settings === "blocking" || settings === "ring") {
-      await page.type('input[aria-label="index_transcripts_max_age_days"]', "abc");
+      await page.type('input[name="index_transcripts_max_age_days"]', "abc");
       await checked();
     }
     if (settings === "ring") {
-      await page.$eval("[data-testid=settings] .overflow-auto", (el) => (el.scrollTop = 0));
-      await button("fix 1 problem to save", "save-bar");
+      await toTop();
+      await button("Go to the problem", "save-bar");
       await page.waitForSelector("[data-path=index_transcripts_max_age_days].ring-2");
       await new Promise((done) => setTimeout(done, 100));
     } else {
@@ -312,13 +314,10 @@ try {
     const cool = () => new Promise((done) => setTimeout(done, 16_000));
     if (graph === "ring") {
       await openTab(page, "Search");
-      const input = await page.waitForSelector("input");
-      await input.type("how often do I feed the sourdough starter");
-      await page.keyboard.press("Enter");
-      await page.waitForNetworkIdle({ idleTime: 500 });
+      await ask("how often do I feed the sourdough starter");
       await openTab(page, "Graph");
     }
-    if (graph === "sessions") await page.click("xpath/.//button[starts-with(normalize-space(), 'Sessions')]");
+    if (graph === "sessions") await page.click("[data-testid=toggle-sessions]");
     await cool();
     const kind = { document: "markdown", project: "project", memory: "memory" }[graph];
     if (kind) {

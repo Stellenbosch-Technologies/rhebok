@@ -72,6 +72,12 @@ async function stableReasonOf(r: Response): Promise<string | null> {
   }
 }
 
+const NOBODY_ANSWERS = [502, 504];
+
+export const NO_ANSWER = "rhebok does not answer. Look whether it still runs, and try again.";
+
+export const onlyANumber = (status: number | string): string => `rhebok gave no reason, only the number ${status}.`;
+
 /// Turns a caught fetch failure into a message worth showing a user. A 503
 /// that survived the one retry below means the store is mid-swap or
 /// otherwise busy; anything else (network failure, unexpected status) gets a
@@ -81,9 +87,19 @@ export function describeError(e: unknown): string {
     return e.stableReason;
   }
   if (e instanceof ApiError && e.status === 503) {
-    return "The index is busy — try again in a moment.";
+    return "The index is busy. Try again in a moment.";
   }
-  return "Couldn't reach the dashboard's server — try again.";
+  if (e instanceof TypeError || (e instanceof ApiError && NOBODY_ANSWERS.includes(e.status))) return NO_ANSWER;
+  if (e instanceof ApiError) return onlyANumber(e.status);
+  return "rhebok gave an answer that this page cannot read. Try again.";
+}
+
+export function reasonOf(e: unknown): string {
+  if (e instanceof TypeError) return NO_ANSWER;
+  const words = e instanceof Error ? e.message : String(e);
+  const status = words.match(/^\/api\/\S+: (\d+)$/)?.[1];
+  if (status && NOBODY_ANSWERS.includes(Number(status))) return NO_ANSWER;
+  return status ? onlyANumber(status) : words;
 }
 
 async function j<T>(path: string, attempts: number = 0): Promise<T> {
@@ -367,8 +383,7 @@ export const getIndexRun = () => j<{ run: IndexRun | null }>("/api/index");
 export const PALETTE = {
   note: "#F2D6AC", session: "#9FB8CC", tag: "#E56936", entity: "#D4B85A",
   memory: "#D47A92", project: "#A39C8C",
-  sun: "#E56936", ink: "#2E363C", muted: "#57534A", line: "#D6B88A",
-  viewport: "#2E363C", viewportLine: "#525C62", viewportText: "#F5DAB0",
+  sun: "#E56936", viewport: "#2E363C", viewportText: "#F2D6AC",
 };
 export const MEMORY_SHADE: Record<string, string> = {
   lesson: "#E7A1B0", fact: "#D47A92", episode: "#C46E88",

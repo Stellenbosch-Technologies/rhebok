@@ -30,7 +30,7 @@ async function openEmbedding(page) {
 
 async function pickThisComputer(page) {
   const radio = await page.waitForSelector(
-    "xpath/.//*[@data-testid='embed-runs-in']//button[@role='radio' and normalize-space()='This computer (no Ollama)' and not(@disabled)]",
+    "xpath/.//*[@data-testid='embed-runs-in']//label[normalize-space()='rhebok itself, without Ollama' and not(ancestor::fieldset[@disabled])]",
   );
   await radio.click();
 }
@@ -46,14 +46,14 @@ export const tests = {
     await openEmbedding(page);
     await page.waitForSelector("[data-testid=embed-choice]");
     await page.waitForNetworkIdle({ idleTime: 300 });
-    assert(!(await page.$("[data-testid=embed-runs-in]")), "a Qwen3 config shows no Embedding runs in choice");
+    assert(!(await page.$("[data-testid=embed-runs-in]")), "a Qwen3 config has no choice of the program");
 
     writeConfig(sandbox, gemma);
     await reloadPage(page);
     await openEmbedding(page);
-    await page.waitForSelector("[data-testid=embed-runs-in]");
+    await page.waitForSelector("[data-testid=embed-runs-in] fieldset");
     const text = await page.$eval("[data-testid=embed-runs-in]", (el) => el.innerText);
-    assert(text.toLowerCase().includes("embedding runs in"), text);
+    assert(text.startsWith("Program\nOllama\nrhebok itself, without Ollama"), text);
   },
 
   "picking this computer without ONNX Runtime offers Set up and the install line and writes nothing": async ({ page, sandbox, snap }) => {
@@ -99,13 +99,13 @@ export const tests = {
     await reloadPage(page);
     await openTab(page, "Health");
     await page.waitForSelector("[data-testid=embed-process]");
-    await page.waitForFunction(() => !document.querySelector("[data-testid=embed-line]").innerText.includes("testing"), { timeout: 20_000 });
+    await page.waitForFunction(() => /The last test (took|failed)/.test(document.querySelector("[data-testid=embed-line]").innerText), { timeout: 20_000 });
     const row = await page.$eval("[data-testid=embed-process]", (el) => el.innerText);
     assert(row.includes("Embed process"), row);
     assert(!row.includes("starts with the next prompt"), `a process that cannot start must not say it starts: ${row}`);
     assert(row.includes(await runtimeInstall(page)), row);
     const line = await page.$eval("[data-testid=embed-line]", (el) => el.innerText);
-    assert(line.includes("this computer") && !line.includes(sandbox.ollama.url), line);
+    assert(line.includes("on this computer") && !line.includes(sandbox.ollama.url), line);
     await snap("health-embed-process");
   },
 };

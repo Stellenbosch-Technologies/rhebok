@@ -178,34 +178,35 @@ again when its transcript grows or when you change `distill_model`.
 
 ### Exploring memories
 
-![The Memories tab: every memory with its kind, date and scope, and one lesson open for editing](images/memories.png)
+![The Memories tab: every memory with its kind, its project and its date, and one lesson open to change it](images/memories.png)
 
 `rhebok dashboard` has a Memories tab that lists every memory with its kind,
-date and scope, filters them, and creates, edits and deletes them. On the
-graph, memories are drawn in their own colours, one per kind, joined to the
-session they were distilled from and the project they are scoped to. Saving a
-memory embeds it, so Ollama must be running to create one or change its text or
-kind. A lesson's or fact's
+the project it is for, and its date. The dashboard calls an episode a past
+session. You can filter the list by kind, by project, and by words or id. "New
+memory" starts a new one. Select a memory to change or delete it, to see who
+saved it, or to see the notes that fit it. On the graph, memories are drawn in
+their own colours, one per kind, joined to the session they were distilled from
+and the project they are for. Saving a memory embeds it, so Ollama must be
+running to create one or change its text or kind. A lesson's or fact's
 id comes from its kind and text, so editing either gives it a new id.
 
 ## Dashboard
 
 ![The Search tab: how many notes go to the agent for one question, then the notes with their relevance](images/search.png)
 
-![The knowledge graph of notes, tags and links](images/graph.png)
-
-`rhebok dashboard` opens a local web dashboard (127.0.0.1 only): the knowledge
-graph with your notes, links, tags and entities; a Search tab that shows what
-goes to your agent for a question; and a health
-view with index counts, skipped files, live re-index progress, and the last
-`rhebok bench` results, and the installed version with an Update button when a
-newer release exists. `--port N` pins the port, `--no-open` skips the
-browser. The dashboard opens the store per request, so it never blocks the
-prompt hook. It answers only requests addressed to `127.0.0.1`, `localhost`
+`rhebok dashboard` opens a local web dashboard (127.0.0.1 only) with six tabs:
+Graph draws your notes and what joins them, Search shows what goes to your
+agent for a question, Memories lists what rhebok remembers, Integrations
+connects your coding agents, Health says whether rhebok works and what is
+indexed, and Settings edits `config.toml`. `--port N` pins the port, `--no-open`
+skips the browser. The dashboard opens the store per request, so it never blocks
+the prompt hook. It answers only requests addressed to `127.0.0.1`, `localhost`
 or `[::1]` on its own port, so an SSH tunnel must use the dashboard's port at
 its local end and a reverse proxy must rewrite `Host`; see
 [Security model](security-model.md#the-dashboard). The colours follow the light
-or dark setting of your computer.
+or dark setting of your computer. On a Mac, `rhebok app` opens the same six tabs
+as a native app. Its look and some of its words are different from what is
+described here.
 
 On the Search tab, type a question as you would ask your agent. The page lists
 the notes that the prompt hook adds to such a prompt, with their relevance. The
@@ -229,48 +230,79 @@ works there, or anywhere in the [project](configuration.md#projects) to which
 the folder belongs. In the folder of a project, your agent gets only the notes
 of that project, and the memories that apply there.
 
-![The Settings tab on Retrieval: the quality tier, relevance threshold and token budget for the prompt hook and for MCP, each with its default](images/settings.png)
+![The Graph tab: the drawing of notes, tags and memories, with the facts and the links of one chosen note at its side](images/graph.png)
 
-The Settings tab edits `config.toml` without a terminal: sources (with a
-Re-index now button and live progress), retrieval tier, threshold and token
-budget for the hook and for MCP, the embedding backend (local Ollama or a
-remote endpoint with a write-only token, and a Test connection button),
-memory, PDF/OCR, updates and backup, ranking weights, and a raw TOML view.
-Every field shows its default and can be reset to it; values are checked as
-you type, a save shows the diff first, and a file edited by hand while the
-page was open is never overwritten. Comments in the file survive a save, and
-the hook picks the change up on its next prompt. Changing the embedding model
-or dimensions offers a full re-index.
+On the Graph tab, each dot is a note, a past session, a tag, a name (an entity),
+a memory or a project, and a line joins two that belong together. Select a dot
+to see its facts and what it is linked to; each link there opens the next dot.
+"Find a dot" finds a dot by its name and also works with the keyboard alone.
+Past sessions are hidden until you tick "Past sessions". "Names" shows or hides
+the [entities](configuration.md#entities), and the list beside it sets in how
+many notes a name must be. The dots that your last search found have a ring.
 
-![The Integrations tab: a card for each coding agent, with what the connection gives it and the config file it lives in](images/integrations.png)
+![The Integrations tab: each coding agent with its state, what it gets, its config file and its sessions](images/integrations.png)
 
-The Integrations tab has a card for each coding agent rhebok found on this
-machine: its version, whether rhebok is connected (or needs repair, and why),
-what the connection gives it (MCP tools, context on every prompt, session
-start, indexed sessions), and the config file it lives in. Connect,
-Disconnect and Repair run the same code as `rhebok connect`, and the card then
-lists the files it wrote, the `.rhebok-bak` copies it kept and anything left
+The Integrations tab has a part for each coding agent rhebok found on this
+machine: its version, its state (Connected, Not connected, Needs repair or
+Broken, and what is wrong), what it gets (it can search your notes, rhebok adds
+notes to its prompts, it gets your lessons when a session starts), whether its
+sessions are indexed, and the config file or plugin folder it uses. Connect,
+Disconnect and Repair run the same code as `rhebok connect`. The page then lists
+the files that rhebok wrote, the `.rhebok-bak` copies it kept and anything left
 for you to do, such as trusting Codex's hook once or restarting Claude
-Desktop. A config file rhebok cannot parse is refused and left as it was. The
-Codex card has an opt-in checkbox for the `AGENTS.md` guidance block. Agents
-that are not installed are listed under "Not installed", and a last card has
-the JSON and TOML snippets for any other MCP client.
+Desktop. A config file rhebok cannot parse is refused and left as it was. While
+Codex is not connected, a checkbox adds a text on when to search to its global
+`AGENTS.md`. "Look again" looks for agents that you installed since. Agents
+that are not installed are listed under "Not installed", and "Any other MCP
+client" has a JSON and a TOML text to copy.
 
-![The Health tab: the installed version, the install checks, the embedding endpoint test, and the index counts](images/health.png)
+![The Health tab: rhebok works and all checks are fine, then the version, what is indexed and the saved memories](images/health.png)
 
-Health has an Install card with the same checks as `rhebok status`: the
-installed binary, the plugin files, the Claude Code marketplace and
-registration, and `rhebok` on PATH. Each failed check shows its fix, a Connect
-Claude Code button where that repairs it and the exact command otherwise. It
-also tests the embedding endpoint and lists any problem in `config.toml`,
-each with a button that opens the Settings field it names.
+Health starts with the answer: "rhebok works", or how many things need your
+attention and which. It runs the same install checks as `rhebok status` (the
+installed program, the plugin files, the plugin and its place in Claude Code,
+and `rhebok` in your terminal), looks for problems in `config.toml`, and tests
+the embeddings. "What to repair" lists each check that failed, with a Connect
+Claude Code button where that repairs it, the exact command to copy, or a button
+that opens the field in Settings. "Check again" runs all of them again.
+
+Below that, "Version" has the Restart button, and an Update button when a newer
+release exists. "What is indexed" counts notes, past sessions and passages, and
+has an Index now button with live progress. "How well it finds" shows the last `rhebok bench`
+results for each quality. "What was skipped" lists the files that the last index
+run did not read, with the reason, and can add them to the `ignore` list.
+
+![The Settings tab on Retrieval: the quality, the lowest relevance and the max tokens for the prompt hook, each with its default](images/settings.png)
+
+The Settings tab edits `config.toml` without a terminal, in seven sections:
+
+- **Sources:** the folders to search, what to skip, the sessions of your agents,
+  and an Index now button with live progress.
+- **Retrieval:** the quality, the lowest relevance and the max tokens, for the
+  prompt hook and for searches by your agent, and the time limits.
+- **Embedding:** where the embedding runs (on this computer, or at a remote
+  endpoint with a token that the page never shows), the model, and a Test
+  connection button.
+- **Memory:** what is kept, and how past sessions are saved.
+- **Documents:** PDF files and OCR.
+- **Updates & backup:** the check for new releases, and where backups go.
+- **Advanced:** the ranking weights, and the text of `config.toml` itself.
+
+Every field shows its key and its default and can be reset to it. Values are
+checked as you type. Save first shows the old and the new value of each change,
+and "Write config.toml" then writes them. A file edited by hand while the page
+was open is never overwritten. Comments in the file survive a save, and the hook
+picks the change up on its next prompt. A change to what rhebok reads counts from
+the next index run. After you change the embedding model,
+its dimensions or its prefixes, the page offers a full re-index. Searches fail
+until that re-index is done.
 
 On a machine with nothing indexed and no `sources`, the dashboard opens a
 three-step setup instead of the graph: pick folders (checked as you type and
 saved to `config.toml`), connect the agents it found, then index with live
-progress, which ends on Search with a first query taken from your own notes.
-"Skip setup" goes back to the normal tabs and is remembered in this browser;
-the graph's empty state can open the setup again.
+progress, which ends on Search with a first question about one of your own
+notes. "Skip setup" goes back to the normal tabs and is remembered in this
+browser; "Open guided setup" on the empty graph opens it again.
 
 ## Connect other agents
 

@@ -1,6 +1,10 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import type { ConfigState, FieldError, TomlValue } from "../api";
-import { defaultOf, describe, errorsFor, fieldId, isDefault, Pending, valueOf } from "./model";
+import { Status } from "../components";
+import { WithCode } from "../WithCode";
+import { useNextFocus } from "./focus";
+import { defaultOf, errorsFor, fieldId, inWords, isDefault, valueOf, type Pending } from "./model";
+import { nameOf, sentence } from "./names";
 
 export type Ctx = {
   state: ConfigState;
@@ -11,116 +15,141 @@ export type Ctx = {
   set: (path: string, value: TomlValue | null) => void;
 };
 
-export const inputClass =
-  "border border-line rounded-md px-2.5 py-1.5 text-sm bg-surface disabled:opacity-50 disabled:cursor-not-allowed";
+const hintId = (path: string) => `${fieldId(path)}-hint`;
+const errorsId = (path: string) => `${fieldId(path)}-errors`;
+const nameId = (path: string) => `${fieldId(path)}-name`;
+const controlId = (path: string) => `${fieldId(path)}-control`;
 
-export function Card({ title, children, aside }: { title: string; children: React.ReactNode; aside?: React.ReactNode }) {
+export const describedBy = (path: string) => `${hintId(path)} ${errorsId(path)}`;
+
+export function Group({ title, path, aside, children }: { title: string; path?: string; aside?: ReactNode; children: ReactNode }) {
+  const heading = useId();
   return (
-    <section className="bg-surface border border-line rounded-lg p-5 flex flex-col gap-4">
-      <div className="flex items-center gap-3">
-        <h3 className="text-sm font-semibold grow">{title}</h3>
-        {aside}
-      </div>
-      {children}
+    <section className="part settings-group" aria-labelledby={heading} id={path && fieldId(path)} tabIndex={path ? -1 : undefined}>
+      <header className="part-head">
+        <h3 className="base-part" id={heading}>{title}</h3>
+        {aside && <div className="acts">{aside}</div>}
+      </header>
+      <div className="settings-fields">{children}</div>
     </section>
   );
 }
 
-export function Label({ children }: { children: React.ReactNode }) {
-  return <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">{children}</span>;
-}
-
-export function FieldErrors({ errors, blocking }: { errors: FieldError[]; blocking: FieldError[] }) {
-  if (errors.length === 0) return null;
+export function FieldErrors({ id, errors, blocking }: { id?: string; errors: FieldError[]; blocking: FieldError[] }) {
   return (
-    <div className="flex flex-col gap-0.5">
-      {errors.map((e) => {
+    <div id={id} role="alert">
+      {errors.map((e, place) => {
         const introduced = blocking.some((b) => b.path === e.path && b.message === e.message);
         return (
-          <span key={`${e.path}:${e.message}`} className="text-xs text-warn" role="alert">
-            {e.message}
-            {!introduced && <span className="text-muted"> (already in config.toml)</span>}
-          </span>
+          <p key={place} className="settings-error" data-status="blocked">
+            <span className="base-icon" aria-hidden="true" />
+            <span>
+              <WithCode>{sentence(e.message)}</WithCode>
+              {!introduced && <span className="base-quiet"> (This was in config.toml before.)</span>}
+            </span>
+          </p>
         );
       })}
     </div>
   );
 }
 
-export function Shell({
-  ctx,
-  path,
-  label,
-  hint,
-  override,
-  children,
-  showDefault = true,
-}: {
-  ctx: Ctx;
+type FrameProps = {
   path: string;
-  label: string;
-  hint?: React.ReactNode;
-  override?: string | null;
-  children: React.ReactNode;
-  showDefault?: boolean;
-}) {
-  const atDefault = isDefault(ctx.state, ctx.pending, path);
-  const changed = path in ctx.pending;
-  const errors = errorsFor(ctx.errors, path);
+  head: ReactNode;
+  tags?: ReactNode;
+  defaultWords?: string;
+  isChanged?: boolean;
+  isLocked?: boolean;
+  onReset?: () => void;
+  hint?: ReactNode;
+  technical?: string;
+  errors: FieldError[];
+  blocking: FieldError[];
+  children?: ReactNode;
+};
+
+export function FieldFrame({ path, head, tags, defaultWords, isChanged, isLocked, onReset, hint, technical, errors, blocking, children }: FrameProps) {
+  const focusNext = useNextFocus();
+  const reset = () => {
+    focusNext(() => document.getElementById(fieldId(path)));
+    onReset?.();
+  };
   return (
-    <div id={fieldId(path)} className="flex flex-col gap-1.5 scroll-mt-4" data-path={path}>
-      <div className="flex items-center gap-2 min-h-[20px]">
-        <Label>{label}</Label>
-        {changed && <span className="text-[10px] font-semibold text-accent">edited</span>}
-        {atDefault && !changed && <span className="text-[10px] text-muted bg-sunken rounded px-1.5">default</span>}
-        {override && <span className="text-[10px] font-semibold text-warn">overridden by ${override}</span>}
-        <div className="grow" />
-        {showDefault && (
-          <span className="font-mono text-[11px] text-muted truncate max-w-[260px]" title={describe(defaultOf(ctx.state, path))}>
-            default {describe(defaultOf(ctx.state, path))}
-          </span>
-        )}
-        {!atDefault && !override && (
-          <button
-            onClick={() => ctx.set(path, null)}
-            disabled={ctx.locked}
-            className="text-[11px] font-semibold text-accent underline disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            reset to default
-          </button>
-        )}
+    <div id={fieldId(path)} className="settings-field" data-path={path} tabIndex={-1}>
+      <div className="settings-field-head">
+        {head}
+        {isChanged && <Status is="draft">Changed</Status>}
+        {tags}
+        <span className="settings-default base-note base-quiet">
+          {defaultWords !== undefined && <span>Default: {defaultWords}</span>}
+          {onReset && (
+            <button type="button" className="text-button" onClick={reset} disabled={isLocked}>
+              Reset to the default<span className="unseen">: {nameOf(path) ?? path}</span>
+            </button>
+          )}
+        </span>
       </div>
       {children}
-      {hint && <span className="text-xs text-muted">{hint}</span>}
-      <FieldErrors errors={errors} blocking={ctx.blocking} />
+      <div className="settings-after base-note">
+        <p className="base-quiet"><span id={hintId(path)}>{hint}</span> <code>{technical ?? path}</code></p>
+        <FieldErrors id={errorsId(path)} errors={errors} blocking={blocking} />
+      </div>
     </div>
   );
 }
 
-function numberText(v: unknown): string {
-  return v === null || v === undefined ? "" : String(v);
+type FieldProps = { ctx: Ctx; path: string; hint?: ReactNode; defaultWords?: string };
+
+function frameOf({ ctx, path, hint, defaultWords }: FieldProps) {
+  return {
+    path,
+    hint,
+    defaultWords: defaultWords ?? inWords(defaultOf(ctx.state, path)),
+    isChanged: path in ctx.pending,
+    isLocked: ctx.locked,
+    onReset: isDefault(ctx.state, ctx.pending, path) ? undefined : () => ctx.set(path, null),
+    errors: errorsFor(ctx.errors, path),
+    blocking: ctx.blocking,
+  };
 }
 
-export function NumberInput({
-  ctx,
-  path,
-  optional,
-  disabled,
-  className,
-  placeholder,
-}: {
-  ctx: Ctx;
-  path: string;
-  optional?: boolean;
-  disabled?: boolean;
-  className?: string;
-  placeholder?: string;
-}) {
+export function NamedField({ children, ...field }: FieldProps & { children: ReactNode }) {
+  const { path } = field;
+  return (
+    <FieldFrame {...frameOf(field)} head={<label className="field-name" htmlFor={controlId(path)}>{nameOf(path)}</label>}>
+      {children}
+    </FieldFrame>
+  );
+}
+
+export function GroupedField({ children, role = "group", ...field }: FieldProps & { children: ReactNode; role?: "group" | "radiogroup" }) {
+  const { path } = field;
+  return (
+    <FieldFrame {...frameOf(field)} head={<span className="field-name" id={nameId(path)}>{nameOf(path)}</span>}>
+      <div role={role} aria-labelledby={nameId(path)} aria-describedby={describedBy(path)} className="settings-choices">{children}</div>
+    </FieldFrame>
+  );
+}
+
+function controlOf(ctx: Ctx, path: string) {
+  return {
+    id: controlId(path),
+    name: path,
+    disabled: ctx.locked,
+    "aria-describedby": describedBy(path),
+    "aria-invalid": errorsFor(ctx.errors, path).length > 0,
+  };
+}
+
+const textOf = (v: unknown): string => (v === null || v === undefined ? "" : String(v));
+
+export function NumberInput({ ctx, path, optional, placeholder, label }: { ctx: Ctx; path: string; optional?: boolean; placeholder?: string; label?: string }) {
   const value = valueOf(ctx.state, ctx.pending, path);
-  const [text, setText] = useState(numberText(value));
+  const [text, setText] = useState(textOf(value));
   useEffect(() => {
     const parsed = text.trim() === "" ? null : Number(text);
-    if (parsed !== value && !(typeof value === "string" && value === text)) setText(numberText(value));
+    if (parsed !== value && !(typeof value === "string" && value === text)) setText(textOf(value));
   }, [value]);
   const push = (raw: string) => {
     setText(raw);
@@ -131,167 +160,86 @@ export function NumberInput({
   };
   return (
     <input
+      {...controlOf(ctx, path)}
       type="text"
       inputMode="decimal"
       value={text}
       onChange={(e) => push(e.target.value)}
-      disabled={ctx.locked || disabled}
-      placeholder={placeholder ?? (optional ? "not set" : undefined)}
-      aria-label={path}
-      className={`${inputClass} font-mono ${className ?? "w-[140px]"}`}
+      placeholder={placeholder ?? (optional ? "Not set" : undefined)}
+      aria-label={label}
+      className="base-field base-tabular settings-number"
     />
   );
 }
 
-export function NumberField(props: {
-  ctx: Ctx;
-  path: string;
-  label: string;
-  hint?: React.ReactNode;
-  optional?: boolean;
-}) {
+export function NumberField({ optional, ...field }: FieldProps & { optional?: boolean }) {
   return (
-    <Shell ctx={props.ctx} path={props.path} label={props.label} hint={props.hint}>
-      <NumberInput {...props} />
-    </Shell>
+    <NamedField {...field}>
+      <NumberInput ctx={field.ctx} path={field.path} optional={optional} />
+    </NamedField>
   );
 }
 
-export function TextField({
-  ctx,
-  path,
-  label,
-  hint,
-  optional,
-  placeholder,
-  override,
-  mono = true,
-}: {
-  ctx: Ctx;
-  path: string;
-  label: string;
-  hint?: React.ReactNode;
-  optional?: boolean;
-  placeholder?: string;
-  override?: string | null;
-  mono?: boolean;
-}) {
-  const value = valueOf(ctx.state, ctx.pending, path);
+export function TextField({ optional, placeholder, toValue = (raw) => raw, ...field }: FieldProps & { optional?: boolean; placeholder?: string; toValue?: (raw: string) => TomlValue }) {
+  const { ctx, path } = field;
   return (
-    <Shell ctx={ctx} path={path} label={label} hint={hint} override={override}>
+    <NamedField {...field}>
       <input
+        {...controlOf(ctx, path)}
         type="text"
-        value={value === null || value === undefined ? "" : String(value)}
-        onChange={(e) => ctx.set(path, optional && e.target.value === "" ? null : e.target.value)}
-        disabled={ctx.locked || !!override}
-        placeholder={placeholder ?? (optional ? "not set" : undefined)}
-        aria-label={path}
-        className={`${inputClass} ${mono ? "font-mono" : ""}`}
+        value={textOf(valueOf(ctx.state, ctx.pending, path))}
+        onChange={(e) => ctx.set(path, optional && e.target.value === "" ? null : toValue(e.target.value))}
+        placeholder={placeholder ?? (optional ? "Not set" : undefined)}
+        spellCheck={false}
+        autoCapitalize="off"
+        className="base-field settings-text"
       />
-    </Shell>
+    </NamedField>
   );
 }
 
-export function Toggle({
-  checked,
-  onChange,
-  disabled,
-  label,
-}: {
-  checked: boolean;
-  onChange: (v: boolean) => void;
-  disabled?: boolean;
-  label: string;
-}) {
+export function SwitchField(field: FieldProps) {
+  const { ctx, path } = field;
+  const isOn = valueOf(ctx.state, ctx.pending, path) === true;
   return (
-    <button
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      onClick={() => onChange(!checked)}
-      disabled={disabled}
-      className={`w-9 h-5 rounded-full relative transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${checked ? "bg-accent" : "bg-line"}`}
-    >
-      <span
-        className={`absolute top-0.5 w-4 h-4 rounded-full bg-surface shadow transition-all ${checked ? "left-[18px]" : "left-0.5"}`}
-      />
-    </button>
+    <FieldFrame
+      {...frameOf(field)}
+      head={
+        <label className="check">
+          <input type="checkbox" role="switch" id={controlId(path)} name={path} checked={isOn} onChange={(e) => ctx.set(path, e.target.checked)} disabled={ctx.locked} aria-describedby={describedBy(path)} />
+          <span className="field-name">{nameOf(path)}</span>
+        </label>
+      }
+    />
   );
 }
 
-export function ToggleField({ ctx, path, label, hint }: { ctx: Ctx; path: string; label: string; hint?: React.ReactNode }) {
-  const value = valueOf(ctx.state, ctx.pending, path) === true;
-  return (
-    <Shell ctx={ctx} path={path} label={label} hint={hint}>
-      <div className="flex items-center gap-2.5">
-        <Toggle checked={value} onChange={(v) => ctx.set(path, v)} disabled={ctx.locked} label={path} />
-        <span className="text-sm">{value ? "on" : "off"}</span>
-      </div>
-    </Shell>
-  );
-}
+type Options = Record<string, string>;
 
-export function SelectField({
-  ctx,
-  path,
-  label,
-  hint,
-  options,
-  optional,
-}: {
-  ctx: Ctx;
-  path: string;
-  label: string;
-  hint?: React.ReactNode;
-  options: readonly string[];
-  optional?: string;
-}) {
-  const value = valueOf(ctx.state, ctx.pending, path);
+export function SelectField({ options, optional, ...field }: FieldProps & { options: Options; optional?: string }) {
+  const { ctx, path } = field;
+  const value = textOf(valueOf(ctx.state, ctx.pending, path));
+  const isKnown = value in options || (value === "" && optional !== undefined);
   return (
-    <Shell ctx={ctx} path={path} label={label} hint={hint}>
-      <select
-        value={value === null || value === undefined ? "" : String(value)}
-        onChange={(e) => ctx.set(path, e.target.value === "" ? null : e.target.value)}
-        disabled={ctx.locked}
-        aria-label={path}
-        className={`${inputClass} w-[220px]`}
-      >
+    <NamedField {...field} defaultWords={field.defaultWords ?? options[textOf(defaultOf(ctx.state, path))] ?? optional}>
+      <select {...controlOf(ctx, path)} value={value} onChange={(e) => ctx.set(path, e.target.value === "" ? null : e.target.value)} className="base-field settings-text">
+        {!isKnown && <option value={value}>{value}</option>}
         {optional !== undefined && <option value="">{optional}</option>}
-        {options.map((o) => (
-          <option key={o} value={o}>{o}</option>
-        ))}
+        {Object.entries(options).map(([option, words]) => <option key={option} value={option}>{words}</option>)}
       </select>
-    </Shell>
+    </NamedField>
   );
 }
 
-export function Segmented<T extends string | number>({
-  options,
-  value,
-  onChange,
-  disabled,
-  render,
-}: {
-  options: readonly T[];
-  value: T;
-  onChange: (v: T) => void;
-  disabled?: boolean;
-  render: (v: T) => React.ReactNode;
-}) {
+export function Choice<T extends string>({ legend, name, options, value, onChange, disabled }: { legend: string; name: string; options: Record<T, string>; value: T; onChange: (v: T) => void; disabled?: boolean }) {
   return (
-    <div className="flex gap-0.5 bg-sunken rounded-md p-0.5 w-fit" role="radiogroup">
-      {options.map((o) => (
-        <button
-          key={String(o)}
-          role="radio"
-          aria-checked={o === value}
-          onClick={() => onChange(o)}
-          disabled={disabled}
-          className={`px-3 py-1.5 text-xs rounded disabled:cursor-not-allowed ${o === value ? "font-semibold text-accent bg-surface shadow-sm" : "text-muted"}`}
-        >
-          {render(o)}
-        </button>
-      ))}
-    </div>
+    <fieldset className="field" disabled={disabled}>
+      <legend className="field-name">{legend}</legend>
+      <div className="checks">
+        {(Object.keys(options) as T[]).map((option) => (
+          <label key={option} className="check"><input type="radio" name={name} value={option} checked={option === value} onChange={() => onChange(option)} />{options[option]}</label>
+        ))}
+      </div>
+    </fieldset>
   );
 }

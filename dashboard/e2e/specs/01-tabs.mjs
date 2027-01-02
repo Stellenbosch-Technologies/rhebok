@@ -3,7 +3,7 @@ import { assert, clickButton, openTab, reloadPage, searchFor, waitForText } from
 export const tests = {
   "the cover has its drawing, the menu says where you are, and the keyboard shows where it is": async ({ page }) => {
     await openTab(page, "Memories");
-    await waitForText(page, "New");
+    await waitForText(page, "New memory");
     const seen = await page.evaluate(() => ({
       drawing: document.querySelectorAll(".base-side-art svg path").length,
       current: [...document.querySelectorAll("nav [aria-current=page]")].map((el) => el.innerText),
@@ -36,23 +36,18 @@ export const tests = {
     assert(first.startsWith("Sourdough starter"), `the note that answers is not the first one:\n${first}`);
   },
 
-  "memories lists nothing and offers New": async ({ page }) => {
-    await openTab(page, "Memories");
-    await waitForText(page, "New");
-  },
-
-  "health shows the document count": async ({ page, sandbox }) => {
+  "health shows how many notes there are": async ({ page, sandbox }) => {
     await openTab(page, "Health");
     const tile = await page.waitForSelector("[data-testid=documents]", { timeout: 10_000 });
     const text = await tile.evaluate((el) => el.innerText);
     const expected = sandbox.corpusDocuments();
-    assert(Number(text.split("\n")[0].replace(/\D/g, "")) === expected && text.includes("documents"), `expected ${expected} documents on Health, got:\n${text}`);
+    assert(text.startsWith(`${expected} notes with `) && text.includes(" passages"), `expected ${expected} notes on Health, got:\n${text}`);
   },
 
   "health opens the memories tab": async ({ page }) => {
     await openTab(page, "Health");
     await clickButton(page, "Open Memories", "data-testid='memory-panel'");
-    await waitForText(page, "New");
+    await waitForText(page, "New memory");
     await openTab(page, "Health");
   },
 
@@ -60,13 +55,15 @@ export const tests = {
     await openTab(page, "Health");
     await page.waitForSelector("[data-testid=install-card] [data-check=binary]", { timeout: 20_000 });
     const card = await page.$eval("[data-testid=install-card]", (el) => el.innerText);
-    for (const check of ["Installed binary", "Plugin files"]) {
-      assert(card.includes(check), `the install card does not list ${check}:\n${card}`);
+    for (const check of ["Installed program", "Plugin files"]) {
+      assert(card.includes(check), `“What to repair” does not list ${check}:\n${card}`);
     }
-    assert(/\d+ problems?/.test(card), `no problem count:\n${card}`);
+    const title = await page.$eval("main .tab:not([hidden]) h1", (el) => el.innerText);
+    const rows = await page.$$eval("[data-testid=install-card] .rows > li", (all) => all.length);
+    assert(title === `${rows} things need your attention`, `the title counts ${rows} rows: ${title}`);
     assert(card.includes(" install"), `no install command offered:\n${card}`);
     await page.waitForFunction(
-      () => document.querySelector("[data-testid=embed-line]")?.innerText.includes("reachable, "),
+      () => document.querySelector("[data-testid=embed-line]")?.innerText.includes("The last test took "),
       { timeout: 20_000 },
     );
   },
@@ -76,7 +73,7 @@ export const tests = {
     try {
       await reloadPage(page);
       await openTab(page, "Health");
-      await clickButton(page, "Open in Settings", "data-config-error='hook.threshold'");
+      await clickButton(page, "Open hook.threshold in Settings", "data-config-error='hook.threshold'");
       await page.waitForFunction(
         () => document.getElementById("field-hook-threshold")?.classList.contains("ring-2"),
         { timeout: 10_000 },

@@ -52,7 +52,7 @@ export const tests = {
       await openStages(page);
       await page.evaluate((y) => window.scrollTo(0, y), at);
       await openTab(page, "Memories");
-      await waitForText(page, "New");
+      await waitForText(page, "New memory");
       await openTab(page, "Search");
       const now = await page.evaluate((field) => ({ y: window.scrollY, question: document.querySelector(`input[aria-label="${field}"]`).value }), FIELD);
       assert(now.y === at && now.question === HARBOUR, `the place and the question are kept at ${width} by ${height}: ${JSON.stringify(now)}`);
@@ -138,14 +138,11 @@ export const tests = {
     }
   },
 
-  "after a click on plain words the scroll keys work, also when the page had the focus": async ({ page, sandbox }) => {
-    sandbox.pretendInstalled(".codex");
+  "after a click on plain words the scroll keys work, also when the page had the focus": async ({ page }) => {
     await windowOf(page, 1440, 700);
-    await openTab(page, "Integrations");
-    const link = await page.waitForSelector("[data-testid=sessions-line] button", { timeout: 20_000 });
-    await link.focus();
-    await page.keyboard.press("Enter");
-    await page.waitForSelector("[data-testid=settings]");
+    await openTab(page, "Health");
+    await clickButton(page, "Open Memories", "data-testid='memory-panel'");
+    await waitForText(page, "New memory");
     assert(await page.evaluate(() => document.activeElement.tagName === "MAIN"), `the page has the focus: ${await focused(page)}`);
     await openSection(page, "Retrieval");
     const scrolled = () => [...document.querySelectorAll("[data-testid=settings] *")].reduce((all, el) => all + el.scrollTop, window.scrollY);
@@ -174,7 +171,7 @@ export const tests = {
     await windowOf(page, 1440, 900);
     await openTab(page, "Health");
     await clickButton(page, "Open Memories", "data-testid='memory-panel'");
-    await waitForText(page, "New");
+    await waitForText(page, "New memory");
     const at = await page.evaluate(() => document.activeElement.tagName);
     assert(at === "MAIN", `the focus is on the page: ${at}, ${await focused(page)}`);
     await page.keyboard.press("Tab");

@@ -372,6 +372,7 @@ paths:
         started one.
         A run whose process died before its exit was recorded reads as finished
         with `ok` and `code` null.
+        So does one whose process number another program has now.
       responses:
         "200":
           description: The last run, or null.
@@ -403,6 +404,8 @@ paths:
         whose output goes to `db.log`, and returns at once without waiting
         for it.
         Poll `GET /api/progress` and `GET /api/index` to follow it.
+        If the index lock names a process that is another program, the run is
+        refused with a 500 whose `error` names the lock file to delete.
       requestBody:
         required: false
         description: "Optional. An empty or whitespace-only body means `{\"reindex\": false}`."

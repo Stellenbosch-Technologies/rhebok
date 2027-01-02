@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import { describeError, getDocument, type DocumentDetail } from "./api";
 import { moment } from "./dates";
+import { Failure } from "./Failure";
 
 /// The document facts panel, shared by the graph node panel and an expanded
 /// search result. Fetches on mount and whenever `id` changes.
 export function DocumentFacts({ id }: { id: string }) {
   const [d, setD] = useState<DocumentDetail | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const [tries, setTries] = useState(1);
   useEffect(() => {
     let live = true;
     setD(null);
@@ -21,18 +23,26 @@ export function DocumentFacts({ id }: { id: string }) {
     // "try again in a moment".
     getDocument(id).then((r) => live && setD(r)).catch((e) => live && setFailure(describeError(e)));
     return () => { live = false; };
-  }, [id]);
+  }, [id, tries]);
 
-  if (failure) return <div className="text-sm text-muted">{failure}</div>;
-  if (!d) return <div className="text-sm text-muted">Loading…</div>;
-  if (d.error) return <div className="text-sm text-muted">{d.error}</div>;
   return (
-    <dl className="text-sm grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 wrap-anywhere">
-      <dt className="text-muted">Path</dt>
-      <dd className="font-mono">{d.uri}</dd>
-      <dt className="text-muted">Indexed</dt>
+    <div>
+      <Failure reason={failure} onRetry={() => setTries(tries + 1)} />
+      {!d && !failure && <p className="base-note base-quiet">Loading…</p>}
+      {d?.error && <p className="base-note base-quiet">{d.error}</p>}
+      {d && !d.error && <FactsOf d={d} />}
+    </div>
+  );
+}
+
+function FactsOf({ d }: { d: DocumentDetail }) {
+  return (
+    <dl className="facts">
+      <dt>Path</dt>
+      <dd className="base-code">{d.uri}</dd>
+      <dt>Indexed</dt>
       <dd>{moment(d.indexed_at)}</dd>
-      <dt className="text-muted">Status</dt>
+      <dt>Status</dt>
       <dd>
         {d.lifecycle}
         {/* The vault's own word, shown only when it differs from the derived
@@ -40,10 +50,10 @@ export function DocumentFacts({ id }: { id: string }) {
             `Investigating` by an inbound link, and without this the panel
             cannot say why. */}
         {d.status && d.status.toLowerCase() !== d.lifecycle.toLowerCase() && (
-          <span className="text-muted"> (vault says “{d.status}”)</span>
+          <span className="base-quiet"> (vault says “{d.status}”)</span>
         )}
       </dd>
-      <dt className="text-muted">Size</dt>
+      <dt>Size</dt>
       <dd>{d.chunks} {d.chunks === 1 ? "passage" : "passages"}, {d.inbound} {d.inbound === 1 ? "link" : "links"} to it</dd>
     </dl>
   );

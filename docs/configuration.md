@@ -125,10 +125,10 @@ name nor a location. **If you keep notes you want to search inside a matching
 directory, take the entry out**, and note that a previously indexed document
 that an entry matches is removed from the index on the next run.
 
-The dashboard's Health tab lists the files the last index run skipped, with
-the reason and any operating-system error code, and can add an entry for a
-file, a folder or a whole group. It shows how many listed files an entry
-would hide before it is saved.
+On the dashboard's Health tab, "What was skipped" lists the files the last index
+run skipped, with the reason and any operating-system error code. It can add an
+entry for a file, a folder or a whole group, and shows how many listed files the
+entry would hide before you add it.
 
 ## Quality tiers
 
@@ -209,12 +209,13 @@ status = "counts"     # "counts" (the default), "glyph" or "words"
   This is how to switch the mod off.
 - `off`: nothing is injected. `rhebok search` and the MCP tools still work.
 
-Switch it with `rhebok config set prehook.injector command`, from the
-dashboard's Settings tab, or with `/rhebok-prehook command` inside Claude
-Code. It applies to every open session from the next prompt; there is no
-restart. `rhebok status` prints the current choice and `rhebok doctor` warns
-when more than one plugin injects context, including an older plugin from
-rhebok's former names (br8n, brain), which searches every prompt twice.
+Switch it with `rhebok config set prehook.injector command`, in the dashboard
+under Settings, Retrieval, Claude Code ("Who adds context"), or with
+`/rhebok-prehook command` inside Claude Code. It applies to every open session
+from the next prompt; there is no restart. `rhebok status` prints the current
+choice and `rhebok doctor` warns when more than one plugin injects context,
+including an older plugin from rhebok's former names (br8n, brain), which
+searches every prompt twice.
 
 `status` picks how the mod's status line reads. Claude Code already shows
 the plugin name in front of it, so none of the three repeat it.
@@ -384,9 +385,11 @@ How the defaults combine:
 - To let the hook inject strong transcripts, raise `[hook.weights]
   transcript`.
 
-The dashboard's Settings tab shows these results. An empty hook or MCP cell
-shows the weight that surface uses with the saved config, and "shipped
-default" marks the MCP transcript weight while it applies.
+The dashboard shows these results in Settings, under Advanced, "What counts for
+more". An empty field shows in grey the weight that the surface uses with the
+saved config. "As every search" stands under it when that is the weight of
+`[weights]`, and "A default of its own" marks the MCP transcript weight while it
+applies.
 
 The 0.45 default was chosen on a small golden set over a corpus that was
 mostly transcripts, where it ranked notes above the transcripts that discuss
@@ -453,11 +456,11 @@ link    = false   # graph expansion also follows shared entities (tiers 2-4)
 match   = false   # an entity named in the question brings in the chunks that mention it
 ```
 
-`enabled` alone extracts entities and shows them on the dashboard graph. It
-does not change what search returns. The first `rhebok index` after you turn
-it on has no extraction stamp, so it clears and re-extracts every prose chunk;
-it does not embed anything again. `link` and `match` do nothing without
-`enabled`, and `rhebok config check` says so. Turning `enabled` off stops
+`enabled` alone extracts entities and shows them on the dashboard graph, which
+calls them names. It does not change what search returns. The first
+`rhebok index` after you turn it on has no extraction stamp, so it clears and
+re-extracts every prose chunk; it does not embed anything again. `link` and
+`match` do nothing without `enabled`, and `rhebok config check` says so. Turning `enabled` off stops
 search from using entities and the dashboard from drawing them at once; the
 stored mentions stay until the next full index.
 
@@ -564,7 +567,7 @@ or for the local backend. Set `start_ollama = false` to turn this off.
 
 rhebok has presets for two models, `qwen3-embedding:0.6b` (the default) and
 `embeddinggemma-2:270m-bf16-text` (Ollama 0.40 or newer). `rhebok install
---embed-model qwen3|gemma` and the Model picker in the dashboard's Settings
+--embed-model qwen3|gemma` and "Choose a model" in the dashboard's Settings
 set `model`, `dimensions`, both `threshold`s and clear `prefix_scheme` in one
 write. The gates move with the model because each scores on its own scale:
 EmbeddingGemma 2 rates unrelated text around 0.80, so qwen3's 0.66 hook gate
@@ -742,18 +745,19 @@ Ollama runs in two steps. First it builds the index without vectors, and
 keyword search works within minutes. Then it embeds the backlog, as `rhebok
 index --backfill` does. An interrupted backfill resumes where it stopped.
 
-**Dashboard.** When the saved model is EmbeddingGemma-2, Settings has an
-"Embedding runs in" choice: Ollama or "This computer (no Ollama)". Choosing this
-computer when it is not ready shows a Set up button. Set up checks ONNX Runtime,
+**Dashboard.** When the saved model is EmbeddingGemma-2, Settings has a choice
+"Program", under Embedding: Ollama or "rhebok itself, without Ollama". If you
+choose rhebok and it is not ready, a Set up button appears. Set up checks ONNX Runtime,
 downloads and verifies the model, and only then writes `backend = "local"`. It
 never switches a model that is not EmbeddingGemma-2: it refuses and says so.
 That includes a `config.toml` with no `model` line, which runs the default
 Qwen3.
-To use another model, choose EmbeddingGemma-2 first and re-index. The Health
-card shows the embed process, the model files and ONNX Runtime.
+To use another model, choose EmbeddingGemma-2 first and re-index. On the Health
+tab, "Embeddings" shows the embed process and the answer to a test, and says when
+ONNX Runtime is missing.
 
 **Switch back to Ollama.** Run `rhebok install --embed-backend ollama`, or set
-`backend` to "Ollama" in the dashboard, or delete `backend` from `config.toml`.
+"Program" to "Ollama" in the dashboard, or delete `backend` from `config.toml`.
 You do not need to re-index. The index stamp stays the Ollama model name, and
 the two backends give vectors that agree to a cosine of about 0.9999.
 

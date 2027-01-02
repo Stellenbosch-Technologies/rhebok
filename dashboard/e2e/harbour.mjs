@@ -35,7 +35,7 @@ export const agent = (id, promptHook, state = "connected") => ({
   capabilities: { mcp: true, prompt_hook: promptHook, session_hook: false, transcripts: false, instructions: false },
 });
 
-const json = (body) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+export const json = (body, status = 200) => ({ status, contentType: "application/json", body: JSON.stringify(body) });
 
 const answersFor = new WeakMap();
 
@@ -74,8 +74,8 @@ export async function openSection(page, section) {
   }, { timeout: 10_000 }, section);
 }
 
-export async function typeInto(page, label, value) {
-  const field = await page.waitForSelector(`input[aria-label="${label}"]`);
+export async function typeInto(page, key, value) {
+  const field = await page.waitForSelector(`input[name="${key}"]`);
   await field.click({ count: 3 });
   await page.keyboard.press("Backspace");
   await field.type(value);
@@ -84,7 +84,7 @@ export async function typeInto(page, label, value) {
 export async function saveSettings(page) {
   await page.waitForFunction(() => {
     const bar = document.querySelector("[data-testid=save-bar]");
-    return bar && !bar.innerText.includes("checking");
+    return bar && !bar.innerText.includes("Checking");
   }, { timeout: 10_000 });
   await page.evaluate(() => [...document.querySelectorAll("[data-testid=save-bar] button")].find((b) => b.innerText.startsWith("Save")).click());
   await page.waitForSelector("[data-testid=diff-preview]", { timeout: 10_000 });

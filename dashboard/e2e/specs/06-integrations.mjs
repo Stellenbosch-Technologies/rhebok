@@ -41,7 +41,7 @@ export const tests = {
     await openIntegrations(page);
     const before = await card(page, "cursor");
     assert(before.state === "not_connected", `cursor starts ${before.state}`);
-    assert(before.text.includes("MCP tools"), `no capability chip:\n${before.text}`);
+    assert(before.text.includes("It can search your notes."), `the card does not say what cursor gets:\n${before.text}`);
     await clickButton(page, "Connect", "data-agent='cursor'");
     await page.waitForSelector("[data-agent=cursor] [data-testid=agent-change]", { timeout: 20_000 });
     await waitForState(page, "cursor", "connected");
@@ -59,11 +59,11 @@ export const tests = {
     await waitForText(page, "Remove rhebok from Cursor?");
     const file = join(sandbox.home, ".cursor", "mcp.json");
     assert(JSON.parse(readFileSync(file, "utf8")).mcpServers?.rhebok, "disconnected before the confirmation");
-    await clickButton(page, "Disconnect", "data-agent='cursor'");
+    await clickButton(page, "Disconnect it", "data-agent='cursor'");
     await waitForState(page, "cursor", "not_connected");
     const text = (await card(page, "cursor")).text;
-    assert(text.includes("Disconnected Cursor."), `no disconnect report:\n${text}`);
-    assert(text.includes(`removed ${file}`), `the card does not say mcp.json was removed:\n${text}`);
+    assert(text.includes("rhebok disconnected Cursor"), `no disconnect report:\n${text}`);
+    assert(text.includes(`Removed ${file}`), `the card does not say mcp.json was removed:\n${text}`);
     assert(!existsSync(file), "mcp.json held only rhebok's entry and is still there");
   },
 

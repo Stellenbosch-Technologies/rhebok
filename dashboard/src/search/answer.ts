@@ -115,8 +115,14 @@ export function condition({ ex, tier }: Answer, agent: YourAgent): string | null
   return agent.hasProjects ? "In the folder of a project, your agent gets only the notes of that project, and the memories that apply there." : null;
 }
 
-export const contents = (documents: number, chunks: number, memories: number): string =>
-  `${counted(documents, "note")} with ${counted(chunks, "passage")}${memories > 0 ? `, and ${counted(memories, "saved memory", "saved memories")}` : ""}`;
+export const notesAndSessions = ({ documents, by_source }: Pick<Stats, "documents" | "by_source">): string => {
+  const sessions = by_source.transcript ?? 0;
+  const notes = documents - sessions;
+  return listed([...(notes > 0 || sessions === 0 ? [counted(notes, "note")] : []), ...(sessions > 0 ? [counted(sessions, "past session")] : [])]);
+};
+
+export const contents = (stats: Stats, memories: number): string =>
+  `${notesAndSessions(stats)} with ${counted(stats.chunks, "passage")}${memories > 0 ? `, and ${counted(memories, "saved memory", "saved memories")}` : ""}`;
 
 function duration(ms: number): string {
   return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;

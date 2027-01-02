@@ -336,6 +336,9 @@ pub(crate) fn read_progress(path: &std::path::Path) -> Option<String> {
         let _ = std::fs::remove_file(path);
         return None;
     }
+    if crate::shared::infrastructure::processes::belongs_to_another_program(pid) {
+        return None;
+    }
     let mins = |s: f64| format!("{}m{:02}s", (s as u64) / 60, (s as u64) % 60);
     let phase = if raw.contains(r#""phase":"ocr_recognize""#) {
         "OCR pass, recognizing scanned PDFs: "
@@ -360,14 +363,23 @@ mod tests {
     use super::*;
 
     fn line(phase: &str) -> String {
+        line_of(phase, std::process::id()).unwrap()
+    }
+
+    fn line_of(phase: &str, pid: u32) -> Option<String> {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db.progress");
         let raw = format!(
-            r#"{{"phase":"{phase}","pct":50.0,"docs_done":2,"docs_total":4,"chunks":0,"bytes_done":0,"bytes_total":0,"elapsed_s":60,"eta_s":60,"pid":{}}}"#,
-            std::process::id()
+            r#"{{"phase":"{phase}","pct":50.0,"docs_done":2,"docs_total":4,"chunks":0,"bytes_done":0,"bytes_total":0,"elapsed_s":60,"eta_s":60,"pid":{pid}}}"#
         );
         std::fs::write(&path, raw).unwrap();
-        read_progress(&path).unwrap()
+        read_progress(&path)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_number_that_the_system_took_over_is_no_index_run() {
+        assert_eq!(line_of("index", 1), None);
     }
 
     #[test]
