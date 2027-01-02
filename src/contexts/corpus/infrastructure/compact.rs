@@ -96,22 +96,7 @@ pub(crate) fn compact_swap(cfg: &Config, live: &std::path::Path) -> Result<Index
         // Built into the shadow before the rename, exactly like the
         // corpus-based path — so the database and the pack publish as one
         // generation. A pack that fails to build must abort the swap.
-        let pack_rows = vectorless_unless_complete(dst.all_rows_for_pack()?);
-        indexed_docs = doc_ids_of(&pack_rows);
-        // From `dst`: every `LINKS_TO` edge was copied above, and the pack
-        // must describe the database it is published beside.
-        let inbound = dst.inbound_link_counts()?;
-        // From `dst`, same reasoning as `inbound` above.
-        let lifecycles = dst.all_lifecycles(&inbound)?;
-        let row_ids = row_chunk_ids(&pack_rows);
-        pack::PackBuilder::new(&shadow, &model_id, cfg.embed.dimensions)
-            .rows(pack_rows)
-            .inbound_links(inbound)
-            .lifecycles(lifecycles)
-            .usage(usage_for_pack(live))
-            .build()?;
-        pack::graph::write(&shadow, &row_ids, &dst.graph_for_pack()?)?;
-        write_scopes(&shadow, &dst, cfg);
+        indexed_docs = build_pack_into(cfg, live, &shadow, &dst, &model_id)?;
 
         IndexStats {
             // Nothing was added, updated or pruned — compaction copies the
@@ -129,6 +114,58 @@ pub(crate) fn compact_swap(cfg: &Config, live: &std::path::Path) -> Result<Index
     publish_shadow(live, &shadow)?;
     prune_usage_to(live, &indexed_docs);
     Ok(stats)
+}
+
+fn build_pack_into(
+    cfg: &Config,
+    live: &std::path::Path,
+    dir: &std::path::Path,
+    store: &IndexReader,
+    model_id: &str,
+) -> Result<std::collections::HashSet<String>> {
+    let pack_rows = vectorless_unless_complete(store.all_rows_for_pack()?);
+    let indexed_docs = doc_ids_of(&pack_rows);
+    let inbound = store.inbound_link_counts()?;
+    let lifecycles = store.all_lifecycles(&inbound)?;
+    let row_ids = row_chunk_ids(&pack_rows);
+    pack::PackBuilder::new(dir, model_id, cfg.embed.dimensions)
+        .rows(pack_rows)
+        .inbound_links(inbound)
+        .lifecycles(lifecycles)
+        .usage(usage_for_pack(live))
+        .build()?;
+    pack::graph::write(dir, &row_ids, &store.graph_for_pack()?)?;
+    write_scopes(dir, store, cfg);
+    Ok(indexed_docs)
+}
+
+fn copy_database_without_its_pack(live: &std::path::Path, shadow: &std::path::Path) -> Result<()> {
+    std::fs::create_dir_all(shadow)?;
+    for entry in std::fs::read_dir(live)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if entry.file_type()?.is_file() && !name.to_string_lossy().starts_with("pack") {
+            std::fs::copy(entry.path(), shadow.join(&name))
+                .with_context(|| format!("copy {} into the shadow", name.to_string_lossy()))?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn republish_pack(cfg: &Config, live: &std::path::Path) -> Result<()> {
+    let shadow = IndexPaths::of(live).shadow();
+    let _ = std::fs::remove_dir_all(&shadow);
+    copy_database_without_its_pack(live, &shadow)?;
+    let indexed_docs = {
+        let store = IndexReader::open(&shadow, cfg.embed.dimensions)?;
+        let model_id = store
+            .get_meta("embed_model")?
+            .context("the index has no `embed_model` recorded")?;
+        build_pack_into(cfg, live, &shadow, &store, &model_id)?
+    };
+    publish_shadow(live, &shadow)?;
+    prune_usage_to(live, &indexed_docs);
+    Ok(())
 }
 
 /// Total bytes of every file under `dir`, recursively. Best-effort: an
