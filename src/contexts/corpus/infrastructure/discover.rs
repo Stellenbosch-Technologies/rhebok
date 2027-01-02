@@ -52,9 +52,49 @@ pub struct Discovered {
     /// second pass to hand the work to, so queueing would be a backlog that
     /// nothing can drain.
     pub ocr_pending: Vec<String>,
+    /// Folders and transcript trees the walk could not list this run. Their
+    /// indexed documents are out of reach of discovery, not deleted, so
+    /// `prune_missing` keeps them.
+    pub unreadable: Unreadable,
+}
+
+/// What a walk could not list. Documents under these are kept by pruning.
+#[derive(Default)]
+pub struct Unreadable {
+    pub dirs: Vec<std::path::PathBuf>,
+    pub transcripts: bool,
+}
+
+impl Unreadable {
+    pub fn keeps(&self, uri: &str) -> bool {
+        if SessionAgent::from_uri(uri).is_some() {
+            return self.transcripts;
+        }
+        uri.strip_prefix("file://").is_some_and(|path| {
+            let path = std::path::Path::new(path);
+            self.dirs.iter().any(|dir| path.starts_with(dir))
+        })
+    }
+}
+
+fn walk_error_path(err: &ignore::Error) -> Option<&std::path::Path> {
+    match err {
+        ignore::Error::WithPath { path, .. } => Some(path),
+        ignore::Error::WithDepth { err, .. } | ignore::Error::WithLineNumber { err, .. } => {
+            walk_error_path(err)
+        }
+        _ => None,
+    }
 }
 
 impl Discovered {
+    fn note_unreadable(&mut self, root: &std::path::Path, err: ignore::Error) {
+        let path = walk_error_path(&err).unwrap_or(root).to_path_buf();
+        let io = std::io::Error::other(err.to_string());
+        self.skipped.push(skip::Skip::unreadable(&path, &io));
+        self.unreadable.dirs.push(path);
+    }
+
     /// Every URI that exists on disk right now — the input `prune_missing`
     /// needs. Omitting `unchanged` here would delete the entire corpus.
     pub fn live_uris(&self) -> Vec<String> {
@@ -602,7 +642,14 @@ pub fn discover_counting(
     // call refuses too, on the narrower failure `exists()` cannot see.
     let roots = distinct_roots(&cfg.sources)?;
     for root in &roots {
-        for entry in ignore::WalkBuilder::new(root).build().flatten() {
+        for entry in ignore::WalkBuilder::new(root).build() {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(err) => {
+                    found.note_unreadable(root, err);
+                    continue;
+                }
+            };
             if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
                 continue;
             }
@@ -627,7 +674,15 @@ pub fn discover_counting(
         if !transcripts.exists() {
             continue;
         }
-        for entry in ignore::WalkBuilder::new(transcripts).build().flatten() {
+        for entry in ignore::WalkBuilder::new(transcripts).build() {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(err) => {
+                    found.note_unreadable(transcripts, err);
+                    found.unreadable.transcripts = true;
+                    continue;
+                }
+            };
             let p = entry.path();
             if p.extension().and_then(|e| e.to_str()) != Some("jsonl") {
                 continue;
