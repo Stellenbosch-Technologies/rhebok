@@ -344,7 +344,8 @@ export const tests = {
     await searchFor(page, HARBOUR);
     const [ofShell, ofPlain, ofData] = await previews();
     assert(ofShell === "start the lantern pump pump --start" && ofPlain === "pump --start pump --stop Run both in the lantern room." && ofData === '"pump": "start"', `the previews: ${JSON.stringify([ofShell, ofPlain, ofData])}`);
-    for (const more of (await page.$$(".hit-more")).slice(0, 3)) await more.click();
+    await page.$$eval(".hit-more", (all) => all.slice(0, 3).forEach((el) => el.click()));
+    await page.waitForFunction(() => document.querySelectorAll(".base-claim .hit-text").length >= 3, { timeout: 5_000 });
     const whole = await page.$$eval(".base-claim .hit-text", (all) => all.map((el) => el.innerText.trim()));
     const starts = ["```bash\n#", "```\npump --start", "```\n{"];
     assert(starts.every((start, i) => whole[i].startsWith(start) && whole[i].split("```").length === 3), `both ends of the code are there: ${JSON.stringify(whole)}`);
