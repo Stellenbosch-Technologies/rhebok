@@ -13,6 +13,7 @@ pub enum ScoreScale {
 #[serde(default)]
 pub struct RerankConfig {
     pub url: String,
+    pub start_server: bool,
     pub model: String,
     pub scale: ScoreScale,
     pub weight: f32,
@@ -25,6 +26,7 @@ impl Default for RerankConfig {
     fn default() -> Self {
         RerankConfig {
             url: String::new(),
+            start_server: false,
             model: "bge-reranker-v2-m3".to_string(),
             scale: ScoreScale::default(),
             weight: 0.17,

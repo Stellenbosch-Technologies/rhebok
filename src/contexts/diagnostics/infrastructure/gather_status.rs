@@ -193,6 +193,7 @@ pub fn gather(cfg: &Config) -> StatusReport {
             &cfg.embed.ollama_url,
             &crate::contexts::installation::ollama::ollama_models(cfg),
         ),
+        reranker: crate::contexts::installation::reranker::status_line(cfg),
         ocr: ocr(cfg),
         index_run,
         skipped,

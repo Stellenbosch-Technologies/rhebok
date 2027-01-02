@@ -171,12 +171,16 @@ pub fn listen_address(url: &str) -> Option<String> {
 }
 
 pub fn find_ollama(dirs: &[PathBuf]) -> Option<PathBuf> {
+    find_program("ollama", dirs)
+}
+
+pub(super) fn find_program(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
     dirs.iter()
-        .map(|dir| dir.join("ollama"))
+        .map(|dir| dir.join(name))
         .find(|candidate| is_executable(candidate))
 }
 
-fn search_dirs() -> Vec<PathBuf> {
+pub(super) fn search_dirs() -> Vec<PathBuf> {
     let on_path = std::env::var_os("PATH")
         .map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
         .unwrap_or_default();
@@ -191,15 +195,16 @@ fn is_executable(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
-fn read_starts(state: &Path) -> Starts {
+pub(super) fn read_starts(state: &Path) -> Starts {
     std::fs::read(state)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default()
 }
 
-fn write_starts(state: &Path, starts: Starts) -> std::io::Result<()> {
-    let staged = state.with_extension("ostart.tmp");
+pub(super) fn write_starts(state: &Path, starts: Starts) -> std::io::Result<()> {
+    let mut staged = state.as_os_str().to_owned();
+    staged.push(".tmp");
     std::fs::write(&staged, serde_json::to_vec(&starts)?)?;
     std::fs::rename(&staged, state)
 }
@@ -222,7 +227,7 @@ fn spawn_serve(binary: &Path, host: &str, log: &Path) -> std::io::Result<u32> {
     Ok(child.id())
 }
 
-fn unix_now() -> u64 {
+pub(super) fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())

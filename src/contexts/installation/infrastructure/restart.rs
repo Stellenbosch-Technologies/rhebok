@@ -121,7 +121,7 @@ fn serves_mcp_from(argv: &[String], bin: &Path) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn all_pids() -> Vec<u32> {
+pub(super) fn all_pids() -> Vec<u32> {
     std::fs::read_dir("/proc")
         .map(|entries| {
             entries
@@ -133,7 +133,7 @@ fn all_pids() -> Vec<u32> {
 }
 
 #[cfg(target_os = "macos")]
-fn all_pids() -> Vec<u32> {
+pub(super) fn all_pids() -> Vec<u32> {
     let pid_size = std::mem::size_of::<libc::pid_t>();
     let running = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
     let Ok(running) = usize::try_from(running) else {
@@ -154,7 +154,7 @@ fn all_pids() -> Vec<u32> {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn all_pids() -> Vec<u32> {
+pub(super) fn all_pids() -> Vec<u32> {
     Vec::new()
 }
 
@@ -301,7 +301,7 @@ fn wait_until_serving(mut child: std::process::Child, db: &Path) -> Result<u32, 
     ))
 }
 
-fn stop(pid: u32) -> Result<()> {
+pub(super) fn stop(pid: u32) -> Result<()> {
     signal(pid, Signal::Terminate);
     if wait_for_exit(pid, STOP_GRACE) {
         return Ok(());

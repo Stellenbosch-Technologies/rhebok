@@ -1,4 +1,5 @@
 use crate::contexts::embedding::local_model::serve_cmd;
+use crate::contexts::embedding::reranker_server;
 use crate::contexts::embedding::{
     choice, ollama, LOCAL_GEMMA_ONLY, LOCAL_PREFIX_SCHEME, LOCAL_REMOTE_CONFLICT,
     NO_LOCAL_EMBED_BUILD,
@@ -155,6 +156,14 @@ impl Ranges<'_> {
             if let Err(why) = http_url(&rerank.url) {
                 self.fail("rerank.url", why);
             }
+        }
+        if rerank.start_server && reranker_server::local_address(&rerank.url).is_none() {
+            self.fail(
+                "rerank.start_server",
+                "needs `url` to be an http address on this computer, such as \
+                 http://127.0.0.1:18088"
+                    .to_string(),
+            );
         }
         self.not_blank("rerank.model", &rerank.model);
         self.between("rerank.weight", rerank.weight.into(), 0.0, 1.0);

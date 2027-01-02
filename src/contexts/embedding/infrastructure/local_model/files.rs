@@ -243,6 +243,20 @@ pub fn download_within(
     stall: Duration,
     progress: &mut dyn FnMut(&str, u64, Option<u64>),
 ) -> Result<()> {
+    download_all(&root_url(base, REPO, REVISION), dir, files, stall, progress)
+}
+
+pub fn root_url(base: &str, repo: &str, revision: &str) -> String {
+    format!("{base}/{repo}/resolve/{revision}")
+}
+
+pub fn download_all(
+    root: &str,
+    dir: &Path,
+    files: &[FileSpec],
+    stall: Duration,
+    progress: &mut dyn FnMut(&str, u64, Option<u64>),
+) -> Result<()> {
     let client = reqwest::blocking::Client::builder()
         .connect_timeout(stall)
         .timeout(stall)
@@ -256,7 +270,7 @@ pub fn download_within(
             continue;
         }
         if !already_verifies(&partial, file) {
-            let url = format!("{base}/{REPO}/resolve/{REVISION}/{}", file.remote);
+            let url = format!("{root}/{}", file.remote);
             let target = partial.join(file.local);
             if let Err(e) = fetch(&client, &url, file, &target, progress) {
                 let _ = std::fs::remove_file(&target);

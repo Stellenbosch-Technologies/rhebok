@@ -1,6 +1,6 @@
 use crate::contexts::agents::claude::ClaudeCli;
 use crate::contexts::agents::unregister;
-use crate::contexts::installation::app;
+use crate::contexts::installation::{app, reranker};
 use crate::shared::infrastructure::index_lock::IndexLock;
 use crate::shared::infrastructure::install_paths::Paths;
 use anyhow::{bail, Context, Result};
@@ -79,6 +79,15 @@ pub fn uninstall(paths: &Paths, opts: &UninstallOpts) -> Result<UninstallReport>
             "Homebrew installed the rhebok program itself; finish with `brew uninstall rhebok`"
                 .to_string(),
         );
+    }
+
+    match reranker::stop_servers(&paths.db) {
+        Ok(stopped) => r.lines.extend(
+            stopped
+                .iter()
+                .map(|pid| format!("stopped the reranker (pid {pid})")),
+        ),
+        Err(e) => r.warnings.push(format!("{e:#}")),
     }
 
     let app = app::uninstall_app(paths);

@@ -9,6 +9,7 @@ pub mod model;
 pub mod ollama;
 pub mod place_binary;
 pub mod release;
+pub mod reranker;
 pub mod restart;
 pub mod uninstall;
 pub mod update;

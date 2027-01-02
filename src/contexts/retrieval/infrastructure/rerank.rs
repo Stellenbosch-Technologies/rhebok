@@ -1,4 +1,5 @@
-use crate::shared::domain::config::{RerankConfig, ScoreScale, Surface};
+use crate::contexts::embedding::{reranker_server, unreachable};
+use crate::shared::domain::config::{Config, RerankConfig, ScoreScale, Surface};
 use crate::shared::domain::hit::Hit;
 use crate::shared::domain::scores::Relevance;
 use anyhow::{Context, Result};
@@ -8,6 +9,7 @@ const LONGEST_PASSAGE: usize = 2000;
 
 pub struct Reranking {
     encoder: CrossEncoder,
+    own_server: Option<RerankConfig>,
     weight: f32,
     pub gate: f32,
 }
@@ -16,6 +18,7 @@ impl Reranking {
     pub fn configured(cfg: &RerankConfig, surface: Surface) -> Option<Self> {
         cfg.is_on().then(|| Reranking {
             encoder: CrossEncoder::new(cfg),
+            own_server: cfg.start_server.then(|| cfg.clone()),
             weight: cfg.weight,
             gate: cfg.threshold_for(surface),
         })
@@ -23,13 +26,34 @@ impl Reranking {
 
     pub fn blend_into(&self, query: &str, hits: &mut [Hit], allowed: Duration) -> Result<()> {
         let passages: Vec<String> = hits.iter().map(passage).collect();
-        let scores = self.encoder.score(query, &passages, allowed)?;
+        let scores = self
+            .encoder
+            .score(query, &passages, allowed)
+            .map_err(|why| self.start_when_down(why))?;
         for (hit, score) in hits.iter_mut().zip(scores) {
             let similarity = hit.relevance.value();
             hit.relevance = Relevance::new(similarity * (1.0 - self.weight) + score * self.weight);
         }
         Ok(())
     }
+
+    fn start_when_down(&self, why: anyhow::Error) -> anyhow::Error {
+        if answered_while_loading(&why) {
+            return anyhow::anyhow!("it is still loading its model");
+        }
+        match &self.own_server {
+            Some(cfg) if unreachable(&why) => {
+                anyhow::anyhow!(reranker_server::start(cfg, &Config::db_path()).advice())
+            }
+            _ => why,
+        }
+    }
+}
+
+fn answered_while_loading(why: &anyhow::Error) -> bool {
+    why.downcast_ref::<reqwest::Error>()
+        .and_then(reqwest::Error::status)
+        .is_some_and(|status| status == reqwest::StatusCode::SERVICE_UNAVAILABLE)
 }
 
 fn passage(hit: &Hit) -> String {

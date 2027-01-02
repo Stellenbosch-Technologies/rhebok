@@ -42,6 +42,8 @@ pub struct StatusReport {
     pub sources: Vec<String>,
     pub backup: Option<Backup>,
     pub ollama: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reranker: Option<String>,
     pub ocr: Ocr,
     #[serde(flatten)]
     pub index_run: IndexRun,
@@ -550,6 +552,9 @@ impl StatusReport {
 
         for line in &self.ollama {
             writeln!(out, "ollama:     {line}")?;
+        }
+        if let Some(line) = &self.reranker {
+            writeln!(out, "reranker:   {line}")?;
         }
 
         match (self.ocr.model_downloads, &self.ocr.detail) {

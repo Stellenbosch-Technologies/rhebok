@@ -16,4 +16,4 @@ pub use infrastructure::failures::{
 };
 pub use infrastructure::ollama::{self, OllamaEmbedder};
 pub use infrastructure::openai::{self, OpenAiEmbedder};
-pub use infrastructure::{autostart, bulk, chat, local, local_model, onnx, probe};
+pub use infrastructure::{autostart, bulk, chat, local, local_model, onnx, probe, reranker_server};

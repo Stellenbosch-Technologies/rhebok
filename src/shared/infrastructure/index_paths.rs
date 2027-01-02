@@ -120,6 +120,14 @@ impl IndexPaths {
         self.db.with_extension("ostart")
     }
 
+    pub fn reranker_log(&self) -> PathBuf {
+        self.db.with_extension("reranker.log")
+    }
+
+    pub fn reranker_starts(&self) -> PathBuf {
+        self.db.with_extension("rstart")
+    }
+
     pub fn embed_socket(&self) -> PathBuf {
         self.db.with_extension("embed.sock")
     }

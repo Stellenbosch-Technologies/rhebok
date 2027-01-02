@@ -442,20 +442,36 @@ mounted pack is never rare.
 
 A reranker reads the question and a passage together and scores how well the
 passage answers it. That is slower than comparing embeddings, and better at
-putting the answer first. rhebok does not run the model itself. It calls a
-server that answers `POST /v1/rerank`, the request that llama.cpp, vLLM,
-Infinity and Jina share. Reranking is off until you set a URL:
+putting the answer first. Reranking is off until you set it up.
+
+rhebok can run the reranker for you, on your own computer. It uses llama.cpp,
+which you install first (on macOS: `brew install llama.cpp`). Then run:
+
+```bash
+rhebok reranker setup
+```
+
+This downloads `bge-reranker-v2-m3` (636 MB, checked against a pinned checksum)
+into rhebok's data directory, turns reranking on, and starts the server. From
+then on, rhebok starts the server when a session or a search finds that it is
+not running. The first search after a start keeps the usual order while the
+model loads. The server uses about 780 MB of memory. After 30 minutes without a
+search it unloads the model and keeps about 170 MB; the next search waits about
+1.5 seconds for the model, or keeps the usual order if that takes too long.
+
+To turn reranking off and stop the server, run `rhebok reranker off`. The model
+file stays, so a later setup does not download it again. `rhebok status` shows
+whether the server is running. The server's log is `db.reranker.log`, beside the
+index.
+
+You can also use a server that you run yourself. rhebok calls any server that
+answers `POST /v1/rerank`, the request that llama.cpp, vLLM, Infinity and Jina
+share:
 
 ```toml
 [rerank]
 url = "http://127.0.0.1:8088"
 model = "bge-reranker-v2-m3"
-```
-
-For example, with llama.cpp and a GGUF file of the model:
-
-```bash
-llama-server --model bge-reranker-v2-m3.gguf --reranking --host 127.0.0.1 --port 8088 --ctx-size 8192 --ubatch-size 8192
 ```
 
 **The question and the passages go to that URL.** Use a server on your own
@@ -464,6 +480,7 @@ computer unless you accept that your notes leave it.
 | Key | Default | Meaning |
 |---|---|---|
 | `url` | empty (off) | The server, without `/v1/rerank` |
+| `start_server` | `false` | rhebok starts llama.cpp at `url` when nothing answers there. `rhebok reranker setup` sets it. `url` must be an `http` address on this computer |
 | `model` | `bge-reranker-v2-m3` | The model name sent to the server |
 | `scale` | `logit` | `logit` when scores can be below 0 or above 1, as llama.cpp gives them; `probability` when the server already returns 0 to 1 |
 | `weight` | `0.17` | How much of a hit's relevance comes from the reranker. The rest stays the embedding similarity |

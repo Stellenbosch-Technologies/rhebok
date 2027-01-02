@@ -1,5 +1,5 @@
 use crate::contexts::{corpus, projects};
-use crate::interfaces::hook::embedder_start::start_the_embedder;
+use crate::interfaces::hook::embedder_start::{start_the_embedder, start_the_reranker};
 use crate::interfaces::hook::session_payload::{session_payload, STDIN_WAIT};
 use crate::interfaces::hook::update_check::session_update_check;
 use crate::shared::domain::config::Config;
@@ -188,6 +188,7 @@ pub(super) fn run_session_start(cfg: &Config) {
     // client would have traded a crash for a two-minute stall in session
     // startup, which `SessionStart` treats as the worse failure of the two.
     start_the_embedder(cfg, &paths, &log_path);
+    start_the_reranker(cfg, &paths.db, &log_path);
 
     let update_notice = session_update_check(cfg, &paths, &log_path);
 

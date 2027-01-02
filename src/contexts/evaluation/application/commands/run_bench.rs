@@ -1,3 +1,4 @@
+use crate::contexts::embedding::reranker_server::{self, Outcome};
 use crate::contexts::evaluation::domain::bench_report::{
     golden_sha256, render_several, BenchReport, BenchTier, Provenance,
 };
@@ -41,6 +42,7 @@ pub fn run(
     let mut golden: Golden = parse_golden(&golden_text)
         .with_context(|| format!("could not parse `{}` as TOML", golden_file.display()))?;
     retrieval::ready_for_cli(cfg)?;
+    wait_for_the_reranker(cfg);
     let golden_queries: Vec<String> = golden.case.iter().map(|c| c.query.clone()).collect();
     let projects = project_scopes::all_projects(cfg);
     let unmeasured: Vec<&String> = projects
@@ -752,6 +754,21 @@ impl HookGate {
             }
         }
     }
+}
+
+fn wait_for_the_reranker(cfg: &Config) {
+    let rerank = &cfg.rerank;
+    if !rerank.is_on() || !rerank.start_server {
+        return;
+    }
+    if reranker_server::health(&rerank.url) == reranker_server::Health::Down {
+        let started = reranker_server::start(rerank, &Config::db_path());
+        eprintln!("rhebok: {}", started.advice());
+        if !matches!(started, Outcome::Started { .. } | Outcome::Starting { .. }) {
+            return;
+        }
+    }
+    reranker_server::wait_until_ready(&rerank.url, reranker_server::SLOWEST_START);
 }
 
 fn unreranked_warning(reasons: &[String], questions: usize) -> Option<String> {

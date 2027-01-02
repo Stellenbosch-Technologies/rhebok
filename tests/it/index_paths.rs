@@ -24,6 +24,8 @@ fn every_index_file_keeps_the_name_that_is_already_on_disk() {
         (paths.log(), "db.log"),
         (paths.ollama_log(), "db.ollama.log"),
         (paths.ollama_starts(), "db.ostart"),
+        (paths.reranker_log(), "db.reranker.log"),
+        (paths.reranker_starts(), "db.rstart"),
         (paths.embed_socket(), "db.embed.sock"),
         (paths.embed_load_marker(), "db.eload"),
         (paths.embed_load_failure(), "db.efail"),

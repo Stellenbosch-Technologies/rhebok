@@ -86,6 +86,7 @@ mod project_memories;
 mod reindex_safety;
 mod remote_misconfigured;
 mod rerank;
+mod reranker_server;
 mod restart;
 mod retrieve_graph;
 mod retrieve_memory;

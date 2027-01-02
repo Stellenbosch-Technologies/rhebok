@@ -119,6 +119,7 @@
         "mcp_threshold": 0.7,
         "model": "bge-reranker-v2-m3",
         "scale": "logit",
+        "start_server": false,
         "timeout_ms": 1500,
         "url": "",
         "weight": 0.17
@@ -266,6 +267,7 @@
         "mcp_threshold": 0.7,
         "model": "bge-reranker-v2-m3",
         "scale": "logit",
+        "start_server": false,
         "timeout_ms": 1500,
         "url": "",
         "weight": 0.17
