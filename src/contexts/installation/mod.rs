@@ -15,7 +15,7 @@ pub use application::queries::show_local_setup::*;
 pub use application::queries::test_embedding::*;
 pub use domain::consent::answer_is_yes;
 pub use infrastructure::{
-    app, download, embed_setup, local, migrate, model, ollama, release, restart, update,
+    app, download, embed_setup, local, migrate, model, ollama, release, reranker, restart, update,
     update_runs, version,
 };
 

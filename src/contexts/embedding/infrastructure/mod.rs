@@ -10,3 +10,4 @@ pub mod ollama;
 pub mod onnx;
 pub mod openai;
 pub mod probe;
+pub mod reranker_server;

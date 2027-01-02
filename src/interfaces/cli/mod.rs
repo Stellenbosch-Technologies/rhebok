@@ -17,6 +17,7 @@ mod install;
 mod memory;
 mod project;
 mod prompts;
+mod reranker;
 mod restart;
 #[cfg(feature = "backup")]
 mod restore;
@@ -124,6 +125,11 @@ enum Cmd {
     },
     /// Remove rhebok: the binary, the plugin, the PATH link, and every agent connection
     Uninstall(uninstall::UninstallArgs),
+    /// Set up or turn off the reranker, which puts the best answers first
+    Reranker {
+        #[command(subcommand)]
+        what: reranker::RerankerCmd,
+    },
     /// Stop the running dashboard and any running index, then start them again on the installed binary
     Restart,
     /// Fetch the latest release, verify it, and let it install itself
@@ -195,6 +201,7 @@ pub fn run() -> Result<()> {
         Cmd::Install(args) => install::run(cfg, args),
         Cmd::Plugin { command } => std::process::exit(lmstudio_plugin::run(command)?),
         Cmd::Uninstall(args) => uninstall::run(args),
+        Cmd::Reranker { what } => reranker::run(what),
         Cmd::Restart => restart::run(),
         Cmd::Update(args) => update::run(args),
         #[cfg(feature = "backup")]

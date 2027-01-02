@@ -340,6 +340,20 @@ mod tests {
     }
 
     #[test]
+    fn rhebok_starts_a_reranker_only_on_this_computer() {
+        let paths =
+            |text: &str| -> Vec<String> { check(text).into_iter().map(|e| e.path).collect() };
+        let started = |url: &str| format!("[rerank]\nstart_server = true\nurl = \"{url}\"\n");
+        assert_eq!(
+            paths(&started("http://127.0.0.1:18088")),
+            Vec::<String>::new()
+        );
+        for url in ["", "http://192.168.1.4:18088"] {
+            assert_eq!(paths(&started(url)), ["rerank.start_server"], "{url}");
+        }
+    }
+
+    #[test]
     fn a_reranker_with_settings_out_of_range_names_each_of_them() {
         let paths =
             |text: &str| -> Vec<String> { check(text).into_iter().map(|e| e.path).collect() };

@@ -45,6 +45,11 @@
   and added about 0.24 to 0.7 seconds to a search. It is off by default.
   If the server does not answer, the results keep their usual order and rhebok
   says so. See [Reranking](docs/configuration.md#reranking).
+- **rhebok can run the reranker for you.** Install llama.cpp, then run
+  `rhebok reranker setup`. It downloads the model (636 MB), turns reranking on
+  and starts the server, and rhebok starts it again whenever it is not running.
+  The model leaves memory after 30 minutes without a search. `rhebok reranker
+  off` turns reranking off and stops the server.
 
 ### Memory
 

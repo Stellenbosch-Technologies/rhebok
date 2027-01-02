@@ -71,28 +71,45 @@ pub fn fetch_model(
     files: &[FileSpec],
     out: &mut dyn Write,
 ) -> Result<String> {
+    let root = files::root_url(base, files::REPO, files::REVISION);
+    fetch_files(GEMMA.label, &root, dir, files, out)
+}
+
+pub(super) fn fetch_files(
+    label: &str,
+    root: &str,
+    dir: &Path,
+    files: &[FileSpec],
+    out: &mut dyn Write,
+) -> Result<String> {
     if files::verify_against(dir, files).is_ok() {
         return Ok(format!(
             "model:    {} files already in {}, verified",
-            GEMMA.label,
+            label,
             dir.display()
         ));
     }
     let mut shown: Option<(String, u64)> = None;
-    files::download_from(base, dir, files, &mut |name, got, total| {
-        let step = match total {
-            Some(total) if total > 0 => got.saturating_mul(10) / total,
-            _ => got / 100_000_000,
-        };
-        if shown.as_ref() != Some(&(name.to_string(), step)) {
-            let _ = writeln!(out, "{}", progress_line(name, got, total));
-            shown = Some((name.to_string(), step));
-        }
-    })?;
+    files::download_all(
+        root,
+        dir,
+        files,
+        files::STALL_LIMIT,
+        &mut |name, got, total| {
+            let step = match total {
+                Some(total) if total > 0 => got.saturating_mul(10) / total,
+                _ => got / 100_000_000,
+            };
+            if shown.as_ref() != Some(&(name.to_string(), step)) {
+                let _ = writeln!(out, "{}", progress_line(name, got, total));
+                shown = Some((name.to_string(), step));
+            }
+        },
+    )?;
     files::verify_against(dir, files)?;
     Ok(format!(
         "model:    downloaded {} to {}, verified",
-        GEMMA.label,
+        label,
         dir.display()
     ))
 }

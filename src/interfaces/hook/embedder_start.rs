@@ -1,7 +1,7 @@
 use crate::contexts::embedding::local::{self, EMBED_START_WINDOW};
 use crate::contexts::embedding::local_model::socket;
 use crate::contexts::embedding::openai::{spawn_remote_load, REMOTE_LOAD_WINDOW};
-use crate::contexts::embedding::{self, autostart};
+use crate::contexts::embedding::{self, autostart, reranker_server};
 use crate::interfaces::hook::session_start::log_line;
 use crate::shared::domain::config::{self, Config};
 use crate::shared::infrastructure::install_paths;
@@ -27,6 +27,20 @@ pub(super) fn start_local_embed_process(cfg: &Config, log: &std::path::Path) -> 
             Some(reason) => local::load_failed_note(&reason),
             None => format!("rhebok: SessionStart could not start the local embed process — {e:#}"),
         },
+    }
+}
+
+pub(super) fn start_the_reranker(cfg: &Config, db: &std::path::Path, log_path: &std::path::Path) {
+    let rerank = &cfg.rerank;
+    if rerank.is_on()
+        && rerank.start_server
+        && reranker_server::health(&rerank.url) == reranker_server::Health::Down
+    {
+        let started = reranker_server::start(rerank, db);
+        log_line(
+            log_path,
+            &format!("rhebok: SessionStart — {}", started.advice()),
+        );
     }
 }
 

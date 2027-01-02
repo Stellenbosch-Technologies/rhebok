@@ -93,3 +93,20 @@ is ignored, and a failure newer than the last start keeps being reported until a
 load succeeds. The hook uses a stricter test, the failure must also be inside
 the 30 s start window (`failure_of_the_current_start`), because a prompt should
 blame only the start it just made.
+
+**The reranker's server lives here because three contexts need it, and it is
+found by its command line.** `reranker_server` starts `llama-server` for
+retrieval and SessionStart, `installation::reranker` sets it up and stops it,
+and `diagnostics` reports it; `embedding` is the only context all three may
+use. rhebok starts it only with `[rerank] start_server`, and only when a
+connection is refused: a timeout or a 503 means a server is there, and a second
+one could not bind the port. It shares Ollama's start limits (`autostart::decide`:
+one start per 30 s, three per hour) but counts them in `db.rstart`.
+`stop_servers` matches a `llama-server` whose arguments name rhebok's own model
+file, never a recorded pid and never the port, so a server the user runs is
+never stopped. `start` checks only the model's size, because hashing 636 MB
+does not fit in a prompt; `rhebok reranker setup` checks the checksum.
+`--log-verbosity 2` is there because llama.cpp otherwise logs several lines for
+every passage of every search.
+`--no-slots` and `--cors-origins localhost` keep a web page in the user's browser
+from reading what the server was sent: llama.cpp allows every origin by default.

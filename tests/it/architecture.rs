@@ -493,7 +493,6 @@ const NAME_OWNERS: &[&str] = &[
 const NAMED_ELSEWHERE: &[&str] = &[
     "contexts/corpus/infrastructure/loaders/links.rs: md",
     "contexts/corpus/infrastructure/progress.rs: progress.staged",
-    "contexts/embedding/infrastructure/autostart.rs: ostart.tmp",
     "contexts/embedding/infrastructure/bulk.rs: ibackend.{}",
     "contexts/installation/infrastructure/uninstall.rs: lock",
     "contexts/installation/infrastructure/update.rs: lock",

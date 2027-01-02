@@ -250,3 +250,27 @@ fn a_slow_reranker_is_given_up_on_in_the_time_allowed() {
     assert!(given_up.is_err());
     assert!(started.elapsed() < Duration::from_secs(10));
 }
+
+fn why_not_reranked(cfg: &RerankConfig) -> String {
+    Reranking::configured(cfg, Surface::Hook)
+        .unwrap()
+        .blend_into("a question", &mut [], LONG_ENOUGH)
+        .unwrap_err()
+        .to_string()
+}
+
+#[test]
+fn a_reranker_that_is_down_is_started_only_when_rhebok_runs_it() {
+    let mut cfg = config_for("http://127.0.0.1:1/not-a-place-to-start-one");
+    assert!(why_not_reranked(&cfg).contains("did not rerank"));
+    cfg.start_server = true;
+    let why = why_not_reranked(&cfg);
+    assert!(why.contains("rhebok cannot start a server there"), "{why}");
+}
+
+#[test]
+fn a_reranker_that_is_loading_says_so() {
+    let stub = StubReranker::answering("503 Service Unavailable", |_| "{}".to_string());
+    let why = why_not_reranked(&stub.config());
+    assert!(why.contains("still loading its model"), "{why}");
+}
