@@ -160,6 +160,11 @@ impl RhebokTools {
                 "Note: memory unavailable, so saved memories were not searched ({reason}); run `rhebok memory rebuild`."
             ));
         }
+        if let Some(reason) = &report.rerank_unavailable {
+            notes.push(format!(
+                "Note: the reranker did not answer, so results are in the usual order ({reason})."
+            ));
+        }
         notes
     }
 

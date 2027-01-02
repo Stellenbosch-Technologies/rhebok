@@ -27,6 +27,7 @@
     ],
     "memory_unavailable": null,
     "rare_terms": [],
+    "rerank_unavailable": null,
     "stages": [
       {
         "hits": [

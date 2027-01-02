@@ -52,6 +52,7 @@ pub(crate) fn measure_several(
                 more_direct,
                 incomplete: found.degraded
                     || found.vectors_unavailable.is_some()
+                    || found.rerank_unavailable.is_some()
                     || found.bm25_unavailable.is_some(),
             });
         }

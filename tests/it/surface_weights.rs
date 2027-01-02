@@ -101,7 +101,7 @@ fn search(
         rhebok::shared::infrastructure::pack::Pack::open(pack_dir.path(), "fixed-angle@4", 4)
             .unwrap();
 
-    Retriever::from_store(store, Box::new(FixedAngleEmbedder), String::new())
+    Retriever::from_store(store, Box::new(FixedAngleEmbedder))
         .with_pack(Some(pack))
         .with_weights(cfg.weights_for(surface))
         .build()

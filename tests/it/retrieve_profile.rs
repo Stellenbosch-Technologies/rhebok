@@ -175,7 +175,6 @@ fn tier_1_without_a_pack_refuses_rather_than_falling_back_to_the_store() {
     let r = rhebok::contexts::retrieval::Retriever::from_store(
         store,
         Box::new(common::FakeEmbedder::default()),
-        "http://127.0.0.1:1".into(),
     )
     .build()
     .unwrap();
@@ -229,13 +228,9 @@ fn a_packless_retriever_refuses_before_it_ever_calls_the_embedder() {
     drop(idx); // release the write connection before reopening it read-only
 
     let store = rhebok::shared::infrastructure::store::IndexWriter::open(dir.path(), 4).unwrap();
-    let r = rhebok::contexts::retrieval::Retriever::from_store(
-        store,
-        Box::new(FailingEmbedder),
-        "http://127.0.0.1:1".into(),
-    )
-    .build()
-    .unwrap();
+    let r = rhebok::contexts::retrieval::Retriever::from_store(store, Box::new(FailingEmbedder))
+        .build()
+        .unwrap();
 
     let err = r
         .search_with_report("pooling", &gating_profile(1))
@@ -517,14 +512,11 @@ fn mmr_eviction_corpus() -> (
         .build()
         .unwrap();
     let pack = rhebok::shared::infrastructure::pack::Pack::open(&pack_dir, "fixed@4", 4).unwrap();
-    let retriever = rhebok::contexts::retrieval::Retriever::from_store(
-        store,
-        Box::new(FixedEmbedder(qv)),
-        "unused".into(),
-    )
-    .with_pack(Some(pack))
-    .build()
-    .unwrap();
+    let retriever =
+        rhebok::contexts::retrieval::Retriever::from_store(store, Box::new(FixedEmbedder(qv)))
+            .with_pack(Some(pack))
+            .build()
+            .unwrap();
 
     // No graph, no rerank: isolate the fusion+MMR interaction the finding is
     // about. `bm25: true` only to make `wants_more` true so the pipeline
@@ -739,15 +731,12 @@ fn deadline_corpus() -> (
         superseded: 1.0,
         decay: Default::default(),
     };
-    let retriever = rhebok::contexts::retrieval::Retriever::from_store(
-        store,
-        Box::new(FixedEmbedder(qv)),
-        "x".into(),
-    )
-    .with_weights(weights)
-    .with_pack(Some(pack))
-    .build()
-    .unwrap();
+    let retriever =
+        rhebok::contexts::retrieval::Retriever::from_store(store, Box::new(FixedEmbedder(qv)))
+            .with_weights(weights)
+            .with_pack(Some(pack))
+            .build()
+            .unwrap();
     (dir, retriever, transcript.id)
 }
 
@@ -1088,7 +1077,6 @@ fn fusion_is_sane_when_no_chunk_has_a_vector() {
     let r = rhebok::contexts::retrieval::Retriever::from_store(
         store,
         Box::new(common::FakeEmbedder::default()),
-        "http://127.0.0.1:1".into(),
     )
     .with_pack(Some(pack))
     .build()
@@ -1184,15 +1172,11 @@ fn a_graph_expanded_transcript_chunk_decays_with_its_document() {
     let mut weights = rhebok::shared::domain::config::Config::default().weights;
     weights.decay.enabled = true;
     let expected_weight = weights.for_source("transcript") * weights.decay.floor;
-    let r = rhebok::contexts::retrieval::Retriever::from_store(
-        store,
-        Box::new(FixedEmbedder(qv)),
-        "x".into(),
-    )
-    .with_weights(weights)
-    .with_pack(Some(pack))
-    .build()
-    .unwrap();
+    let r = rhebok::contexts::retrieval::Retriever::from_store(store, Box::new(FixedEmbedder(qv)))
+        .with_weights(weights)
+        .with_pack(Some(pack))
+        .build()
+        .unwrap();
 
     let profile = Profile {
         name: "graph-decay-fixture",

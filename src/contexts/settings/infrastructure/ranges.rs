@@ -5,7 +5,7 @@ use crate::contexts::embedding::{
 };
 use crate::contexts::settings::infrastructure::check::join;
 use crate::shared::domain::config::{
-    Config, EmbedBackend, SurfaceConfig, WeightOverrides, Weights,
+    Config, EmbedBackend, RerankConfig, SurfaceConfig, WeightOverrides, Weights,
 };
 use crate::shared::domain::field_error::FieldError;
 use crate::shared::domain::ignore_list;
@@ -148,6 +148,29 @@ impl Ranges<'_> {
             0.0,
         );
         self.between("weights.decay.floor", decay.floor.into(), 0.0, 1.0);
+    }
+
+    fn rerank(&mut self, rerank: &RerankConfig) {
+        if rerank.is_on() {
+            if let Err(why) = http_url(&rerank.url) {
+                self.fail("rerank.url", why);
+            }
+        }
+        self.not_blank("rerank.model", &rerank.model);
+        self.between("rerank.weight", rerank.weight.into(), 0.0, 1.0);
+        self.between("rerank.timeout_ms", rerank.timeout_ms.into(), 1.0, 4000.0);
+        self.between(
+            "rerank.hook_threshold",
+            rerank.hook_threshold.into(),
+            0.0,
+            1.0,
+        );
+        self.between(
+            "rerank.mcp_threshold",
+            rerank.mcp_threshold.into(),
+            0.0,
+            1.0,
+        );
     }
 
     fn embed(&mut self, cfg: &Config) {
@@ -359,6 +382,7 @@ pub(crate) fn range_errors(cfg: &Config, unreadable: &[String]) -> Vec<FieldErro
     ranges.pdf(cfg);
     ranges.memory(cfg);
     ranges.entities(cfg);
+    ranges.rerank(&cfg.rerank);
     ranges.backup(cfg);
     ranges.sources(cfg);
     ranges.ignore(cfg);

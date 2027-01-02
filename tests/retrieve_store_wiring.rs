@@ -299,3 +299,18 @@ fn a_search_after_a_reindex_sees_the_newly_published_pack() {
     );
     assert_eq!(server.pack_opens(), 2);
 }
+
+#[test]
+fn a_search_over_mcp_asks_the_configured_reranker() {
+    let _env = ENV_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+    let world = McpWorld::new();
+    world.note("alpha.md", "# Alpha\n\nThe zebracorn migrates at dawn.\n");
+    world.index();
+    let mut cfg = rhebok::shared::domain::config::Config::load_from(&world.cfg);
+    cfg.rerank.url = "http://127.0.0.1:1".into();
+
+    let reply = rhebok::interfaces::mcp::RhebokTools::new(cfg).search("zebracorn", Some(1));
+
+    assert!(reply.contains("alpha.md"), "{reply}");
+    assert!(reply.contains("the reranker did not answer"), "{reply}");
+}

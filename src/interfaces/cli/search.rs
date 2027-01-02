@@ -75,6 +75,9 @@ pub fn run(cfg: &Config, args: SearchArgs) -> Result<()> {
             if let Some(reason) = &report.memory_unavailable {
                 eprintln!("rhebok: memory unavailable — {reason}; run `rhebok memory rebuild`");
             }
+            if let Some(reason) = &report.rerank_unavailable {
+                eprintln!("rhebok: reranker unavailable, kept the usual order — {reason}");
+            }
             hits
         }
         Err(e) => {
@@ -94,8 +97,7 @@ pub fn run(cfg: &Config, args: SearchArgs) -> Result<()> {
                     "page": h.page_no,
                     // Both, explicitly named. `relevance` is the [0,1]
                     // cosine a human or a model can interpret; `score`
-                    // only orders, and after reranking it is a binary
-                    // verdict. Emitting `score` alone under that name
+                    // only orders. Emitting `score` alone under that name
                     // made every result at tier 3 read as 1.000.
                     "relevance": h.relevance, "score": h.score,
                     "superseded": h.is_superseded(),

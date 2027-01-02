@@ -145,7 +145,6 @@ fn a_retriever_excluding_the_footprint_never_returns_it() {
     let open = Retriever::packed(
         build(open_dir.path()),
         Box::new(common::FakeEmbedder::default()),
-        "http://127.0.0.1:1".into(),
     )
     .build()
     .unwrap();
@@ -155,14 +154,10 @@ fn a_retriever_excluding_the_footprint_never_returns_it() {
         "{all:?}"
     );
 
-    let left_out = Retriever::packed(
-        pack,
-        Box::new(common::FakeEmbedder::default()),
-        "http://127.0.0.1:1".into(),
-    )
-    .excluding_rows(&found.rows)
-    .build()
-    .unwrap();
+    let left_out = Retriever::packed(pack, Box::new(common::FakeEmbedder::default()))
+        .excluding_rows(&found.rows)
+        .build()
+        .unwrap();
     let got = chunks(&left_out);
     for gone in ["author:0", "author:1", "author:2", "session:1"] {
         assert!(!got.contains(gone), "{gone} came back: {got:?}");

@@ -139,7 +139,7 @@ impl rhebok::contexts::embedding::Embedder for FixedQuery {
 }
 
 fn configured(pack: Pack) -> RetrieverBuilder {
-    Retriever::packed(pack, Box::new(FixedQuery), String::new())
+    Retriever::packed(pack, Box::new(FixedQuery))
 }
 
 fn asking(pack: Pack) -> Retriever {

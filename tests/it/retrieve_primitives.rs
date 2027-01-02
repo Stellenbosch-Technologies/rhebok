@@ -82,7 +82,6 @@ fn retriever_reads_vector_hits_from_the_pack_when_one_is_present() {
             calls: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             queries: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         }),
-        "http://localhost:11434".into(),
     )
     .with_pack(Some(pack))
     .build()
@@ -208,7 +207,6 @@ fn tier_1_answers_from_the_pack_without_the_store() {
             calls: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             queries: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         }),
-        "http://127.0.0.1:1".into(),
     )
     .with_pack(Some(pack))
     .build()
@@ -278,7 +276,6 @@ fn tier_1_bm25_and_measure_never_see_a_document_that_only_the_store_holds() {
             calls: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             queries: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         }),
-        "http://127.0.0.1:1".into(),
     )
     .with_pack(Some(pack))
     .build()
@@ -335,7 +332,6 @@ fn tier_1_bm25_stage_hits_carry_zero_relevance_before_measure() {
             calls: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             queries: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         }),
-        "http://127.0.0.1:1".into(),
     )
     .with_pack(Some(pack))
     .build()
@@ -385,7 +381,6 @@ fn a_storeless_retriever_serves_tier_1_and_refuses_tier_2() {
     let r = rhebok::contexts::retrieval::Retriever::packed(
         pack,
         Box::new(common::FakeEmbedder::default()),
-        "http://127.0.0.1:1".into(),
     )
     .build()
     .unwrap();
@@ -475,13 +470,9 @@ fn a_vectorless_pack_answers_bm25_with_no_embedder_available_at_all() {
         .unwrap();
     assert!(!pack.has_vectors(), "fixture must actually be vectorless");
 
-    let r = rhebok::contexts::retrieval::Retriever::packed(
-        pack,
-        Box::new(AlwaysFailsEmbedder),
-        "http://127.0.0.1:1".into(),
-    )
-    .build()
-    .unwrap();
+    let r = rhebok::contexts::retrieval::Retriever::packed(pack, Box::new(AlwaysFailsEmbedder))
+        .build()
+        .unwrap();
 
     let hits = r
         .search("pooling", &rhebok::shared::domain::config::Profile::tier(1))
@@ -629,7 +620,6 @@ fn authority_lifts_a_packed_hit_with_no_store_open() {
                 calls: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
                 queries: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             }),
-            "http://localhost:11434".into(),
         )
         .with_weights(weights)
         .build()
@@ -783,7 +773,6 @@ fn a_name_query_finds_the_chunk_that_names_it() {
         rhebok::contexts::retrieval::Retriever::packed(
             pack,
             Box::new(common::FakeEmbedder::default()),
-            "http://127.0.0.1:1".into(),
         )
         .with_weights(rhebok::shared::domain::config::Weights {
             rare_word,
@@ -1031,7 +1020,6 @@ fn a_row_outside_the_scope_is_not_a_candidate_through_an_entity() {
         rhebok::contexts::retrieval::Retriever::packed(
             pack.clone(),
             Box::new(common::FakeEmbedder::default()),
-            String::new(),
         )
         .with_entity_matches(true)
         .excluding_rows(&excluded)
@@ -1122,7 +1110,6 @@ fn a_query_naming_six_entities_uses_only_the_four_rarest() {
     let explained = rhebok::contexts::retrieval::Retriever::packed(
         pack.clone(),
         Box::new(common::FakeEmbedder::default()),
-        String::new(),
     )
     .with_entity_matches(true)
     .build()

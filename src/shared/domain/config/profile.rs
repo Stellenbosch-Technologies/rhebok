@@ -14,8 +14,8 @@ pub struct GraphExpansion {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rerank {
-    pub model: String,
-    pub top_n: usize,
+    pub candidates: usize,
+    pub timeout_ms: u32,
 }
 
 /// One detent on the speed slider. Adding a tier is data, not code.
@@ -42,19 +42,6 @@ pub struct Profile {
     pub efs: usize,
     pub bm25: bool,
     pub graph: Option<GraphExpansion>,
-    /// LLM reranking. `None` in every shipped profile.
-    ///
-    /// Ollama has no rerank endpoint (`/api/rerank` returns 404 as of 0.32), so
-    /// a true cross-encoder cannot be served, and the generative substitutes
-    /// were measured as noise rather than signal: qwen3:0.6b answers "yes" to
-    /// every query/passage pair, including a sourdough note against "how do we
-    /// handle code review", while qwen3:4b rejected five of six chunks that
-    /// scored 0.69-0.73 cosine. One promotes everything, the other rejects
-    /// almost everything; neither ranks.
-    ///
-    /// Ordering by the cosine instead took thorough from 0.80 to 1.00 recall
-    /// and 706ms to 137ms. The field stays so a real cross-encoder can be
-    /// wired in when one can be served.
     pub rerank: Option<Rerank>,
     pub mmr_lambda: f32,
     /// Hard deadline. Stages check elapsed time and return early rather than overrun.
@@ -87,15 +74,6 @@ impl Profile {
     }
 
     pub fn tier(t: u8) -> Profile {
-        // `qwen3-reranker:0.6b` does not exist in Ollama's registry — `ollama pull`
-        // returns "file does not exist". The reranker degrades to input order on
-        // failure by design, so tiers 3 and 4 silently did no reranking at all
-        // while still paying the latency of trying.
-        //
-        // The scoring prompt is a yes/no relevance question, which any instruct
-        // model answers. Measured on the relevant/irrelevant pair:
-        //   qwen3:0.6b   -> "Yes" / "No."   (discriminates)
-        //   llama3.2:1b  -> "No"  / "No."   (says no to everything)
         match t.min(4) {
             0 => Profile {
                 name: "instant",
@@ -303,20 +281,9 @@ mod tests {
     }
 
     #[test]
-    fn no_shipped_profile_enables_llm_reranking() {
-        // Previously tiers 3 and 4 turned it on. It was measured as noise:
-        // qwen3:0.6b answers "yes" to every query/passage pair, qwen3:4b
-        // rejects most of them, and Ollama cannot serve a true cross-encoder
-        // (no /api/rerank endpoint). Ordering by the cosine took thorough from
-        // 0.80 to 1.00 recall at a fifth of the latency.
-        //
-        // The field remains, so a real cross-encoder can be wired in later —
-        // this asserts that nothing ships with the LLM stand-in enabled.
+    fn no_shipped_profile_reranks() {
         for tier in 0..=4u8 {
-            assert!(
-                Profile::tier(tier).rerank.is_none(),
-                "tier {tier} must not enable LLM reranking"
-            );
+            assert!(Profile::tier(tier).rerank.is_none(), "tier {tier}");
         }
     }
 

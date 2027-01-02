@@ -35,6 +35,17 @@
 - `/api/config` says whether rhebok knows any project (`has_projects`), also one
   that a trusted `.rhebok/project.toml` describes.
 
+### Search
+
+- **rhebok can use a reranker.** Set `url` under `[rerank]` to a server that
+  answers `/v1/rerank`, such as llama.cpp with `bge-reranker-v2-m3`, and rhebok
+  lets it score the best 20 or 50 candidates before it decides what to show.
+  On one index it raised
+  recall@5 from 0.85 to 0.89 at `fast` and from 0.87 to 0.93 at `exhaustive`,
+  and added about 0.24 to 0.7 seconds to a search. It is off by default.
+  If the server does not answer, the results keep their usual order and rhebok
+  says so. See [Reranking](docs/configuration.md#reranking).
+
 ### Memory
 
 - **One session no longer stops the others from being distilled.** Automatic

@@ -272,6 +272,7 @@ pub fn run(
     // runs exactly one tier.
     let hook_tier = cfg.quality_for(Surface::Hook);
     let hook_tokens = cfg.surface(Surface::Hook).max_tokens;
+    let hook_gate = HookGate::of(cfg);
     // uri -> doc_id, the reverse of the enumeration the guard above used. Empty
     // when the corpus could not be enumerated, which switches attribution off
     // rather than letting it silently classify every hit as a non-answer.
@@ -285,18 +286,22 @@ pub fn run(
 
     for tier in 0..=4u8 {
         let profile = if no_graph {
-            without_graph(Profile::tier(tier))
+            without_graph(cfg.with_reranking(Profile::tier(tier)))
         } else {
-            Profile::tier(tier)
+            cfg.with_reranking(Profile::tier(tier))
         };
         let mut all_uris = Vec::new();
         let mut timings = Vec::new();
         let mut samples = GateSamples::default();
         let mut absent_rows: Vec<AbsentRow> = Vec::new();
+        let mut unreranked: Vec<String> = Vec::new();
 
         for case in golden.case.iter().filter(|c| !c.needs_several()) {
             let t0 = std::time::Instant::now();
-            let hits = retriever.search(&case.query, &profile).unwrap_or_default();
+            let (hits, found) = retriever
+                .search_with_report(&case.query, &profile)
+                .unwrap_or_default();
+            unreranked.extend(found.rerank_unavailable);
             timings.push(t0.elapsed().as_millis() as u64);
 
             let want = case.acceptable();
@@ -340,7 +345,7 @@ pub fn run(
                     &case.query,
                     &hits,
                     &case.expect_absent,
-                    cfg.hook.threshold,
+                    hook_gate.value,
                     cfg.hook.max_tokens,
                 ));
             }
@@ -430,6 +435,9 @@ pub fn run(
             p(0.50),
             p(0.95)
         );
+        if let Some(warning) = unreranked_warning(&unreranked, timings.len()) {
+            println!("{warning}");
+        }
     }
 
     if !golden.memory_case.is_empty() {
@@ -522,8 +530,10 @@ pub fn run(
              measured over {negative_cases} negative case(s): answers scored down to \
              {min_relevant:.3},\n  \
              queries that should match nothing scored up to {max_negative:.3}.\n  \
-             add to {}:\n  [hook]\n  threshold = {threshold:.2}",
+             add to {}:\n  {}\n  {} = {threshold:.2}",
             Config::config_path().display(),
+            hook_gate.table,
+            hook_gate.key,
         ),
         Recommendation::Overlapping {
             keep,
@@ -549,8 +559,10 @@ pub fn run(
             let suggested = suggest_threshold(&relevant_scores, &irrelevant_scores);
             if separated_cleanly(&relevant_scores, &irrelevant_scores) {
                 println!(
-                    "\nsuggested hook threshold: {suggested:.2}\n  add to {}:\n  [hook]\n  threshold = {suggested:.2}",
+                    "\nsuggested hook threshold: {suggested:.2}\n  add to {}:\n  {}\n  {} = {suggested:.2}",
                     Config::config_path().display(),
+                    hook_gate.table,
+                    hook_gate.key,
                 );
             } else {
                 println!(
@@ -716,4 +728,58 @@ pub fn run(
         );
     }
     Ok(())
+}
+
+struct HookGate {
+    value: f32,
+    table: &'static str,
+    key: &'static str,
+}
+
+impl HookGate {
+    fn of(cfg: &Config) -> Self {
+        if cfg.rerank.is_on() {
+            HookGate {
+                value: cfg.rerank.hook_threshold,
+                table: "[rerank]",
+                key: "hook_threshold",
+            }
+        } else {
+            HookGate {
+                value: cfg.hook.threshold,
+                table: "[hook]",
+                key: "threshold",
+            }
+        }
+    }
+}
+
+fn unreranked_warning(reasons: &[String], questions: usize) -> Option<String> {
+    let first = reasons.first()?;
+    Some(format!(
+        "  NOT RERANKED for {} of {questions} questions, which kept the usual order: {first}",
+        reasons.len()
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tier_the_reranker_skipped_says_how_often_and_why() {
+        assert_eq!(unreranked_warning(&[], 9), None);
+        let warning = unreranked_warning(&["timed out".into(), "refused".into()], 9).unwrap();
+        assert!(warning.contains("2 of 9 questions"), "{warning}");
+        assert!(warning.contains("timed out"), "{warning}");
+    }
+
+    #[test]
+    fn the_suggested_gate_is_the_one_the_hook_reads() {
+        let mut cfg = Config::default();
+        assert_eq!(HookGate::of(&cfg).table, "[hook]");
+        cfg.rerank.url = "http://127.0.0.1:8088".into();
+        assert_eq!(HookGate::of(&cfg).table, "[rerank]");
+        assert_eq!(HookGate::of(&cfg).value, cfg.rerank.hook_threshold);
+    }
 }

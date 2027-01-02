@@ -1,6 +1,7 @@
 use crate::contexts::embedding::local::LocalEmbedder;
 use crate::contexts::embedding::{self, Embedder, CLI_READY_LIMIT};
 use crate::contexts::memory;
+use crate::contexts::retrieval::rerank::Reranking;
 use crate::contexts::retrieval::{needs_query_embed, Retriever, RetrieverBuilder};
 use crate::shared::domain::config::{Config, EmbedBackend, Profile, Surface, Weights};
 use crate::shared::infrastructure::pack::{self, Pack};
@@ -43,12 +44,18 @@ pub fn configured_for_profile(
     profile: &Profile,
 ) -> Result<RetrieverBuilder> {
     let embedder = embedding::for_config(&cfg.embed)?;
-    configured_from_disk(cfg, cfg.weights_for(surface), profile, embedder)
+    Ok(
+        configured_from_disk(cfg, cfg.weights_for(surface), profile, embedder)?
+            .with_reranking(Reranking::configured(&cfg.rerank, surface)),
+    )
 }
 
 pub fn configured_for_prompt_hook(cfg: &Config, profile: &Profile) -> Result<RetrieverBuilder> {
     let embedder = embedding::for_prompt_hook(&cfg.embed)?;
-    configured_from_disk(cfg, cfg.weights_for(Surface::Hook), profile, embedder)
+    Ok(
+        configured_from_disk(cfg, cfg.weights_for(Surface::Hook), profile, embedder)?
+            .with_reranking(Reranking::configured(&cfg.rerank, Surface::Hook)),
+    )
 }
 
 /// `rhebok search` is ungated, so weights only reorder here and the global
@@ -57,7 +64,11 @@ pub fn configured_for_prompt_hook(cfg: &Config, profile: &Profile) -> Result<Ret
 /// the CLI rank differently from the hook for no reason a user asked for.
 pub fn retrieve_for_terminal(cfg: &Config, profile: &Profile) -> Result<Retriever> {
     let embedder = embedding::for_config(&cfg.embed)?;
-    Ok(configured_from_disk(cfg, cfg.weights.clone(), profile, embedder)?.build()?)
+    Ok(
+        configured_from_disk(cfg, cfg.weights.clone(), profile, embedder)?
+            .with_reranking(Reranking::configured(&cfg.rerank, Surface::Mcp))
+            .build()?,
+    )
 }
 
 fn configured_from_disk(
@@ -91,13 +102,12 @@ pub fn configured_from_opened(
     pack: Option<Arc<Pack>>,
     memory: Result<Option<Arc<Pack>>>,
 ) -> Result<RetrieverBuilder> {
-    let url = cfg.embed.ollama_url.clone();
     let open_store = || IndexReader::open(&Config::db_path(), cfg.embed.dimensions);
     let retriever = match pack {
         // The store-free path this split exists for: no `Database::new`,
         // no `LOAD EXTENSION`, nothing but the mmap'd pack.
         Some(pack) if !needs_store(profile, &weights, Some(&pack)) => {
-            Retriever::packed(pack, embedder, url)
+            Retriever::packed(pack, embedder)
         }
         // Graph expansion from a pack with no `pack.graph`: the store opens
         // regardless. The pack is still attached
@@ -108,7 +118,7 @@ pub fn configured_from_opened(
         //
         // With no pack at all (an index built before packs existed) the store
         // opens too, and the retriever refuses each query by name.
-        pack => Retriever::from_store(open_store()?, embedder, url).with_pack(pack),
+        pack => Retriever::from_store(open_store()?, embedder).with_pack(pack),
     };
     Ok(retriever
         .with_memory(memory, cfg.memory.clone())
