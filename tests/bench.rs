@@ -163,6 +163,8 @@ fn bench_report_roundtrips_beside_the_config() {
             provenance: Some(provenance.clone()),
             tiers: tiers.clone(),
             several: Vec::new(),
+            first_results: Vec::new(),
+            hubs: None,
         },
     )
     .unwrap();
@@ -184,6 +186,8 @@ fn bench_report_roundtrips_beside_the_config() {
             provenance: Some(provenance),
             tiers,
             several: Vec::new(),
+            first_results: Vec::new(),
+            hubs: None,
         })
     );
 
@@ -517,6 +521,8 @@ fn previous(p: Provenance) -> BenchReport {
         provenance: Some(p),
         tiers: tiers(),
         several: Vec::new(),
+        first_results: Vec::new(),
+        hubs: None,
     }
 }
 
@@ -1836,4 +1842,6 @@ fn a_report_without_several_rows_still_reads() {
     let report = rhebok::contexts::evaluation::bench::read_report_at(&path)
         .expect("an older report must still read");
     assert!(report.several.is_empty());
+    assert!(report.first_results.is_empty());
+    assert_eq!(report.hubs, None);
 }

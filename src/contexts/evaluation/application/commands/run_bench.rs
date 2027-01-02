@@ -2,8 +2,14 @@ use crate::contexts::evaluation::domain::bench_report::{
     golden_sha256, render_several, BenchReport, BenchTier, Provenance,
 };
 use crate::contexts::evaluation::domain::comparability::{comparability, Comparability};
+use crate::contexts::evaluation::domain::first_result::{
+    answer_rank, classify_first, render_first_results, FirstResult, FirstResultRow, IndexedDocument,
+};
 use crate::contexts::evaluation::domain::golden_set::{
     missing_uris, parse_golden, positive_cases, several_cases, Case, Golden,
+};
+use crate::contexts::evaluation::domain::hubs::{
+    crowding_documents, hubness, render_hubs, HubReport,
 };
 use crate::contexts::evaluation::domain::origins::{origin_breakdown, origin_of, OriginSample};
 use crate::contexts::evaluation::domain::recall::{recall_at_k_any, AbsentRow};
@@ -17,6 +23,9 @@ use crate::contexts::evaluation::domain::trade_off::{
 use crate::contexts::evaluation::footprint;
 use crate::contexts::evaluation::infrastructure::corpus_view::open_corpus;
 use crate::contexts::evaluation::infrastructure::golden_file::{golden_path, read_golden_set};
+use crate::contexts::evaluation::infrastructure::measure_hubs::{
+    indexed_documents, times_returned, ASK_AT_MOST,
+};
 use crate::contexts::evaluation::infrastructure::measure_memory::memory_section;
 use crate::contexts::evaluation::infrastructure::measure_several::{
     measure_several, without_graph,
@@ -27,8 +36,79 @@ use crate::contexts::evaluation::infrastructure::report_file::{
 use crate::contexts::evaluation::infrastructure::score_absent::score_absent;
 use crate::contexts::{memory, projects, retrieval};
 use crate::shared::domain::config::{Config, Profile, Surface};
+use crate::shared::domain::hit::Hit;
 use crate::shared::infrastructure::project_scopes;
 use anyhow::{Context, Result};
+
+#[derive(Default)]
+struct HookTierResults {
+    first_results: Vec<FirstResultRow>,
+    first_chunks: Vec<Option<String>>,
+    expected: Vec<Vec<String>>,
+    retrieved: Vec<Vec<String>>,
+    answers: Vec<Vec<String>>,
+}
+
+impl HookTierResults {
+    fn add(&mut self, case: &Case, hits: &[Hit]) {
+        let answers = case.acceptable();
+        let uris: Vec<String> = hits.iter().map(|h| h.uri.clone()).collect();
+        if !case.is_negative() {
+            let first = hits.first();
+            self.first_results.push(FirstResultRow {
+                query: case.query.clone(),
+                first: first.map(|h| h.uri.clone()),
+                source_type: first.map(|h| h.source_type.clone()),
+                kind: match first {
+                    None => FirstResult::Nothing,
+                    Some(h) if h.memory.is_some() => FirstResult::Memory,
+                    Some(h) => classify_first(&h.uri, &h.source_type, &answers),
+                },
+                answer_rank: answer_rank(&uris, &answers),
+                hub: false,
+            });
+            self.first_chunks.push(first.map(|h| h.chunk_id.clone()));
+            self.expected.push(answers.clone());
+        }
+        self.retrieved.push(uris);
+        self.answers.push(answers);
+    }
+
+    fn measure_hubs(
+        &mut self,
+        retriever: &retrieval::Retriever,
+        documents: &[IndexedDocument],
+    ) -> Result<Option<HubReport>> {
+        let Some(pack) = retriever.pack() else {
+            return Ok(None);
+        };
+        let Some(returned) = times_returned(pack, retriever.scope(), ASK_AT_MOST)? else {
+            return Ok(None);
+        };
+        let counts: Vec<u32> = returned.by_row.values().copied().collect();
+        let Some(hubness) = hubness(&counts, returned.asked) else {
+            return Ok(None);
+        };
+        for (row, chunk) in self.first_results.iter_mut().zip(&self.first_chunks) {
+            row.hub = chunk
+                .as_ref()
+                .and_then(|id| pack.row_of(id))
+                .and_then(|row| returned.by_row.get(&row))
+                .is_some_and(|&times| times >= hubness.hub_from);
+        }
+        Ok(Some(HubReport {
+            hubness,
+            crowding: crowding_documents(&self.retrieved, &self.answers, 5, documents),
+        }))
+    }
+}
+
+fn documents_searched(retriever: &retrieval::Retriever) -> Result<Vec<IndexedDocument>> {
+    match retriever.pack() {
+        Some(pack) => indexed_documents(pack, retriever.scope()),
+        None => Ok(Vec::new()),
+    }
+}
 
 pub fn run(
     cfg: &Config,
@@ -260,6 +340,7 @@ pub fn run(
     let mut per_tier: Vec<TierClasses> = Vec::new();
     let mut origin_samples: Vec<OriginSample> = Vec::new();
     let mut origin_ms: u128 = 0;
+    let mut hook_results = HookTierResults::default();
     let mut report: Vec<BenchTier> = Vec::new();
 
     // Where the stage-attribution pass runs, and why at one tier only. It needs
@@ -303,6 +384,9 @@ pub fn run(
                 .unwrap_or_default();
             unreranked.extend(found.rerank_unavailable);
             timings.push(t0.elapsed().as_millis() as u64);
+            if tier == hook_tier {
+                hook_results.add(case, &hits);
+            }
 
             let want = case.acceptable();
             // The best hit of this case's OWN class at this tier. `None` when
@@ -503,6 +587,47 @@ pub fn run(
         );
     }
 
+    let hubs = if hook_results.retrieved.is_empty() {
+        None
+    } else {
+        println!("\nwhat comes first, at tier {hook_tier} (the tier the hook queries)");
+        let documents = documents_searched(&retriever).unwrap_or_else(|e| {
+            eprintln!("rhebok: could not list the documents searched — {e:#}");
+            Vec::new()
+        });
+        print!(
+            "{}",
+            render_first_results(
+                &hook_results.first_results,
+                &hook_results.expected,
+                &documents
+            )
+        );
+        println!("\nhubs: chunks that are near everything, so they come back for anything");
+        match hook_results.measure_hubs(&retriever, &documents) {
+            Ok(Some(measured)) => {
+                print!(
+                    "{}",
+                    render_hubs(
+                        &measured.hubness,
+                        &hook_results.first_results,
+                        &measured.crowding,
+                        hook_results.retrieved.len()
+                    )
+                );
+                Some(measured)
+            }
+            Ok(None) => {
+                println!("  hubs were not measured: the index has too few chunks or no vectors");
+                None
+            }
+            Err(e) => {
+                eprintln!("rhebok: hubs were not measured — {e:#}");
+                None
+            }
+        }
+    };
+
     // Best-effort: a bench that cannot persist its table still prints it.
     // Provenance is written WITH the table and never separately — a table on
     // disk with no record of what produced it is the state `parse_report` has
@@ -511,6 +636,8 @@ pub fn run(
         provenance: Some(provenance),
         tiers: report,
         several: several_rows,
+        first_results: hook_results.first_results,
+        hubs,
     }) {
         eprintln!("rhebok: could not write {}: {e}", report_path().display());
     }

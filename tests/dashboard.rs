@@ -156,6 +156,8 @@ fn stats_says_what_the_last_bench_measured_and_which_tier_each_surface_runs() {
                 absent: vec![],
             }],
             several: vec![],
+            first_results: vec![],
+            hubs: None,
         },
     )
     .unwrap();

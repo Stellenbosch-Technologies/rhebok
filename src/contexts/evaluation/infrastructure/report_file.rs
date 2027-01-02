@@ -60,5 +60,7 @@ pub fn parse_report(text: &str) -> Option<BenchReport> {
         provenance: None,
         tiers,
         several: Vec::new(),
+        first_results: Vec::new(),
+        hubs: None,
     })
 }

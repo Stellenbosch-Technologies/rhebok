@@ -1,7 +1,9 @@
 pub mod bench_report;
 pub mod comparability;
+pub mod first_result;
 pub mod golden_check;
 pub mod golden_set;
+pub mod hubs;
 pub mod origins;
 pub mod recall;
 pub mod starter_set;
