@@ -518,3 +518,80 @@ fn indexing_more_documents_prepares_no_new_statements() {
         "every statement the second run needed was already prepared by the first"
     );
 }
+
+fn counting_indexer(dir: &std::path::Path) -> Indexer {
+    Indexer::new(
+        IndexWriter::open(dir, 4).unwrap(),
+        Box::new(CountingEmbedder {
+            texts: Arc::new(AtomicUsize::new(0)),
+        }),
+        Config::default(),
+    )
+}
+
+fn markdown(uri: &str, sections: usize) -> Document {
+    Document::new(
+        rhebok::shared::domain::model::SourceType::Markdown,
+        uri,
+        "Note",
+        &body(sections),
+    )
+}
+
+#[test]
+fn a_document_met_twice_in_one_run_keeps_one_copy_of_its_chunks() {
+    let dir = tempfile::tempdir().unwrap();
+    let idx = counting_indexer(dir.path());
+    let long = markdown("file:///twice.md", 8);
+    let short = markdown("file:///twice.md", 3);
+    idx.index_documents(&[long.clone(), short.clone()]).unwrap();
+
+    let alone = |doc: &Document| {
+        let d = tempfile::tempdir().unwrap();
+        let i = counting_indexer(d.path());
+        i.index_documents(std::slice::from_ref(doc)).unwrap();
+        i.store().count_chunks().unwrap()
+    };
+    let stored = idx.store().count_chunks().unwrap();
+    assert!(
+        stored == alone(&long) || stored == alone(&short),
+        "a document written twice in one run left {stored} chunks, \
+         not the {} or {} of either version",
+        alone(&long),
+        alone(&short)
+    );
+}
+
+#[test]
+fn a_document_indexed_in_an_earlier_run_is_diffed_not_inserted_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let idx = counting_indexer(dir.path());
+    idx.index_documents(&[
+        markdown("file:///again.md", 8),
+        markdown("file:///new.md", 2),
+    ])
+    .unwrap();
+    let before = idx.store().count_chunks().unwrap();
+
+    idx.index_documents(&[
+        markdown("file:///again.md", 9),
+        markdown("file:///other.md", 2),
+    ])
+    .unwrap();
+
+    let d = tempfile::tempdir().unwrap();
+    let fresh = counting_indexer(d.path());
+    fresh
+        .index_documents(&[
+            markdown("file:///again.md", 9),
+            markdown("file:///new.md", 2),
+            markdown("file:///other.md", 2),
+        ])
+        .unwrap();
+    assert!(before > 0);
+    assert_eq!(
+        idx.store().count_chunks().unwrap(),
+        fresh.store().count_chunks().unwrap(),
+        "re-indexing a known document must leave the chunks a fresh index would"
+    );
+}

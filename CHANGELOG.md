@@ -67,6 +67,13 @@
   took 419 s. The database is not compacted any more at the end of a backfill,
   so it stays larger (638 MB against 384 MB on that sample); run
   `rhebok index --compact` to reclaim the space.
+- **A first index of a large corpus is several times faster.** For a document
+  that the index has not seen before, `rhebok index` now writes its chunks
+  straight in. It used to compare them with the chunks already stored for that
+  document, and on a large database each comparison read the whole chunk table
+  twice, so the run slowed down as the index grew. On a 512,000-document corpus
+  the reading step took about an hour, where it took about five and a half
+  hours before.
 
 ## 0.4.0 — 2026-12-28
 
